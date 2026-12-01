@@ -40,6 +40,7 @@ const EXPECTED_MODEL_IDS = [
   "hf:moonshotai/Kimi-K3.1-Pro",
   "hf:Qwen/Qwen3.8-27B",
   "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017",
+  "hf:thinkingmachines/Inkling-2-Mini",
 ];
 
 // Ids Synthetic removed from /v1/models (checked 2026-11; same retirement
@@ -60,6 +61,7 @@ const ALWAYS_ON_IDS = [
   "hf:openai/gpt-oss-120b",
   "hf:zai-org/GLM-5.3",
   "hf:moonshotai/Kimi-K3.1-Pro",
+  "hf:thinkingmachines/Inkling-2-Mini",
 ];
 
 describe("synthetic-extension", () => {
@@ -297,6 +299,54 @@ describe("synthetic-extension", () => {
       compat: { supportsReasoningEffort: true },
     });
     expect(STATIC_MODELS.some((m) => m.id === "hf:moonshotai/Kimi-K3")).toBe(false);
+  });
+
+  it("configures Inkling-2-Mini as an always-on vision reasoning model", () => {
+    // Live catalog (checked 2026-12): 1,024,000 context, 65,536 output,
+    // 0.08/0.40 per million with 0.02 cache reads. Probed 2026-12: the
+    // gateway accepts every pi level, but `none` still produces a reasoning
+    // block, so thinking cannot be disabled and off is hidden.
+    const inkling = STATIC_MODELS.find((m) => m.id === "hf:thinkingmachines/Inkling-2-Mini");
+    expect(inkling).toMatchObject({
+      name: "Inkling-2-Mini",
+      api: "openai-completions",
+      reasoning: true,
+      input: ["text", "image"],
+      cost: { input: 0.08, output: 0.4, cacheRead: 0.02, cacheWrite: 0 },
+      contextWindow: 1024000,
+      maxTokens: 65536,
+      thinkingLevelMap: {
+        off: null,
+        minimal: "minimal",
+        low: "low",
+        medium: "medium",
+        high: "high",
+        xhigh: "xhigh",
+      },
+      compat: { supportsReasoningEffort: true },
+    });
+  });
+
+  it("startup check does not report Inkling-2-Mini as missing", async () => {
+    const mockPi = createMockPi();
+    const mockCtx = createMockCommandContext();
+    await syntheticExtension(mockPi);
+
+    const live = EXPECTED_MODEL_IDS.map((id) => ({
+      id,
+      always_on: true,
+      supported_features: ["tools", "reasoning"],
+    }));
+    mockFetch.mockResolvedValueOnce(mockModelsResponse(live));
+
+    const handler = getEventHandler(mockPi, "session_start");
+    await handler({ type: "session_start", reason: "new" }, mockCtx);
+    await settleStartupChecks();
+
+    expect(mockCtx.ui.notify).not.toHaveBeenCalledWith(
+      expect.stringContaining("hf:thinkingmachines/Inkling-2-Mini"),
+      "warning",
+    );
   });
 
   it("maps every disableable reasoning model through the full identity map (incl. medium)", () => {

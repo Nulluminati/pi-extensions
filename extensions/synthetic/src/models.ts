@@ -35,7 +35,7 @@ const DISABLEABLE_THINKING_MAP: ThinkingLevelMap = {
 
 /**
  * Thinking map for models whose thinking cannot be disabled (gpt-oss-120b,
- * GLM-5.3, Kimi-K3.1-Pro). Mapping off to null hides the off level in pi's UI
+ * GLM-5.3, Kimi-K3.1-Pro, Inkling-2-Mini). Mapping off to null hides the off level in pi's UI
  * rather than sending a value the model ignores.
  */
 const ALWAYS_ON_THINKING_MAP: ThinkingLevelMap = {
@@ -61,9 +61,9 @@ const ALWAYS_ON_THINKING_MAP: ThinkingLevelMap = {
  * reasoning model accepts none/minimal/low/medium/high/xhigh; the
  * GLM-5.3-Flash and Qwen3.8-27B probes returned HTTP 200 for the
  * non-OpenAI "max" sentinel (the identity map is kept either way — max is
- * not a pi thinking level and is never sent). Three models always think and
- * cannot be turned off (gpt-oss-120b, GLM-5.3, Kimi-K3.1-Pro), so off maps
- * to null for them.
+ * not a pi thinking level and is never sent). Four models always think and
+ * cannot be turned off (gpt-oss-120b, GLM-5.3, Kimi-K3.1-Pro,
+ * Inkling-2-Mini), so off maps to null for them.
  *
  * Kimi-K2.7-Code, MiniMax-M3, GLM-5.2, Kimi-K3, Qwen3.6-27B,
  * NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4, and DeepSeek-V4.1-Flash no longer
@@ -256,6 +256,27 @@ export const STATIC_MODELS: ProviderChatModelConfig[] = [
     input: ["text", "image"],
     cost: { input: 0.6, output: 1.2, cacheRead: 0.03, cacheWrite: 0 },
     contextWindow: 524288,
+    maxTokens: 65536,
+    compat: SYNTHETIC_COMPAT,
+  },
+
+  // Inkling-2-Mini — small Thinking Machines coding model with vision and a
+  // 1M context (0.08/0.40 per million, live catalog checked 2026-12). Probed
+  // 2026-12: the gateway accepts every pi level, but `none` still returns a
+  // reasoning block on a reasoning prompt, so thinking cannot be turned off
+  // and off is hidden. The thinking block arrives under `reasoning`, and
+  // usage omits reasoning_tokens. The catalog lists efforts
+  // [low, medium, xhigh], which is a tier hint: minimal and high are accepted
+  // too. A direct vision request succeeds, so input includes image.
+  {
+    id: "hf:thinkingmachines/Inkling-2-Mini",
+    name: "Inkling-2-Mini",
+    api: "openai-completions",
+    reasoning: true,
+    thinkingLevelMap: ALWAYS_ON_THINKING_MAP,
+    input: ["text", "image"],
+    cost: { input: 0.08, output: 0.4, cacheRead: 0.02, cacheWrite: 0 },
+    contextWindow: 1024000,
     maxTokens: 65536,
     compat: SYNTHETIC_COMPAT,
   },
