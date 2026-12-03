@@ -230,6 +230,23 @@ describe("sanitizeBlockerReason", () => {
     expect(reason.endsWith(" ")).toBe(false);
   });
 
+  it("does not report truncation when every character fits the cap", () => {
+    // 500 emoji are 1000 code units but exactly 500 characters: nothing is
+    // cut, so the caller must not tell the worker its reason was shortened.
+    const emoji = "😀".repeat(BLOCKER_REASON_MAX_CHARS);
+
+    expect(sanitizeBlockerReason(emoji)).toEqual({ reason: emoji, truncated: false });
+  });
+
+  it("caps a reason far longer than the cap", () => {
+    const huge = "😀".repeat(20_000);
+
+    const { reason, truncated } = sanitizeBlockerReason(huge);
+
+    expect(truncated).toBe(true);
+    expect(reason).toBe("😀".repeat(BLOCKER_REASON_MAX_CHARS));
+  });
+
   it("returns an empty reason for non-string input", () => {
     expect(sanitizeBlockerReason(undefined)).toEqual({ reason: "", truncated: false });
     expect(sanitizeBlockerReason(42)).toEqual({ reason: "", truncated: false });

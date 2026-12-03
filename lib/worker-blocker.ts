@@ -45,8 +45,9 @@ export interface WorkerBlocker {
  * (C0/C1) and Unicode line/paragraph separators become spaces, whitespace
  * runs collapse, and the result is trimmed and capped. The cap counts whole
  * characters, so a cut never splits a surrogate pair or a joined emoji
- * sequence, and the cut result is trimmed again. Non-string input yields an
- * empty reason (nothing to report).
+ * sequence, and the cut result is trimmed again. Truncation is reported
+ * only when characters were dropped. Non-string input yields an empty
+ * reason (nothing to report).
  */
 /** Whether a code point is a C0/C1 control character or a Unicode
  * line/paragraph separator — the characters that must not survive in a
@@ -65,12 +66,20 @@ export function sanitizeBlockerReason(raw: unknown): { reason: string; truncated
   let spaced = "";
   for (const char of raw) spaced += isStrippableControl(char.codePointAt(0) ?? 0) ? " " : char;
   const oneLine = spaced.replace(/\s+/g, " ").trim();
-  // Code units never outnumber graphemes, so a short line needs no slicing.
+  // Graphemes never outnumber code units, so a line within the cap in
+  // code units needs no slicing.
   if (oneLine.length <= BLOCKER_REASON_MAX_CHARS) return { reason: oneLine, truncated: false };
-  const capped = Array.from(graphemeSegmenter.segment(oneLine), (part) => part.segment)
-    .slice(0, BLOCKER_REASON_MAX_CHARS)
-    .join("");
-  return { reason: capped.trimEnd(), truncated: true };
+  // Reasons are untrusted and may be far longer than the cap: stop at the
+  // cap instead of segmenting the whole line.
+  let capped = "";
+  let taken = 0;
+  for (const part of graphemeSegmenter.segment(oneLine)) {
+    if (taken === BLOCKER_REASON_MAX_CHARS) break;
+    capped += part.segment;
+    taken += 1;
+  }
+  const reason = capped.trimEnd();
+  return { reason, truncated: reason !== oneLine };
 }
 
 // --- Parsing ---
