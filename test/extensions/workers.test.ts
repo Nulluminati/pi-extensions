@@ -6153,6 +6153,90 @@ describe("worker session scoping", () => {
     }
   });
 
+  it("the exit poller detects a mid-watch pid recycle and finalizes from the spool", async () => {
+    // The worker died and the OS reused its pid while this session watched
+    // the record. The stamp rewrite below simulates that recycle from the
+    // poller's point of view: the record's stamp no longer matches the pid's
+    // live start time. The poller must treat that as death, stop watching,
+    // and let the spool decide the outcome — completed with its report, not
+    // a false timeout — without any signal.
+    const bystander = execFile("sleep", ["30"]);
+    const stamp = await processStartTime(bystander.pid ?? 0);
+    const record = makeWorkerRecord({
+      id: "w-midwatch-recycled",
+      name: "midwatch-recycled",
+      pid: bystander.pid ?? 0,
+      parentPid: 999_999_999,
+      status: "running",
+      streamFormat: "raw",
+      startedAt: Date.now(),
+      ...(stamp !== undefined ? { processStartedAt: stamp } : {}),
+    });
+    const spoolDir = join(cwd, CONFIG_DIR_NAME, "workers", "streams");
+    await mkdir(spoolDir, { recursive: true });
+    await writeFile(
+      join(spoolDir, "w-midwatch-recycled.jsonl"),
+      '{"type":"workers_start","at":1}\n{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"midwatch report"}]}}\n',
+      "utf8",
+    );
+    await seedRecord(cwd, record);
+
+    try {
+      mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries([branchEntry(record)]));
+      await getEventHandlerFrom(mockPi, "session_start")(
+        { type: "session_start", reason: "startup" },
+        mockCtx,
+      );
+      // The pid's live start time diverges from the record's stamp mid-watch.
+      await updateRecordFile(cwd, "w-midwatch-recycled", (current) => ({
+        ...current,
+        processStartedAt: "Mon Jan  2 03:04:05 2001",
+      }));
+
+      const stored = await waitForRecord(cwd, "w-midwatch-recycled", "completed", 10_000);
+      expect(stored.outputText).toContain("midwatch report");
+      expect(stored.error).toBeUndefined();
+      expect(isProcessAlive(bystander.pid ?? 0)).toBe(true);
+    } finally {
+      if (bystander.pid !== undefined) await killPidTree(bystander.pid);
+    }
+  });
+
+  it("a legacy record without a start-time stamp keeps pid-only adoption and enforcement", async () => {
+    // Policy pin: records written before start-time stamps existed carry no
+    // processStartedAt. Absence of evidence is never proof of recycling, so
+    // the pid alone still adopts the worker, and the deadline still kills
+    // it. This is the deliberate conservative behavior for legacy records.
+    const sleeper = execFile("sleep", ["30"]);
+    const now = Date.now();
+    const record = makeWorkerRecord({
+      id: "w-legacy-stampless",
+      name: "legacy-stampless",
+      pid: sleeper.pid ?? 0,
+      parentPid: 999_999_999,
+      status: "running",
+      streamFormat: "raw",
+      startedAt: now - 61_000,
+      deadlineAt: now - 1_000,
+    });
+    await seedRecord(cwd, record);
+
+    try {
+      mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries([branchEntry(record)]));
+      await getEventHandlerFrom(mockPi, "session_start")(
+        { type: "session_start", reason: "startup" },
+        mockCtx,
+      );
+
+      expect(await waitForRecord(cwd, "w-legacy-stampless", "timeout", 10_000)).toMatchObject({
+        error: "worker exceeded 60s timeout",
+      });
+      expect(isProcessAlive(sleeper.pid ?? 0)).toBe(false);
+    } finally {
+      if (sleeper.pid !== undefined) await killPidTree(sleeper.pid);
+    }
+  });
+
   it("the deadline hook stops watching synchronously before the kill", async () => {
     // The exit poller must be disabled before the deadline sends a signal:
     // otherwise its natural-death finalize (completed/failed from the spool)

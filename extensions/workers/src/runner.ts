@@ -1059,7 +1059,15 @@ export async function startWorker(options: StartWorkerOptions): Promise<RunningW
     // an adopter that treats an alive pid with a different stamp as dead can
     // never signal the pid's later, unrelated owner.
     const stamp = await processStartTime(child.pid);
-    if (stamp !== undefined) record.processStartedAt = stamp;
+    if (stamp !== undefined) {
+      record.processStartedAt = stamp;
+    } else {
+      // The record keeps pid-only identity (the deliberate legacy
+      // behavior); say so, because the gap is otherwise invisible.
+      console.error(
+        `[workers] worker ${record.id} (pid ${child.pid}) is live, but its start time is unreadable; its record keeps pid-only identity`,
+      );
+    }
   }
   return {
     record,

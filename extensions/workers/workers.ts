@@ -155,25 +155,36 @@ export default async function workersExtension(pi: ExtensionAPI) {
       },
     });
     const timer = setInterval(() => {
-      // Pid-only poll is safe here: adoption verified the record's start-
-      // time stamp, and a mid-watch recycle is caught by the armed
-      // deadline's kill guard, which refuses to signal a recycled pid.
-      if (isProcessAlive(record.pid ?? -1)) return;
-      void stopWatching(record.id).then(async (stillRunning) => {
-        if (!stillRunning) return;
-        await finalizeWorker({
-          cwd: lastCwd,
-          record,
-          ...(owned ? { events: makeEvents(ctx) } : {}),
-          onRecord: owned
-            ? (finalized) => persistRecord(finalized)
-            : (finalized) => writeRecordFile(lastCwd, finalized),
+      // Identity-aware poll on the durable record: an alive pid whose start
+      // time differs from the record's stamp was recycled after adoption —
+      // the worker is gone, so the record falls through to the natural-death
+      // finalize and the spool decides the outcome. The poller never
+      // signals; the deadline's kill guard stays as defense in depth.
+      void loadWorker(lastCwd, record.id)
+        .then(async (current) => {
+          // The durable record rules the identity check; records restored
+          // from the transcript alone (no artifact file yet) fall back to
+          // the adoption-verified snapshot.
+          const watched = current ?? record;
+          if (await isWorkerProcessAlive(watched)) return;
+          const stillRunning = await stopWatching(record.id);
+          if (!stillRunning) return;
+          await finalizeWorker({
+            cwd: lastCwd,
+            record,
+            ...(owned ? { events: makeEvents(ctx) } : {}),
+            onRecord: owned
+              ? (finalized) => persistRecord(finalized)
+              : (finalized) => writeRecordFile(lastCwd, finalized),
+          });
+          if (shutDown) return;
+          publish(ctx).catch((error) => {
+            console.error(`[workers] publish failed: ${(error as Error).message}`);
+          });
+        })
+        .catch((error: Error) => {
+          console.error(`[workers] exit poll failed for ${record.id}: ${error.message}`);
         });
-        if (shutDown) return;
-        publish(ctx).catch((error) => {
-          console.error(`[workers] publish failed: ${(error as Error).message}`);
-        });
-      });
     }, 2_000);
     timer.unref?.();
     poll.timer = timer;
