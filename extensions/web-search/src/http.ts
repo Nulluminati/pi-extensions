@@ -1,3 +1,4 @@
+import { decodeBody } from "./charset.ts";
 import { FETCH_ACCEPT_HEADER, USER_AGENT } from "./constants.ts";
 import { extractTitle, htmlToText, isHtmlContentType } from "./html.ts";
 import { stripControlCharacters } from "./sanitize.ts";
@@ -25,7 +26,10 @@ export async function extractBodyAsText(
   contentType: string,
   raw: boolean,
 ): Promise<{ text: string; title?: string }> {
-  const body = await res.text();
+  // Response.text() always decodes as UTF-8, which turns every non-ASCII byte
+  // of a latin-1, windows-1252, or shift_jis page into U+FFFD. Read the bytes
+  // and decode them with the charset the server or the page declares.
+  const body = decodeBody(new Uint8Array(await res.arrayBuffer()), contentType);
   if (!raw && isHtmlContentType(contentType)) {
     const title = extractTitle(body);
     return title !== undefined ? { text: htmlToText(body), title } : { text: htmlToText(body) };

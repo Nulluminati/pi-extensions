@@ -82,16 +82,20 @@ function searxngSearchResponse(results: Array<{ title?: string; url?: string; co
   };
 }
 
-function fetchResponse(
-  body: string,
-  options: {
-    contentType?: string;
-    contentLength?: number;
-    ok?: boolean;
-    status?: number;
-    statusText?: string;
-  } = {},
-) {
+type FetchResponseOptions = {
+  contentType?: string;
+  contentLength?: number;
+  ok?: boolean;
+  status?: number;
+  statusText?: string;
+};
+
+function fetchResponse(body: string, options: FetchResponseOptions = {}) {
+  return fetchResponseFromBytes(new TextEncoder().encode(body), options);
+}
+
+/** A response whose body bytes are supplied directly, for charset tests. */
+function fetchResponseFromBytes(bytes: Uint8Array, options: FetchResponseOptions = {}) {
   const headers = new Map<string, string>();
   if (options.contentType) headers.set("content-type", options.contentType);
   if (options.contentLength !== undefined)
@@ -104,8 +108,15 @@ function fetchResponse(
     headers: {
       get: (name: string) => headers.get(name.toLowerCase()) ?? null,
     },
-    text: () => Promise.resolve(body),
+    arrayBuffer: () => Promise.resolve(bytes.slice().buffer),
   };
+}
+
+/** Encode text as single-byte characters, as a latin-1 server sends it. */
+function latin1Bytes(text: string): Uint8Array {
+  const bytes = new Uint8Array(text.length);
+  for (let index = 0; index < text.length; index++) bytes[index] = text.charCodeAt(index);
+  return bytes;
 }
 
 /** Configure a ctx whose synthetic key resolves through modelRegistry. */
@@ -134,7 +145,7 @@ describe("web-search-extension", () => {
       const sourceFiles = await readActualDirectory(resolve(extensionDir, "src"));
 
       expect(rootTypeScriptFiles).toEqual(["web-search.ts"]);
-      expect(sourceFiles.filter((file) => file.endsWith(".ts"))).toHaveLength(9);
+      expect(sourceFiles.filter((file) => file.endsWith(".ts"))).toHaveLength(10);
     });
   });
 
@@ -1146,10 +1157,10 @@ describe("web-search-extension", () => {
               const response = new Response(stream, {
                 headers: { "content-type": "text/html" },
               });
-              const readText = response.text.bind(response);
-              vi.spyOn(response, "text").mockImplementation(() => {
+              const readBody = response.arrayBuffer.bind(response);
+              vi.spyOn(response, "arrayBuffer").mockImplementation(() => {
                 resolveBodyStarted();
-                return readText();
+                return readBody();
               });
               return Promise.resolve(response);
             });
@@ -1196,11 +1207,11 @@ describe("web-search-extension", () => {
         async (scenario) => {
           const caller = new AbortController();
           const removeListener = vi.spyOn(caller.signal, "removeEventListener");
-          const text = vi.fn(async () => {
+          const readBody = vi.fn(async () => {
             expect(vi.getTimerCount()).toBe(1);
             expect(removeListener).not.toHaveBeenCalled();
             if (scenario === "body failure") throw new Error("Body failed");
-            return "complete";
+            return new TextEncoder().encode("complete").buffer;
           });
           const response = {
             ...fetchResponse("", {
@@ -1210,7 +1221,7 @@ describe("web-search-extension", () => {
                 ? { ok: false, status: 503, statusText: "Service Unavailable" }
                 : {}),
             }),
-            text,
+            arrayBuffer: readBody,
           };
           if (scenario === "network error") {
             mockFetch.mockRejectedValue(new Error("Network failed"));
@@ -1253,7 +1264,7 @@ describe("web-search-extension", () => {
             }
           }
           expect(result.terminate).toBeUndefined();
-          expect(text).toHaveBeenCalledTimes(
+          expect(readBody).toHaveBeenCalledTimes(
             ["success", "body failure"].includes(scenario) ? 1 : 0,
           );
           expect(vi.getTimerCount()).toBe(0);
@@ -1352,6 +1363,266 @@ describe("web-search-extension", () => {
       expect(result.content[0].text).toContain("Just plain text");
       expect(result.content[0].text).toContain("Content-Type: text/plain");
       expect(result.details.contentLength).toBe(15);
+    });
+
+    describe("charset decoding", () => {
+      it("decodes a page served with a non-UTF-8 charset", async () => {
+        const html = "<html><body><p>Café crème - naïve</p></body></html>";
+        mockFetch.mockResolvedValue(
+          fetchResponseFromBytes(latin1Bytes(html), {
+            contentType: "text/html; charset=iso-8859-1",
+            contentLength: html.length,
+          }),
+        );
+
+        const mockPi = createMockPi();
+        await webSearchExtension(mockPi);
+        const tool = getRegisteredTool(mockPi, "web_fetch");
+        const result = await tool.execute(
+          "id-1",
+          { url: "https://example.com" },
+          undefined,
+          undefined,
+          {},
+        );
+
+        expect(result.content[0].text).toContain("Café crème - naïve");
+        expect(result.content[0].text).not.toContain("\uFFFD");
+        expect(result.content[0].text).toContain("Content-Type: text/html; charset=iso-8859-1");
+      });
+
+      it("decodes a quoted charset parameter", async () => {
+        // 0x93 and 0x94 are curly quotes in windows-1252 only.
+        const bytes = new Uint8Array([0x93, 0x68, 0x69, 0x94]);
+        mockFetch.mockResolvedValue(
+          fetchResponseFromBytes(bytes, { contentType: 'text/plain; charset="windows-1252"' }),
+        );
+
+        const mockPi = createMockPi();
+        await webSearchExtension(mockPi);
+        const tool = getRegisteredTool(mockPi, "web_fetch");
+        const result = await tool.execute(
+          "id-1",
+          { url: "https://example.com/notes.txt" },
+          undefined,
+          undefined,
+          {},
+        );
+
+        expect(result.content[0].text).toContain("\u201Chi\u201D");
+      });
+
+      it("decodes a raw HTML body with the declared charset", async () => {
+        const html = "<p>Café crème</p>";
+        mockFetch.mockResolvedValue(
+          fetchResponseFromBytes(latin1Bytes(html), { contentType: "text/html; charset=latin1" }),
+        );
+
+        const mockPi = createMockPi();
+        await webSearchExtension(mockPi);
+        const tool = getRegisteredTool(mockPi, "web_fetch");
+        const result = await tool.execute(
+          "id-1",
+          { url: "https://example.com", raw: true },
+          undefined,
+          undefined,
+          {},
+        );
+
+        expect(result.content[0].text).toContain("<p>Café crème</p>");
+      });
+
+      it("uses the page meta charset when the header names none", async () => {
+        const html =
+          '<html><head><meta charset="iso-8859-1"></head><body><p>naïve</p></body></html>';
+        mockFetch.mockResolvedValue(
+          fetchResponseFromBytes(latin1Bytes(html), { contentType: "text/html" }),
+        );
+
+        const mockPi = createMockPi();
+        await webSearchExtension(mockPi);
+        const tool = getRegisteredTool(mockPi, "web_fetch");
+        const result = await tool.execute(
+          "id-1",
+          { url: "https://example.com" },
+          undefined,
+          undefined,
+          {},
+        );
+
+        expect(result.content[0].text).toContain("Content-Type: text/html\n");
+        expect(result.content[0].text).toContain("naïve");
+      });
+
+      it("reads a meta http-equiv content-type declaration", async () => {
+        const html =
+          '<html><head><meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1">' +
+          "</head><body><p>naïve</p></body></html>";
+        mockFetch.mockResolvedValue(
+          fetchResponseFromBytes(latin1Bytes(html), { contentType: "text/html" }),
+        );
+
+        const mockPi = createMockPi();
+        await webSearchExtension(mockPi);
+        const tool = getRegisteredTool(mockPi, "web_fetch");
+        const result = await tool.execute(
+          "id-1",
+          { url: "https://example.com" },
+          undefined,
+          undefined,
+          {},
+        );
+
+        expect(result.content[0].text).toContain("naïve");
+      });
+
+      it("prefers the header charset over the page meta charset", async () => {
+        const html = '<html><head><meta charset="utf-8"></head><body><p>naïve</p></body></html>';
+        mockFetch.mockResolvedValue(
+          fetchResponseFromBytes(latin1Bytes(html), {
+            contentType: "text/html; charset=iso-8859-1",
+          }),
+        );
+
+        const mockPi = createMockPi();
+        await webSearchExtension(mockPi);
+        const tool = getRegisteredTool(mockPi, "web_fetch");
+        const result = await tool.execute(
+          "id-1",
+          { url: "https://example.com" },
+          undefined,
+          undefined,
+          {},
+        );
+
+        expect(result.content[0].text).toContain("naïve");
+      });
+
+      it("ignores a meta charset past the first 1024 bytes", async () => {
+        const padding = `<!-- ${"x".repeat(1200)} -->`;
+        const html = `<html><head>${padding}<meta charset="iso-8859-1"></head><body><p>naïve</p></body></html>`;
+        mockFetch.mockResolvedValue(
+          fetchResponseFromBytes(latin1Bytes(html), { contentType: "text/html" }),
+        );
+
+        const mockPi = createMockPi();
+        await webSearchExtension(mockPi);
+        const tool = getRegisteredTool(mockPi, "web_fetch");
+        const result = await tool.execute(
+          "id-1",
+          { url: "https://example.com" },
+          undefined,
+          undefined,
+          {},
+        );
+
+        // The declared charset is out of prescan range, so the body stays UTF-8.
+        expect(result.content[0].text).toContain("na\uFFFDve");
+      });
+
+      it("ignores a meta charset in a non-HTML body", async () => {
+        const body = '<meta charset="iso-8859-1">naïve';
+        mockFetch.mockResolvedValue(
+          fetchResponseFromBytes(latin1Bytes(body), { contentType: "text/plain" }),
+        );
+
+        const mockPi = createMockPi();
+        await webSearchExtension(mockPi);
+        const tool = getRegisteredTool(mockPi, "web_fetch");
+        const result = await tool.execute(
+          "id-1",
+          { url: "https://example.com/notes.txt" },
+          undefined,
+          undefined,
+          {},
+        );
+
+        expect(result.content[0].text).toContain("na\uFFFDve");
+      });
+
+      it.each(["x-unknown-charset", "", "utf8bogus", "charset"])(
+        "falls back to UTF-8 for the unusable charset label %j",
+        async (label) => {
+          const body = "Café crème";
+          mockFetch.mockResolvedValue(
+            fetchResponse(body, { contentType: `text/plain; charset=${label}` }),
+          );
+
+          const mockPi = createMockPi();
+          await webSearchExtension(mockPi);
+          const tool = getRegisteredTool(mockPi, "web_fetch");
+          const result = await tool.execute(
+            "id-1",
+            { url: "https://example.com/notes.txt" },
+            undefined,
+            undefined,
+            {},
+          );
+
+          expect(result.content[0].text).toContain("Café crème");
+        },
+      );
+
+      it("falls back to the meta charset when the header label is unusable", async () => {
+        const html =
+          '<html><head><meta charset="iso-8859-1"></head><body><p>naïve</p></body></html>';
+        mockFetch.mockResolvedValue(
+          fetchResponseFromBytes(latin1Bytes(html), {
+            contentType: "text/html; charset=x-unknown-charset",
+          }),
+        );
+
+        const mockPi = createMockPi();
+        await webSearchExtension(mockPi);
+        const tool = getRegisteredTool(mockPi, "web_fetch");
+        const result = await tool.execute(
+          "id-1",
+          { url: "https://example.com" },
+          undefined,
+          undefined,
+          {},
+        );
+
+        expect(result.content[0].text).toContain("naïve");
+      });
+
+      it("falls back to UTF-8 when neither the header nor the page names a charset", async () => {
+        mockFetch.mockResolvedValue(fetchResponse("Café crème", { contentType: "text/plain" }));
+
+        const mockPi = createMockPi();
+        await webSearchExtension(mockPi);
+        const tool = getRegisteredTool(mockPi, "web_fetch");
+        const result = await tool.execute(
+          "id-1",
+          { url: "https://example.com/notes.txt" },
+          undefined,
+          undefined,
+          {},
+        );
+
+        expect(result.content[0].text).toContain("Café crème");
+      });
+
+      it("reports an unreadable body as an error instead of throwing", async () => {
+        mockFetch.mockResolvedValue({
+          ...fetchResponse(""),
+          arrayBuffer: () => Promise.reject(new Error("Body stream failed")),
+        });
+
+        const mockPi = createMockPi();
+        await webSearchExtension(mockPi);
+        const tool = getRegisteredTool(mockPi, "web_fetch");
+        const result = await tool.execute(
+          "id-1",
+          { url: "https://example.com" },
+          undefined,
+          undefined,
+          {},
+        );
+
+        expect(result.isError).toBe(true);
+        expect(result.content[0].text).toBe("Error: Body stream failed");
+      });
     });
 
     it("rejects binary content types", async () => {
