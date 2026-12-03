@@ -9,13 +9,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import autoresearchExtension from "../../extensions/autoresearch/autoresearch.ts";
 import {
   CHECKS_TIMEOUT_MS,
+  changedFiles,
   parseMetric,
   runCommand,
 } from "../../extensions/autoresearch/src/measure.ts";
 import { clearPending } from "../../extensions/autoresearch/src/pending.ts";
 import { AUTORESEARCH_PARAMETERS } from "../../extensions/autoresearch/src/schemas.ts";
 import { bestEntry, spreadScore } from "../../extensions/autoresearch/src/stats.ts";
-import { autoDir, loadConfig, readLog } from "../../extensions/autoresearch/src/store.ts";
+import {
+  autoDir,
+  loadConfig,
+  loadUntrackedSnapshot,
+  readLog,
+} from "../../extensions/autoresearch/src/store.ts";
 import type { RunEntry } from "../../extensions/autoresearch/src/types.ts";
 import { cleanGitEnv } from "../../lib/git.ts";
 import { projectStateRelative } from "../../lib/paths.ts";
@@ -106,6 +112,18 @@ describe("autoresearch-extension", () => {
     });
     expect(run.details.pending.metric).toBe(Number(metricValue));
     return executeTool({ action: "log", status, description });
+  };
+
+  // Isolate git's ignore sources so project-state scenarios see a
+  // host-independent `git status`: /dev/null for global config, no system
+  // config, and an empty XDG dir for the default ignore file. Returns the
+  // XDG dir so the caller can remove it (vi.unstubAllEnvs does not).
+  const stubIsolatedGitEnv = async (): Promise<string> => {
+    vi.stubEnv("GIT_CONFIG_GLOBAL", "/dev/null");
+    vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+    const emptyXdgConfig = await mkdtemp(join(tmpdir(), "autoresearch-xdg-"));
+    vi.stubEnv("XDG_CONFIG_HOME", emptyXdgConfig);
+    return emptyXdgConfig;
   };
 
   beforeEach(async () => {
@@ -428,24 +446,34 @@ describe("autoresearch-extension", () => {
   });
 
   it("discard keeps project state created mid-campaign", async () => {
-    // A host global gitignore can hide .pi/<name>/ from git status; the
-    // scenario needs git to report the file so the removal loop sees it.
-    vi.stubEnv("GIT_CONFIG_GLOBAL", "/dev/null");
-    await initSession();
-    await mkdir(join(cwd, CONFIG_DIR_NAME, "missions"), { recursive: true });
-    await writeFile(join(cwd, CONFIG_DIR_NAME, "missions", "m1.json"), "{}");
+    const emptyXdgConfig = await stubIsolatedGitEnv();
+    try {
+      await initSession();
+      await mkdir(join(cwd, CONFIG_DIR_NAME, "missions"), { recursive: true });
+      await writeFile(join(cwd, CONFIG_DIR_NAME, "missions", "m1.json"), "{}");
 
-    await writeFile(join(cwd, "code.txt"), "experiment edit\n");
-    await executeTool({ action: "run", description: "experiment alongside other extensions" });
-    await executeTool({
-      action: "log",
-      status: "discard",
-      description: "experiment alongside other extensions",
-    });
+      await writeFile(join(cwd, "code.txt"), "experiment edit\n");
+      await executeTool({ action: "run", description: "experiment alongside other extensions" });
+      // The removal loop only sees paths git reports; fail loudly here
+      // rather than passing vacuously when an ignore rule hides the path.
+      expect((await changedFiles(cwd)).untracked).toContain(
+        projectStateRelative("missions/m1.json"),
+      );
+      await executeTool({
+        action: "log",
+        status: "discard",
+        description: "experiment alongside other extensions",
+      });
 
-    expect(existsSync(join(cwd, CONFIG_DIR_NAME, "missions", "m1.json"))).toBe(true);
-    // The experiment's own tracked change is still reverted.
-    expect(await readFile(join(cwd, "code.txt"), "utf8")).toBe("v1\n");
+      expect(existsSync(join(cwd, CONFIG_DIR_NAME, "missions", "m1.json"))).toBe(true);
+      // The experiment's own tracked change is still reverted.
+      expect(await readFile(join(cwd, "code.txt"), "utf8")).toBe("v1\n");
+      // The log path re-baselines what the discard left behind, so the
+      // surviving state is protected as pre-existing from here on.
+      expect(await loadUntrackedSnapshot(cwd)).toContain(projectStateRelative("missions/m1.json"));
+    } finally {
+      await rm(emptyXdgConfig, { recursive: true, force: true });
+    }
   });
 
   it("keep commits only the current experiment changes", async () => {
@@ -1102,37 +1130,41 @@ describe("autoresearch-extension", () => {
   });
 
   it("a scoped stop keeps project state recorded by the pending run", async () => {
-    vi.stubEnv("GIT_CONFIG_GLOBAL", "/dev/null");
-    mockCtx.sessionManager.getSessionId = vi.fn(() => "session-A");
-    await initSession();
-    // Created before the run so the pending path set records it.
-    await mkdir(join(cwd, CONFIG_DIR_NAME, "missions"), { recursive: true });
-    await writeFile(join(cwd, CONFIG_DIR_NAME, "missions", "m1.json"), "{}");
+    const emptyXdgConfig = await stubIsolatedGitEnv();
+    try {
+      mockCtx.sessionManager.getSessionId = vi.fn(() => "session-A");
+      await initSession();
+      // Created before the run so the pending path set records it.
+      await mkdir(join(cwd, CONFIG_DIR_NAME, "missions"), { recursive: true });
+      await writeFile(join(cwd, CONFIG_DIR_NAME, "missions", "m1.json"), "{}");
 
-    await writeFile(join(cwd, "code.txt"), "owner experiment\n");
-    await executeTool({ action: "run", description: "owner run" });
-    const pending = JSON.parse(
-      await readFile(join(cwd, CONFIG_DIR_NAME, "autoresearch", "pending.json"), "utf8"),
-    );
-    expect(pending.changes).toEqual({
-      tracked: ["code.txt"],
-      untracked: [projectStateRelative("missions/m1.json")],
-    });
+      await writeFile(join(cwd, "code.txt"), "owner experiment\n");
+      await executeTool({ action: "run", description: "owner run" });
+      const pending = JSON.parse(
+        await readFile(join(cwd, CONFIG_DIR_NAME, "autoresearch", "pending.json"), "utf8"),
+      );
+      expect(pending.changes).toEqual({
+        tracked: ["code.txt"],
+        untracked: [projectStateRelative("missions/m1.json")],
+      });
 
-    const foreignCtx = createMockContext();
-    (foreignCtx as { cwd: string }).cwd = cwd;
-    foreignCtx.sessionManager.getSessionId = vi.fn(() => "session-B");
-    const tool = mockPi.registerTool.mock.calls[0][0];
-    await tool.execute(
-      "foreign-stop",
-      { action: "stop" } as never,
-      undefined,
-      undefined,
-      foreignCtx,
-    );
+      const foreignCtx = createMockContext();
+      (foreignCtx as { cwd: string }).cwd = cwd;
+      foreignCtx.sessionManager.getSessionId = vi.fn(() => "session-B");
+      const tool = mockPi.registerTool.mock.calls[0][0];
+      await tool.execute(
+        "foreign-stop",
+        { action: "stop" } as never,
+        undefined,
+        undefined,
+        foreignCtx,
+      );
 
-    expect(existsSync(join(cwd, CONFIG_DIR_NAME, "missions", "m1.json"))).toBe(true);
-    expect(await readFile(join(cwd, "code.txt"), "utf8")).toBe("v1\n");
+      expect(existsSync(join(cwd, CONFIG_DIR_NAME, "missions", "m1.json"))).toBe(true);
+      expect(await readFile(join(cwd, "code.txt"), "utf8")).toBe("v1\n");
+    } finally {
+      await rm(emptyXdgConfig, { recursive: true, force: true });
+    }
   });
 
   it("a foreign stop of a legacy pending run falls back to the unscoped revert", async () => {

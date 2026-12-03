@@ -18,7 +18,7 @@ The agent then loops: edit code → `action=run` → `action=log` with `status=k
 - **Correctness gate**: if `checks` is configured, it runs before measuring; a failure auto-reverts the changes and logs `checks_failed`.
 - **Spread score**: after 3+ measured runs the tool reports `|best − baseline|` relative to observed run-to-run variation (1.4826 × MAD over baseline and kept runs). This is a descriptive number, not a confidence measure — every run comes from a different code revision, so the spread mixes treatment effects with variation. Below 1x the delta is small relative to the observed spread and the agent is told to re-measure before trusting it.
 - **Runaway guards**: iteration cap (`maxIterations`) stops the loop; two consecutive prompts without a newly logged experiment stop the loop and hand control back.
-- **Keeps are commits**: only the current experiment's changes are staged and committed with the metric in the message; discards restore only those changes. Work that predates the experiment is never consumed.
+- **Keeps are commits**: only the current experiment's changes are staged and committed with the metric in the message; discards restore only those changes. Work that predates the experiment is never consumed. Untracked project state under `.pi/` written by other extensions while the campaign runs is treated as infrastructure: init ignores it, keeps never stage it, and discards never remove it.
 
 ## Pi APIs Used
 

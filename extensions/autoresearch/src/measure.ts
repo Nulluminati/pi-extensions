@@ -211,7 +211,9 @@ export async function commitExperiment(
  * config dir (`.pi/…`) written by other Pi extensions during the campaign is
  * infrastructure, never an experiment change: init exempts it from the
  * clean-tree check and a keep never stages it, so a discard never removes
- * it. A missing snapshot (legacy campaigns) leaves untracked files alone for
+ * it. State the experiment itself created under the config dir also
+ * survives, and the log and checks paths re-baseline it as pre-existing.
+ * A missing snapshot (legacy campaigns) leaves untracked files alone for
  * the same reason.
  *
  * `scope` narrows the revert to the paths the pending run recorded. A stop
