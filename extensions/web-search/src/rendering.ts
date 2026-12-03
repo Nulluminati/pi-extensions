@@ -27,7 +27,10 @@ export function renderSearchResult(
   theme: Theme,
 ) {
   const details = result.details as Record<string, unknown> | undefined;
-  const query = String(details?.query ?? "");
+  // The query comes from the tool call, not from a remote page, so source-side
+  // stripping does not cover it. A prompt-injected page can steer the model
+  // into an escape sequence in a parameter, and this line reaches the terminal.
+  const query = stripControlCharacters(String(details?.query ?? ""));
   const count = Number(details?.resultCount ?? 0);
   const isError = Boolean(details?.isError);
   const errorText = isError
@@ -74,7 +77,9 @@ export function renderFetchResult(
   theme: Theme,
 ) {
   const details = result.details as Record<string, unknown> | undefined;
-  const url = String(details?.url ?? "");
+  // The url parameter comes from the tool call, so a prompt-injected page can
+  // steer an escape sequence into it. Strip it here as well.
+  const url = stripControlCharacters(String(details?.url ?? ""));
   const isError = Boolean(details?.isError);
   const errorText = isError
     ? result.content[0]?.type === "text"

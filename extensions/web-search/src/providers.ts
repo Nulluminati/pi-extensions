@@ -37,7 +37,7 @@ function normalizeBraveResults(raw: BraveRawResponse, maxResults: number): Searc
   // even when the response carries more entries than requested.
   return (raw.web?.results ?? []).slice(0, maxResults).map((r) => ({
     title: cleanSearchTextField(r.title),
-    url: r.url ?? "",
+    url: stripControlCharacters(r.url ?? ""),
     snippet: cleanSearchTextField(r.description),
   }));
 }
@@ -110,7 +110,7 @@ function formatSyntheticSnippet(text: string | undefined, published: string | un
     snippet = `${snippet.slice(0, SYNTHETIC_SNIPPET_MAX_CHARS).trimEnd()}…`;
   }
   if (published) {
-    const datePart = published.slice(0, 10);
+    const datePart = stripControlCharacters(published).slice(0, 10);
     if (datePart) {
       snippet = snippet ? `${datePart} — ${snippet}` : datePart;
     }
@@ -121,7 +121,7 @@ function formatSyntheticSnippet(text: string | undefined, published: string | un
 function normalizeSyntheticResults(raw: SyntheticRawResponse, maxResults: number): SearchResult[] {
   return (raw.results ?? []).slice(0, maxResults).map((r) => ({
     title: cleanSearchTextField(r.title),
-    url: r.url ?? "",
+    url: stripControlCharacters(r.url ?? ""),
     snippet: formatSyntheticSnippet(r.text, r.published),
   }));
 }
@@ -179,7 +179,7 @@ function normalizeSearXngResults(raw: SearXngRawResponse, maxResults: number): S
     .slice(0, maxResults)
     .map((r) => ({
       title: cleanSearchTextField(r.title),
-      url: r.url ?? "",
+      url: stripControlCharacters(r.url ?? ""),
       snippet: cleanSearchTextField(r.content),
     }));
 }

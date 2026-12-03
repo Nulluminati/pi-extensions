@@ -2221,12 +2221,26 @@ describe("remote text safety", () => {
       const tool = await fetchTool();
       const result = {
         content: [{ type: "text", text: `body${CLEAR_SCREEN}text` }],
-        details: { url: "https://example.com", title: `t${SET_TITLE}` },
+        details: { url: `https://example.com${CLEAR_SCREEN}`, title: `t${SET_TITLE}` },
+      };
+
+      for (const expanded of [false, true]) {
+        const lines = renderResultLines(tool, result, expanded);
+        expect(lines).not.toContain(ESC);
+        expect(lines).not.toContain(BEL);
+      }
+    });
+
+    it("strips escapes from the url parameter in the status line", async () => {
+      const tool = await fetchTool();
+      const result = {
+        content: [{ type: "text", text: "body" }],
+        details: { url: `https://example.com/${CLIPBOARD_WRITE}` },
       };
 
       const collapsed = renderResultLines(tool, result, false);
+      expect(collapsed).toContain("https://example.com/]52;c;cGF3bmVk");
       expect(collapsed).not.toContain(ESC);
-      expect(collapsed).not.toContain(BEL);
       expect(renderResultLines(tool, result, true)).not.toContain(ESC);
     });
   });
@@ -2240,12 +2254,12 @@ describe("remote text safety", () => {
       return getRegisteredTool(mockPi, "web_search");
     }
 
-    it("strips escapes from Brave titles and snippets", async () => {
+    it("strips escapes from Brave titles, snippets, and urls", async () => {
       mockFetch.mockResolvedValue(
         braveSearchResponse([
           {
             title: `evil${ESC}[5m${CLEAR_SCREEN}`,
-            url: "https://example.com",
+            url: `https://example.com/${CLEAR_SCREEN}`,
             description: `snippet${CLIPBOARD_WRITE}`,
           },
         ]),
@@ -2255,14 +2269,16 @@ describe("remote text safety", () => {
       const result = await tool.execute("id-1", { query: "q" }, undefined, undefined, {});
 
       expect(result.content[0].text).toContain("evil[5m[2J");
+      expect(result.content[0].text).toContain("https://example.com/[2J");
       expect(result.content[0].text).toContain("snippet]52;c;cGF3bmVk");
       expect(result.content[0].text).not.toContain(ESC);
       expect(result.details.results[0].title).toBe("evil[5m[2J");
+      expect(result.details.results[0].url).toBe("https://example.com/[2J");
       expect(renderResultLines(tool, result, true)).not.toContain(ESC);
       expect(renderResultLines(tool, result, false)).not.toContain(ESC);
     });
 
-    it("strips escapes from SearXNG titles and snippets", async () => {
+    it("strips escapes from SearXNG titles, snippets, and urls", async () => {
       vi.stubEnv("SEARXNG_URL", "http://localhost:8080");
       const mockPi = createMockPi();
       await webSearchExtension(mockPi);
@@ -2270,7 +2286,11 @@ describe("remote text safety", () => {
       await getCommandHandler(mockPi, "websearch:select")("searxng", mockCtx);
       mockFetch.mockResolvedValue(
         searxngSearchResponse([
-          { title: `t${CLEAR_SCREEN}`, url: "https://example.com", content: `c${SET_TITLE}` },
+          {
+            title: `t${CLEAR_SCREEN}`,
+            url: `https://example.com/${SET_TITLE}`,
+            content: `c${SET_TITLE}`,
+          },
         ]),
       );
       const tool = getRegisteredTool(mockPi, "web_search");
@@ -2278,8 +2298,10 @@ describe("remote text safety", () => {
       const result = await tool.execute("id-1", { query: "q" }, undefined, undefined, mockCtx);
 
       expect(result.content[0].text).toContain("c]0;pwned");
+      expect(result.content[0].text).toContain("https://example.com/]0;pwned");
       expect(result.content[0].text).not.toContain(ESC);
       expect(result.content[0].text).not.toContain(BEL);
+      expect(result.details.results[0].url).toBe("https://example.com/]0;pwned");
       expect(renderResultLines(tool, result, true)).not.toContain(ESC);
     });
 
@@ -2292,7 +2314,7 @@ describe("remote text safety", () => {
         syntheticSearchResponse([
           {
             title: `ok${SET_TITLE}`,
-            url: "https://example.com",
+            url: `https://example.com/${CLEAR_SCREEN}`,
             text: `excerpt${CLIPBOARD_WRITE}`,
             published: "2025-11-05T00:00:00.000Z",
           },
@@ -2303,9 +2325,34 @@ describe("remote text safety", () => {
       const result = await tool.execute("id-1", { query: "q" }, undefined, undefined, mockCtx);
 
       expect(result.content[0].text).toContain("ok]0;pwned");
+      expect(result.content[0].text).toContain("https://example.com/[2J");
       expect(result.content[0].text).toContain("excerpt]52;c;cGF3bmVk");
       expect(result.content[0].text).not.toContain(ESC);
       expect(result.details.results[0].title).toBe("ok]0;pwned");
+      expect(result.details.results[0].url).toBe("https://example.com/[2J");
+    });
+
+    it("strips escapes from the Synthetic publish date", async () => {
+      const mockPi = createMockPi();
+      await webSearchExtension(mockPi);
+      const mockCtx = withSyntheticKey(createMockCommandContext(), "syn-key");
+      await getCommandHandler(mockPi, "websearch:select")("synthetic", mockCtx);
+      mockFetch.mockResolvedValue(
+        syntheticSearchResponse([
+          {
+            title: "ok",
+            url: "https://example.com",
+            text: "excerpt",
+            published: `20${ESC}25-11-05T00:00:00.000Z`,
+          },
+        ]),
+      );
+      const tool = getRegisteredTool(mockPi, "web_search");
+
+      const result = await tool.execute("id-1", { query: "q" }, undefined, undefined, mockCtx);
+
+      expect(result.content[0].text).toContain("2025-11-05 — excerpt");
+      expect(result.content[0].text).not.toContain(ESC);
     });
 
     it("strips escapes from a provider error body", async () => {
@@ -2330,14 +2377,30 @@ describe("remote text safety", () => {
       const result = {
         content: [{ type: "text", text: `body${CLEAR_SCREEN}` }],
         details: {
-          query: "q",
+          query: `q${SET_TITLE}`,
           resultCount: 1,
           results: [{ title: `title${SET_TITLE}`, url: "https://example.com", snippet: "s" }],
         },
       };
 
+      for (const expanded of [false, true]) {
+        const lines = renderResultLines(tool, result, expanded);
+        expect(lines).not.toContain(ESC);
+        expect(lines).not.toContain(BEL);
+      }
+    });
+
+    it("strips escapes from the query parameter in the status line", async () => {
+      const tool = await braveTool();
+      const result = {
+        content: [{ type: "text", text: "body" }],
+        details: { query: `q${CLIPBOARD_WRITE}`, resultCount: 1, results: [] },
+      };
+
+      const collapsed = renderResultLines(tool, result, false);
+      expect(collapsed).toContain("q]52;c;cGF3bmVk");
+      expect(collapsed).not.toContain(ESC);
       expect(renderResultLines(tool, result, true)).not.toContain(ESC);
-      expect(renderResultLines(tool, result, true)).not.toContain(BEL);
     });
   });
 });

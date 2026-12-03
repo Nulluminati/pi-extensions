@@ -93,7 +93,7 @@ The active provider is held in closure scope (per Pi instance) and is chosen on 
 2. **Validation** — ensures the query is non-empty; clamps `max_results` to 1–10.
 3. **Config check** — if the active provider has no credentials, returns an error pointing at `authHint` and `/websearch:select`.
 4. **Search** — delegates to the provider (e.g. Brave `GET /res/v1/web/search` or Synthetic `POST /v2/search`).
-5. **Normalize + format** — builds `**Title**\nURL\nSnippet` per result. Synthetic excerpts are capped (~500 chars) and prefixed with their publish date. Control characters are dropped from every title and snippet.
+5. **Normalize + format** — builds `**Title**\nURL\nSnippet` per result. Synthetic excerpts are capped (~500 chars) and prefixed with their publish date. Control characters are dropped from every title, snippet, and URL, and from the Synthetic publish date.
 6. **Truncation** — output over 50,000 characters is truncated and spilled to a temp file.
 7. **Rendering** — collapsed summary (`🔍 Search: "query" — 5 results`), expanded preview (first 5 result titles), or an error line.
 
@@ -108,7 +108,7 @@ The active provider is held in closure scope (per Pi instance) and is chosen on 
 
 ### Remote text safety
 
-Page text, titles, search snippets, error bodies, HTTP status lines, and the `Content-Type` header are remote input. Each one passes `stripControlCharacters()`, which turns CRLF and lone CR into LF and drops the other C0/C1 control characters. Newline and tab stay. This runs before the text reaches the model context and before the renderer puts it on screen, so a fetched page cannot drive the terminal: no clear-screen, no title rewrite, no SGR attributes, no OSC 52 clipboard write.
+Page text, titles, search snippets, result URLs, publish dates, error bodies, HTTP status lines, and the `Content-Type` header are remote input. Each one passes `stripControlCharacters()`, which turns CRLF and lone CR into LF and drops the other C0/C1 control characters. Newline and tab stay. This runs before the text reaches the model context. The renderer runs the same pass on every line it prints, including the model-supplied `query` and `url` parameters, so a fetched page cannot drive the terminal: no clear-screen, no title rewrite, no SGR attributes, no OSC 52 clipboard write.
 
 ### Truncation and spillover
 
@@ -121,7 +121,7 @@ Both tools use a shared `truncateWithSpill()` helper: output within the 50,000-c
 - **Persisted across sessions** — The chosen provider is stored as a custom session entry and restored on `session_start`, so reloading keeps your preference.
 - **First-configured default** — When nothing is persisted, the first provider with credentials wins, so a fresh session just works without extra setup.
 - **Provider resolves its own auth** — Brave reads `$BRAVE_API_KEY`; Synthetic reuses the same resolution as the synthetic model provider (`modelRegistry.getApiKeyForProvider("synthetic")` then `$SYNTHETIC_API_KEY`), so a single configured key covers both models and search; SearXNG needs only `$SEARXNG_URL` (plus optional `$SEARXNG_API_KEY` for token-protected instances).
-- **Remote text cannot drive the terminal** — Every remote string is stripped of control characters at the source and again in the renderer, so a hostile page or search payload cannot clear the screen, rewrite the title, or use OSC 52 to write the clipboard.
+- **Remote text cannot drive the terminal** — Every remote string is stripped of control characters at the source. Every render line is stripped again, including the model-supplied tool parameters, so a hostile page or search payload cannot clear the screen, rewrite the title, or use OSC 52 to write the clipboard.
 - **No external npm dependencies** — Uses Node built-ins (`fetch`, `fs/promises`, `os`, `path`) and Pi's TUI components only. Pi transpiles extensions directly.
 - **AbortSignal propagation** — The caller's signal is wired into a shared timeout controller across all network call sites (fetch, Brave, Synthetic, SearXNG) so requests cancel promptly.
 - **No proxy support** — Requests use the platform `fetch`, which ignores `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`. Proxied environments (common on managed corporate machines) are unsupported; use a transparent proxy or a VPN.
