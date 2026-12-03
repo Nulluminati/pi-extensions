@@ -239,17 +239,18 @@ export default async function todosExtension(pi: ExtensionAPI) {
   pi.registerCommand("todos:clear", {
     description: "Clear the todo list",
     handler: async (_args, ctx: ExtensionCommandContext) => {
-      if (!ctx.hasUI) return;
+      // Pi dispatches commands in every run mode, and only the panel needs a
+      // UI. Mutate first; notify only when a UI can show the message.
       clearTodoItems(pi);
-      ctx.ui.notify("Todo list cleared.", "info");
+      if (ctx.hasUI) ctx.ui.notify("Todo list cleared.", "info");
     },
   });
 
   pi.registerCommand("todos:clear-completed", {
     description: "Remove completed items, keeping open ones",
     handler: async (_args, ctx: ExtensionCommandContext) => {
-      if (!ctx.hasUI) return;
       const removed = removeCompletedTodoItems(pi);
+      if (!ctx.hasUI) return;
       ctx.ui.notify(
         removed > 0 ? `Removed ${removed} completed item(s).` : "No completed items to remove.",
         "info",

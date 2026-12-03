@@ -7,7 +7,7 @@ import {
 import { afterEach, describe, expect, it } from "vitest";
 import backgroundJobsExtension from "../../extensions/background-jobs/background-jobs.ts";
 import todosExtension from "../../extensions/todos/todos.ts";
-import { TODOS_ENTRY_TYPE } from "../../lib/todos.ts";
+import { TODOS_ENTRY_TYPE, type TodoItem } from "../../lib/todos.ts";
 import { createPiSession, type PiSession } from "../harness/pi-session.ts";
 
 let harness: PiSession | undefined;
@@ -83,6 +83,41 @@ describe("todos in a real Pi session", () => {
       { toolName: "todo", content: [{ type: "text", text: "1. ☑ carried over" }] },
     ]);
   });
+
+  it.each([
+    ["todos:clear", [{ text: "keep me", completed: false }], []],
+    [
+      "todos:clear-completed",
+      [
+        { text: "keep me", completed: false },
+        { text: "done already", completed: true },
+      ],
+      [{ text: "keep me", completed: false }],
+    ],
+  ] as Array<[string, TodoItem[], TodoItem[]]>)(
+    "runs /%s from a prompt in rpc mode, where there is no UI",
+    async (command, startItems, expectedItems) => {
+      harness = await createPiSession({
+        extensions: [todosExtension],
+        mode: "rpc",
+        setup: (sessionManager) => {
+          if (startItems.length > 0) {
+            sessionManager.appendCustomEntry(TODOS_ENTRY_TYPE, { items: startItems });
+          }
+        },
+      });
+
+      await harness.session.prompt(`/${command}`);
+
+      const persisted = harness.sessionManager
+        .getEntries()
+        .filter((entry) => entry.type === "custom" && entry.customType === TODOS_ENTRY_TYPE);
+      expect(persisted.at(-1)).toMatchObject({ data: { items: expectedItems } });
+      // The command runs without a model turn, so the list must change through
+      // the command handler alone.
+      expect(harness.requests).toHaveLength(0);
+    },
+  );
 
   it.each([
     [

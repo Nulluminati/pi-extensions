@@ -1075,6 +1075,47 @@ describe("todos-extension", () => {
       expect(mockCtx.ui.notify).toHaveBeenCalledWith("Removed 2 completed item(s).", "info");
     });
 
+    it("/todos:clear mutates without a UI and skips the notification", async () => {
+      const mockPi = createMockPi();
+      const mockCtx = createMockCommandContext();
+      mockCtx.hasUI = false;
+      await todosExtension(mockPi);
+      const tool = getTool(mockPi);
+      await tool.execute(
+        "call-1",
+        { action: "add", items: ["one"] },
+        undefined,
+        undefined,
+        mockCtx,
+      );
+
+      await getCommandHandler(mockPi, "todos:clear")("", mockCtx);
+
+      expect(getTodoItems(mockPi)).toEqual([]);
+      expect(mockCtx.ui.notify).not.toHaveBeenCalled();
+    });
+
+    it("/todos:clear-completed mutates without a UI and skips the notification", async () => {
+      const mockPi = createMockPi();
+      const mockCtx = createMockCommandContext();
+      mockCtx.hasUI = false;
+      await todosExtension(mockPi);
+      const tool = getTool(mockPi);
+      await tool.execute(
+        "call-1",
+        { action: "add", items: ["one", "two"] },
+        undefined,
+        undefined,
+        mockCtx,
+      );
+      await tool.execute("call-2", { action: "check", ids: [1] }, undefined, undefined, mockCtx);
+
+      await getCommandHandler(mockPi, "todos:clear-completed")("", mockCtx);
+
+      expect(getTodoItems(mockPi).map((item) => item.text)).toEqual(["two"]);
+      expect(mockCtx.ui.notify).not.toHaveBeenCalled();
+    });
+
     it("/todos:clear-completed reports when nothing is completed", async () => {
       const mockPi = createMockPi();
       const mockCtx = createMockCommandContext();
