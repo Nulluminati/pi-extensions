@@ -139,7 +139,9 @@ export async function claimPending(
   } catch (error) {
     await unlink(tmp).catch(() => {});
     if (isNodeError(error) && error.code === "EEXIST") return false;
-    throw new Error(`autoresearch pending state ${path} could not be claimed: ${String(error)}`);
+    throw new Error(
+      `autoresearch pending state ${path} could not be claimed: ${String(error)} Claiming needs hard-link support (link(2)); filesystems without it (some network mounts and container overlays) cannot hold a pending claim.`,
+    );
   }
   state.pending = claim;
   return true;

@@ -3,7 +3,8 @@
  *  later keeps and discards. */
 
 import type { AgentToolResult, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { isProjectStatePath } from "../../../lib/paths.ts";
+import { runGit } from "../../../lib/git.ts";
+import { isProjectStatePath, projectStateRelative } from "../../../lib/paths.ts";
 import { buildSummary, formatSummary } from "./format.ts";
 import {
   changedFiles,
@@ -34,6 +35,29 @@ import type {
   PublishFn,
   RunEntry,
 } from "./types.ts";
+
+// --- Helpers ---
+
+/** True when git currently ignores a file inside the campaign state
+ *  directory. The local exclude is the only thing standing between
+ *  keep/revert cycles and the campaign record, which now spans the whole
+ *  run via pending.json, so init verifies it instead of trusting the
+ *  write. */
+async function isAutoDirIgnored(cwd: string): Promise<boolean> {
+  try {
+    await runGit(cwd, [
+      "check-ignore",
+      "-q",
+      `${projectStateRelative("autoresearch")}/pending.json`,
+    ]);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "GIT_BINARY_MISSING") throw error;
+    // Exit 1 (not ignored) and any other git failure both mean the record
+    // is not protected.
+    return false;
+  }
+}
 
 // --- Init action ---
 
@@ -106,6 +130,16 @@ export async function initAction(
     }
     // Re-init must not erase an unreadable or corrupt pending experiment.
     await loadPending(state, cwd);
+    // Exclude the campaign state from git before anything else can depend
+    // on it, and refuse to start when the exclude does not take effect:
+    // an unprotected record could be destroyed by revert cycles and shows
+    // up in the clean-status checks many campaigns gate on.
+    await excludeAutoFromGit(cwd);
+    if (!(await isAutoDirIgnored(cwd))) {
+      throw new Error(
+        `Could not exclude ${projectStateRelative("autoresearch")}/ from git locally (check .git/info/exclude). Refusing to start an unprotected campaign.`,
+      );
+    }
     if (existing?.stopped || (await configFileExists(cwd))) {
       // A stop only deactivates the campaign; archive its log so the new
       // campaign starts with a clean baseline and run numbering. A file that
@@ -143,7 +177,6 @@ export async function initAction(
     await saveConfig(cwd, config);
     return config;
   });
-  await excludeAutoFromGit(cwd);
   await savePrompt(cwd, config, typeof params.notes === "string" ? params.notes : undefined);
   await clearPending(state, cwd);
 

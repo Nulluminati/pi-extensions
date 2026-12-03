@@ -24,7 +24,9 @@ export interface PendingMeasurement {
   durationMs?: number;
   description: string;
   hypothesis?: string;
-  /** Absent on pending runs recorded before the field existed. */
+  /** The revert scope: what the worktree held when the run claimed the
+   *  slot, unioned with what checks and the measure command changed.
+   *  Absent on pending runs recorded before the field existed. */
   changes?: PendingChanges;
 }
 

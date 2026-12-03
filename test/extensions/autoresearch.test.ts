@@ -8,6 +8,7 @@ import {
   readdir,
   readFile,
   rm,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -208,6 +209,24 @@ describe("autoresearch-extension", () => {
   it("init rejects a second active session", async () => {
     await initSession();
     await expect(initSession()).rejects.toThrow(/already exists|active autoresearch/);
+  });
+
+  it("init refuses to start when the local git exclude does not take effect", async () => {
+    // Isolate git's ignore sources: this host's global excludes file also
+    // ignores the state directory, which would mask the broken local one.
+    const emptyXdgConfig = await stubIsolatedGitEnv();
+    try {
+      // The exclude file is a symlink to /dev/null: the pattern write
+      // vanishes silently, so the campaign state would stay visible to git.
+      const excludePath = join(cwd, ".git", "info", "exclude");
+      await rm(excludePath, { force: true });
+      await symlink("/dev/null", excludePath);
+      await expect(initSession()).rejects.toThrow(/exclude/i);
+      // No campaign exists for the unprotected state directory.
+      expect(await loadConfig(cwd)).toBeUndefined();
+    } finally {
+      await rm(emptyXdgConfig, { recursive: true, force: true });
+    }
   });
 
   it("concurrent inits serialize on the config lock so only one campaign wins", async () => {
@@ -791,6 +810,7 @@ describe("autoresearch-extension", () => {
 
   it("a concurrent second run fails fast with the pending error instead of measuring the same run number", async () => {
     await initSession({ measure: "sleep 0.3; cat metric.txt; echo x >> measure-runs.txt" });
+    await writeFile(join(cwd, "code.txt"), "parallel experiment edit\n");
     const settled = await Promise.allSettled([
       executeTool({ action: "run", description: "parallel A" }),
       executeTool({ action: "run", description: "parallel B" }),
@@ -816,10 +836,16 @@ describe("autoresearch-extension", () => {
     // The surviving claim is the winner's, for the next run number.
     const pending = JSON.parse(
       await readFile(join(cwd, CONFIG_DIR_NAME, "autoresearch", "pending.json"), "utf8"),
-    ) as { run: number; description: string };
+    ) as { run: number; description: string; changes?: { tracked: string[] } };
     expect(pending.run).toBe(2);
     expect(pending.description).toBe(winner.value.details.pending.description);
     expect(contentText(winner.value)).toContain("Run 2: time=100");
+    // The claim carries a revert scope, and it grows with the measurement:
+    // the experiment edit the winner measured is in it.
+    expect(pending.changes?.tracked).toContain("code.txt");
+    // The loser's failed claim attempt leaves no staging file behind.
+    const stateFiles = await readdir(join(cwd, CONFIG_DIR_NAME, "autoresearch"));
+    expect(stateFiles.filter((f) => f.endsWith(".tmp"))).toEqual([]);
   });
 
   it("run claims the pending slot before the measure command starts", async () => {
@@ -847,16 +873,56 @@ describe("autoresearch-extension", () => {
     });
   });
 
-  it("stop reverts and clears an interrupted claim so re-init can start over", async () => {
+  it("stop reverts an interrupted claim's recorded changes and clears it so re-init can start over", async () => {
     await initSession();
     await writeFile(join(cwd, "code.txt"), "interrupted experiment\n");
     const pendingPath = join(cwd, CONFIG_DIR_NAME, "autoresearch", "pending.json");
-    await writeFile(pendingPath, JSON.stringify({ run: 2, description: "interrupted" }));
+    await writeFile(
+      pendingPath,
+      JSON.stringify({
+        run: 2,
+        description: "interrupted",
+        changes: { tracked: ["code.txt"], untracked: [] },
+      }),
+    );
+    // Work created after the run was interrupted is not the experiment's;
+    // the claim's scope must leave it alone.
+    await writeFile(join(cwd, "notes.txt"), "user work after the crash\n");
 
     await executeTool({ action: "stop" });
     expect(existsSync(pendingPath)).toBe(false);
     expect(await readFile(join(cwd, "code.txt"), "utf8")).toBe("v1\n");
+    expect(await readFile(join(cwd, "notes.txt"), "utf8")).toBe("user work after the crash\n");
+    // The surviving user file is pre-existing untracked work now; remove it
+    // so the fresh campaign's clean-tree check passes.
+    await rm(join(cwd, "notes.txt"));
     await expect(initSession()).resolves.toBeDefined();
+  });
+
+  it("a run refuses to report when the campaign is stopped mid-measure", async () => {
+    await initSession({ measure: "sleep 0.3; cat metric.txt" });
+    await writeFile(join(cwd, "code.txt"), "mid-measure stop edit\n");
+    const pendingPath = join(cwd, CONFIG_DIR_NAME, "autoresearch", "pending.json");
+    const runPromise = executeTool({ action: "run", description: "racing stop" });
+    // Land the stop while the measure command is still running.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await executeTool({ action: "stop" });
+
+    // The run must not resurrect the pending file or report a result the
+    // agent cannot log for a stopped campaign.
+    await expect(runPromise).rejects.toThrow(/stopped/);
+    expect(existsSync(pendingPath)).toBe(false);
+  });
+
+  it("an unexpected error after the claim releases the pending slot", async () => {
+    await initSession();
+    await writeFile(join(cwd, "code.txt"), "experiment edit\n");
+    // Without a repository, the changedFiles call after the measurement
+    // throws; the run fails but must not strand its claim.
+    await rm(join(cwd, ".git"), { recursive: true, force: true });
+    const pendingPath = join(cwd, CONFIG_DIR_NAME, "autoresearch", "pending.json");
+    await expect(executeTool({ action: "run", description: "doomed run" })).rejects.toThrow();
+    expect(existsSync(pendingPath)).toBe(false);
   });
 
   it("keep with a corrupt untracked snapshot fails loudly and does not commit", async () => {

@@ -21,6 +21,7 @@ import {
   loadUntrackedSnapshot,
   nextRunNumber,
   readLog,
+  requireOwnedConfig,
   saveUntrackedSnapshot,
   stopConfig,
 } from "./store.ts";
@@ -28,6 +29,7 @@ import type {
   AutoConfig,
   AutoresearchParams,
   InstanceState,
+  PendingChanges,
   PublishFn,
   RunEntry,
 } from "./types.ts";
@@ -38,6 +40,15 @@ const ALREADY_PENDING_MESSAGE =
   "A run is already pending. Log it (action=log) before running again.";
 
 // --- Run action ---
+
+/** The revert scope covers everything the worktree held when the run claimed
+ *  the slot plus everything checks and the measure command changed. */
+function unionChanges(a: PendingChanges, b: PendingChanges): PendingChanges {
+  return {
+    tracked: [...new Set([...a.tracked, ...b.tracked])].sort(),
+    untracked: [...new Set([...a.untracked, ...b.untracked])].sort(),
+  };
+}
 
 export async function runAction(
   state: InstanceState,
@@ -54,6 +65,11 @@ export async function runAction(
   // Validate the history before checks or a measurement can change the tree.
   const entries = await readLog(cwd);
   const runNumber = nextRunNumber(entries);
+  // Snapshot what the worktree holds before checks or the measure command
+  // run: the claim's revert scope. A stop of this run — including one that
+  // recovers a session which died mid-measurement — then reverts only the
+  // experiment's own work, never unrelated changes.
+  const claimChanges = await changedFiles(cwd);
   // Claim the pending slot before checks or the measure command run: the
   // claim is an exclusive create, so of several concurrent runs exactly one
   // proceeds and the losers fail here instead of measuring the same run
@@ -62,85 +78,101 @@ export async function runAction(
     run: runNumber,
     description,
     ...(typeof params.hypothesis === "string" ? { hypothesis: params.hypothesis } : {}),
+    changes: claimChanges,
   });
   if (!claimed) throw new Error(ALREADY_PENDING_MESSAGE);
-
-  // Correctness gate first.
-  if (config.checks) {
-    const checks = await runCommand(config.checks, cwd, CHECKS_TIMEOUT_MS);
-    if (!checks.ok) {
-      await discardExperiment(cwd, await loadUntrackedSnapshot(cwd), config.dirtyAtInit);
-      await saveUntrackedSnapshot(cwd, await listUntracked(cwd));
-      const entry: RunEntry = {
-        run: runNumber,
-        at: Date.now(),
-        status: "checks_failed",
-        description,
-        ...(typeof params.hypothesis === "string" ? { hypothesis: params.hypothesis } : {}),
-        checksFailed: true,
-      };
-      await appendLog(cwd, entry);
-      entries.push(entry);
-      await clearPending(state, cwd);
-      // A checks-failed run is a logged experiment, so it counts toward the
-      // iteration cap exactly like a keep or discard. Stop the loop here;
-      // waiting for the continuation handler would leave the cap unbounded
-      // while every attempt keeps failing the gate.
-      let stopNote = "";
-      let stoppedNow = false;
-      if (config.maxIterations !== undefined && iterationCount(entries) >= config.maxIterations) {
-        const stopped = (await stopConfig(cwd)) ?? { ...config, stopped: true };
-        stoppedNow = stopped.stopped === true;
-        stopNote = ` Iteration cap (${config.maxIterations}) reached — the loop is now stopped.`;
-        publish(ctx, stopped, entries);
-      } else {
-        publish(ctx, config, entries);
+  try {
+    // Correctness gate first.
+    if (config.checks) {
+      const checks = await runCommand(config.checks, cwd, CHECKS_TIMEOUT_MS);
+      // Checks and the measure command run for minutes. A stop (any
+      // session) or a takeover may have ended the campaign meanwhile:
+      // refuse to act for a campaign that no longer exists instead of
+      // mutating the tree or saving a pending run for it.
+      await requireOwnedConfig(cwd, ctx.sessionManager.getSessionId());
+      if (!checks.ok) {
+        await discardExperiment(cwd, await loadUntrackedSnapshot(cwd), config.dirtyAtInit);
+        await saveUntrackedSnapshot(cwd, await listUntracked(cwd));
+        const entry: RunEntry = {
+          run: runNumber,
+          at: Date.now(),
+          status: "checks_failed",
+          description,
+          ...(typeof params.hypothesis === "string" ? { hypothesis: params.hypothesis } : {}),
+          checksFailed: true,
+        };
+        await appendLog(cwd, entry);
+        entries.push(entry);
+        await clearPending(state, cwd);
+        // A checks-failed run is a logged experiment, so it counts toward the
+        // iteration cap exactly like a keep or discard. Stop the loop here;
+        // waiting for the continuation handler would leave the cap unbounded
+        // while every attempt keeps failing the gate.
+        let stopNote = "";
+        let stoppedNow = false;
+        if (config.maxIterations !== undefined && iterationCount(entries) >= config.maxIterations) {
+          const stopped = (await stopConfig(cwd)) ?? { ...config, stopped: true };
+          stoppedNow = stopped.stopped === true;
+          stopNote = ` Iteration cap (${config.maxIterations}) reached — the loop is now stopped.`;
+          publish(ctx, stopped, entries);
+        } else {
+          publish(ctx, config, entries);
+        }
+        return {
+          content: [
+            {
+              type: "text",
+              text: `CHECKS FAILED — changes were reverted automatically. Output:\n${checks.output.slice(-2000)}${stopNote}`,
+            },
+          ],
+          details: { entry, stopped: stoppedNow },
+        };
       }
+    }
+
+    const measured = await runCommand(config.measure, cwd, MEASURE_TIMEOUT_MS);
+    await requireOwnedConfig(cwd, ctx.sessionManager.getSessionId());
+    const metricValue = parseMetric(measured.metricOutput, config.metric);
+    state.pending = {
+      run: runNumber,
+      ...(metricValue !== undefined ? { metric: metricValue } : {}),
+      durationMs: measured.durationMs,
+      description,
+      ...(typeof params.hypothesis === "string" ? { hypothesis: params.hypothesis } : {}),
+      // Record what this run changed so a discard (or a stop from another
+      // session) reverts the experiment's own work only. The scope starts
+      // at the claim's snapshot and grows with whatever checks and the
+      // measure command changed.
+      changes: unionChanges(claimChanges, await changedFiles(cwd)),
+    };
+    await savePending(state, cwd);
+    if (metricValue === undefined) {
       return {
         content: [
           {
             type: "text",
-            text: `CHECKS FAILED — changes were reverted automatically. Output:\n${checks.output.slice(-2000)}${stopNote}`,
+            text: `Measure command failed or produced no parseable metric.\nOutput (tail):\n${measured.output.slice(-1500)}\nLog this run first: action=log with status=discard (discard reverts the working-tree changes). Then fix the code or measure command and run again.`,
           },
         ],
-        details: { entry, stopped: stoppedNow },
+        details: { pending: state.pending },
       };
     }
-  }
-
-  const measured = await runCommand(config.measure, cwd, MEASURE_TIMEOUT_MS);
-  const metricValue = parseMetric(measured.metricOutput, config.metric);
-  state.pending = {
-    run: runNumber,
-    ...(metricValue !== undefined ? { metric: metricValue } : {}),
-    durationMs: measured.durationMs,
-    description,
-    ...(typeof params.hypothesis === "string" ? { hypothesis: params.hypothesis } : {}),
-    // Record what this run changed so a discard (or a stop from another
-    // session) reverts the experiment's own work only.
-    changes: await changedFiles(cwd),
-  };
-  await savePending(state, cwd);
-  if (metricValue === undefined) {
     return {
       content: [
         {
           type: "text",
-          text: `Measure command failed or produced no parseable metric.\nOutput (tail):\n${measured.output.slice(-1500)}\nLog this run first: action=log with status=discard (discard reverts the working-tree changes). Then fix the code or measure command and run again.`,
+          text: `Run ${runNumber}: ${config.metric}=${metricValue} (${measured.durationMs}ms). Now log it: action=log with status=keep or discard.`,
         },
       ],
       details: { pending: state.pending },
     };
+  } catch (error) {
+    // An interrupted run must not strand its claim: release the slot so
+    // run and log stay usable, and surface the original error. Claims
+    // resolved by the paths above never reach this catch.
+    await clearPending(state, cwd).catch(() => {});
+    throw error;
   }
-  return {
-    content: [
-      {
-        type: "text",
-        text: `Run ${runNumber}: ${config.metric}=${metricValue} (${measured.durationMs}ms). Now log it: action=log with status=keep or discard.`,
-      },
-    ],
-    details: { pending: state.pending },
-  };
 }
 
 // --- Log action ---
