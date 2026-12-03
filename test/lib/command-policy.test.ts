@@ -171,6 +171,7 @@ describe("command policy", () => {
     '"$HOME"/projects',
     "../'..'",
     "'..\\/..'",
+    "..\\/..",
     "'/home/me'/projects",
     "'/home/me'/'.pi'",
   ])("hard-denies the shell spelling %s of the workspace, an ancestor, or home", (target) => {
@@ -195,6 +196,41 @@ describe("command policy", () => {
     ).toBe("hard-deny");
   });
 
+  it("hard-denies a refused stage that spells a root with escapes or quotes", () => {
+    for (const command of [
+      "rm -rf ../'..' 2>/dev/null",
+      "rm -rf /home/me/projects # cleanup",
+      'rm -rf "$HOME"/.ssh 2>/dev/null',
+    ])
+      expect(
+        classifyCommand(command, "/home/me/projects/demo", "/home/me/.pi/agent", "/home/me"),
+      ).toBe("hard-deny");
+  });
+
+  it("hard-denies a protected root in a later rm operand", () => {
+    for (const command of ["rm -rf dist ../..", "rm -rf node_modules ~/.."])
+      expect(
+        classifyCommand(command, "/home/me/projects/demo", "/home/me/.pi/agent", "/home/me"),
+      ).toBe("hard-deny");
+  });
+
+  it("hard-denies a root deletion spelled with the working directory variable", () => {
+    for (const command of ["rm -rf $PWD/..", "rm -rf $" + "{PWD}/.."])
+      expect(
+        classifyCommand(command, "/home/me/projects/demo", "/home/me/.pi/agent", "/home/me"),
+      ).toBe("hard-deny");
+  });
+
+  it("hard-denies quoted-literal spellings that the shell keeps inside the workspace", () => {
+    // A quoted tilde or escape names a workspace child, not the root. The gate
+    // reads the root anyway; over-denying is the safe direction and matches the
+    // raw ROOT_TARGETS handling of a quoted "~".
+    for (const command of ["rm -rf '~/projects'", "rm -rf '..\\/..'"])
+      expect(
+        classifyCommand(command, "/home/me/projects/demo", "/home/me/.pi/agent", "/home/me"),
+      ).toBe("hard-deny");
+  });
+
   it("keeps deletions below the home directory and workspace judgeable", () => {
     for (const command of [
       "rm -rf /home/me/projects/other",
@@ -208,6 +244,7 @@ describe("command policy", () => {
       "rm -rf $HOME/projects/other",
       "rm -rf $HOMELESS",
       'rm -rf "$HOMELESS"',
+      "rm -rf dist ../sibling",
     ])
       expect(
         classifyCommand(command, "/home/me/projects/demo", "/home/me/.pi/agent", "/home/me"),

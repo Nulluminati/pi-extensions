@@ -25,8 +25,8 @@ const HARD_DENIES = [
 
 /** Splits a command into the stages that shell separators start. */
 const COMMAND_STAGES = /[;\n&|]/;
-/** An rm stage: the run of option words, then the first operand. */
-const RM_INVOCATION = /(?:^|\s)rm\s+((?:-{1,2}[a-z][\w-]*\s+)+)(?:--\s+)?(\S+)/i;
+/** An rm stage: the run of option words, then every word after them. */
+const RM_INVOCATION = /(?:^|\s)rm\s+((?:-{1,2}[a-z][\w-]*\s+)+)(?:--\s+)?(.+)/i;
 const RECURSIVE_FLAG = /(?:^|\s)(?:-[a-z]*r[a-z]*|--recursive|--force)(?=\s)/i;
 const ROOT_TARGETS = new Set([
   "/",
@@ -82,44 +82,89 @@ function isWorkspaceOrHome(target: string, cwd: string, home: string): boolean {
   );
 }
 
-/** Shell home spellings at the start of a path name the home directory. */
-function expandHome(target: string, home: string): string {
-  return target.replace(/^(?:~|\$\{HOME\}|\$HOME)(?=\/|$)/, home);
+/**
+ * Shell spellings of the home directory and the working directory at the start
+ * of a path name those directories. Function replacements keep a `$` in the
+ * home or cwd value from being read as a replacement pattern.
+ */
+function expandPaths(target: string, home: string, cwd: string): string {
+  return target
+    .replace(/^(?:~|\$\{HOME\}|\$HOME)(?=\/|$)/, () => home)
+    .replace(/^(?:\$\{PWD\}|\$PWD)(?=\/|$)/, () => cwd);
 }
 
-/** The word after `rm` and its option words, honoring `--`. */
-function rmOperandWord(words: string[]): string | undefined {
+/** A raw token read as its literal approximation: escapes undone, quotes dropped. */
+function literalSpelling(target: string): string {
+  return target.replace(/\\(.)/g, "$1").replace(/["']/g, "");
+}
+
+/** Edge quotes and a quoting `$` stripped from one raw token. */
+function stripTokenQuotes(token: string): string {
+  return token.replace(/^\$["']|^["']|["'](?=\/*$)/g, "");
+}
+
+/**
+ * Raw-text spellings of every word after the rm options. A literal
+ * approximation for stages the scanner refuses (redirections, comments, other
+ * expansions), where scanner words are unavailable.
+ */
+function rawOperandSpellings(tail: string, home: string, cwd: string): string[] {
+  const spellings = new Set<string>();
+  for (const token of tail.split(/\s+/)) {
+    const stripped = stripTokenQuotes(token);
+    if (!stripped) continue;
+    const literal = literalSpelling(stripped);
+    spellings.add(stripped);
+    spellings.add(literal);
+    spellings.add(expandPaths(stripped, home, cwd));
+    spellings.add(expandPaths(literal, home, cwd));
+  }
+  return [...spellings];
+}
+
+/** The words after `rm` and its option words, honoring `--`. */
+function operandWords(words: string[]): string[] {
+  const operands: string[] = [];
+  let endOfOptions = false;
   for (let i = words.indexOf("rm") + 1; i < words.length; i++) {
     const word = words[i];
-    if (word === "--") return words[i + 1];
-    if (word !== undefined && !word.startsWith("-")) return word;
+    if (word === undefined) continue;
+    if (!endOfOptions) {
+      if (word === "--") {
+        endOfOptions = true;
+        continue;
+      }
+      if (word.startsWith("-")) continue;
+    }
+    operands.push(word);
   }
-  return undefined;
+  return operands;
 }
 
-/** The operand's shell value: quotes and escapes resolved, home spellings expanded. */
-function shellOperand(stage: string, home: string): string | undefined {
-  // The scanner refuses `$`, so expand the home spellings before scanning.
+/** Scanner spellings of every rm operand: quotes and escapes resolved. */
+function shellOperandSpellings(stage: string, home: string, cwd: string): string[] {
+  // The scanner refuses `$`, so expand the home and cwd spellings first.
   const words = commandWords(
-    stage.replace(/\$\{HOME\}/g, home).replace(/\$HOME(?![A-Za-z0-9_])/g, home),
+    stage
+      .replace(/\$\{HOME\}/g, () => home)
+      .replace(/\$HOME(?![A-Za-z0-9_])/g, () => home)
+      .replace(/\$\{PWD\}/g, () => cwd)
+      .replace(/\$PWD(?![A-Za-z0-9_])/g, () => cwd),
   );
-  const operand = words === undefined ? undefined : rmOperandWord(words);
-  return operand === undefined ? undefined : expandHome(operand, home);
+  return words === undefined ? [] : operandWords(words).map((word) => expandPaths(word, home, cwd));
 }
 
 function isRootDeletionStage(stage: string, cwd: string, agentDir: string, home: string): boolean {
   const match = RM_INVOCATION.exec(stage);
   if (!match || !RECURSIVE_FLAG.test(match[1] ?? "")) return false;
-  const target = match[2]?.replace(/^["']|["'](?=\/*$)/g, "");
-  if (!target) return false;
   // The shell turns each spelling into the same path the plain form denies.
-  // The raw spelling covers stages the scanner refuses (redirections, other
-  // expansions), the home-expanded spelling covers a home prefix, and the
-  // shell word covers quotes and escapes.
-  const spellings = new Set([target, expandHome(target, home), shellOperand(stage, home)]);
-  return [...spellings].some(
-    (spelling) => spelling !== undefined && isRootTarget(spelling, cwd, agentDir, home),
-  );
+  // Scanner words cover quotes and escapes exactly. Raw text is a literal
+  // approximation for stages the scanner refuses, where words are unavailable.
+  const spellings = new Set([
+    ...rawOperandSpellings(match[2] ?? "", home, cwd),
+    ...shellOperandSpellings(stage, home, cwd),
+  ]);
+  return [...spellings].some((target) => isRootTarget(target, cwd, agentDir, home));
 }
 
 /** True when one spelling of the operand names a protected deletion root. */
