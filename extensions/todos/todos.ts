@@ -22,6 +22,7 @@ import {
   markTodoItems,
   reconstructTodos,
   removeCompletedTodoItems,
+  snapshotTodoItems,
   TODOS_CHANGED_EVENT,
 } from "../../lib/todos.ts";
 import { setStripWidget, WIDGET_PRIORITY_TODOS } from "../../lib/widget-strip.ts";
@@ -135,7 +136,7 @@ export default async function todosExtension(pi: ExtensionAPI) {
         }
         return {
           content: [{ type: "text", text: `Added ${added} item(s):\n${listText()}` }],
-          details: { items: getTodoItems(pi) },
+          details: { items: snapshotTodoItems(getTodoItems(pi)) },
           structuredContent: data(),
         };
       }
@@ -169,7 +170,7 @@ export default async function todosExtension(pi: ExtensionAPI) {
                   : `Marked ${matched} item(s):\n${listText()}`,
             },
           ],
-          details: { items: getTodoItems(pi) },
+          details: { items: snapshotTodoItems(getTodoItems(pi)) },
           structuredContent: data(),
         };
       }
@@ -184,7 +185,7 @@ export default async function todosExtension(pi: ExtensionAPI) {
       }
 
       if (action === "list") {
-        const items = getTodoItems(pi);
+        const items = snapshotTodoItems(getTodoItems(pi));
         return {
           content: [
             {

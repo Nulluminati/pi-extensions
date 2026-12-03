@@ -11,6 +11,7 @@ import {
   reconstructTodos,
   removeCompletedTodoItems,
   setTodoItems,
+  snapshotTodoItems,
   TODOS_ENTRY_TYPE,
 } from "../../lib/todos.ts";
 import { createMockPi } from "../mocks/pi-mocks.ts";
@@ -82,6 +83,17 @@ describe("todos store", () => {
     expect(markTodoItems(mockPi, [99], true)).toBe(0);
     expect(markTodoItems(mockPi, [2], true)).toBe(1);
     expect(markTodoItems(mockPi, [2], true)).toBe(0);
+  });
+
+  it("snapshotTodoItems returns a detached copy of the list", () => {
+    const items = [{ text: "a", completed: false }];
+    const snapshot = snapshotTodoItems(items);
+
+    items.push({ text: "b", completed: false });
+    const first = items[0];
+    if (first) first.completed = true;
+
+    expect(snapshot).toEqual([{ text: "a", completed: false }]);
   });
 
   it("markTodoItems does not persist when nothing changed", () => {
@@ -208,6 +220,18 @@ describe("todos store persisted through the real SessionManager", () => {
     { text: "a", completed: false },
     { text: "b", completed: false },
   ];
+
+  it("publishes a detached copy, so a subscriber can keep the payload", () => {
+    addTodoItems(mockPi, ["a"]);
+    const firstPayload = mockPi.events.emit.mock.calls[0]?.[1] as unknown as {
+      items: unknown;
+    };
+
+    addTodoItems(mockPi, ["b"]);
+    markTodoItems(mockPi, [1], true);
+
+    expect(firstPayload.items).toEqual([{ text: "a", completed: false }]);
+  });
 
   it("keeps an appended snapshot unchanged when later items are added", () => {
     addTodoItems(mockPi, ["a"]);

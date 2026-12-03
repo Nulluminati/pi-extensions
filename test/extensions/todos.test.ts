@@ -152,6 +152,25 @@ describe("todos-extension", () => {
       expect(mockPi.events.emit).toHaveBeenCalledWith("todos:changed", expect.any(Object));
     });
 
+    it("keeps earlier tool result details when items are added later", async () => {
+      const mockPi = createMockPi();
+      await todosExtension(mockPi);
+      const tool = getTool(mockPi);
+      const ctx = createMockCommandContext();
+
+      const first = await tool.execute(
+        "call-1",
+        { action: "add", items: ["first"] },
+        undefined,
+        undefined,
+        ctx,
+      );
+      await tool.execute("call-2", { action: "add", items: ["second"] }, undefined, undefined, ctx);
+      await tool.execute("call-3", { action: "check", ids: [1] }, undefined, undefined, ctx);
+
+      expect(first.details).toEqual({ items: [{ text: "first", completed: false }] });
+    });
+
     it("add with no usable items errors with terminate", async () => {
       const mockPi = createMockPi();
       const mockCtx = createMockCommandContext();

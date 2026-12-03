@@ -44,19 +44,32 @@ function isValidItem(value: unknown): value is TodoItem {
 }
 
 /**
- * Appends a snapshot of the list as a session entry. The entry keeps the data
- * object by reference, so persist a copy; a later change to the store must
- * never rewrite a snapshot that is already in the session.
+ * Detached copy of a todo list. The store and `getTodoItems` hand out live
+ * references, so anything that keeps a list (a session snapshot, an event
+ * payload, a tool result) must copy it first. A later change to the store then
+ * cannot rewrite what the reader holds.
+ */
+export function snapshotTodoItems(items: TodoItem[]): TodoItem[] {
+  return items.map((item) => ({ ...item }));
+}
+
+/**
+ * Appends a snapshot of the list as a session entry. The entry keeps its data
+ * object by reference, so persist a copy.
  */
 function persist(pi: ExtensionAPI, items: TodoItem[]): void {
-  pi.appendEntry(TODOS_ENTRY_TYPE, { items: items.map((item) => ({ ...item })) });
+  pi.appendEntry(TODOS_ENTRY_TYPE, { items: snapshotTodoItems(items) });
 }
 
+/** Publishes a detached copy, so a subscriber can keep the payload. */
 function publish(pi: ExtensionAPI, items: TodoItem[]): void {
-  pi.events.emit(TODOS_CHANGED_EVENT, { items });
+  pi.events.emit(TODOS_CHANGED_EVENT, { items: snapshotTodoItems(items) });
 }
 
-/** Current todo list (ordered as displayed). */
+/**
+ * Current todo list (ordered as displayed). The array is live: the next
+ * mutation can change it. Copy it with `snapshotTodoItems` to keep it.
+ */
 export function getTodoItems(pi: ExtensionAPI): TodoItem[] {
   return getStore(pi).items;
 }
@@ -99,8 +112,9 @@ export function markTodoItems(pi: ExtensionAPI, indices: number[], completed: bo
     if (item && item.completed !== completed) targets.add(index - 1);
   }
   if (targets.size === 0) return 0;
-  // Replace the changed items instead of editing them. A persisted snapshot
-  // shares item objects with the store, so in-place edits would rewrite it.
+  // Replace the changed items instead of editing them. Never mutate an item
+  // after it leaves the store: event payloads and tool results may still
+  // reference it.
   store.items = store.items.map((item, position) =>
     targets.has(position) ? { ...item, completed } : item,
   );
