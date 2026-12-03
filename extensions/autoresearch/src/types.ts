@@ -18,7 +18,10 @@ export interface PendingChanges {
 export interface PendingMeasurement {
   run: number;
   metric?: number;
-  durationMs: number;
+  /** Absent while the run's claim is in flight: the claim is written before
+   *  checks or the measure command run (so concurrent runs serialize) and is
+   *  rewritten with the measured data when they finish. */
+  durationMs?: number;
   description: string;
   hypothesis?: string;
   /** Absent on pending runs recorded before the field existed. */

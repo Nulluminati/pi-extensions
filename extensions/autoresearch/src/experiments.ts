@@ -14,7 +14,7 @@ import {
   parseMetric,
   runCommand,
 } from "./measure.ts";
-import { clearPending, loadPending, savePending } from "./pending.ts";
+import { claimPending, clearPending, loadPending, savePending } from "./pending.ts";
 import { iterationCount } from "./stats.ts";
 import {
   appendLog,
@@ -32,6 +32,11 @@ import type {
   RunEntry,
 } from "./types.ts";
 
+// --- Constants ---
+
+const ALREADY_PENDING_MESSAGE =
+  "A run is already pending. Log it (action=log) before running again.";
+
 // --- Run action ---
 
 export async function runAction(
@@ -45,10 +50,20 @@ export async function runAction(
   const description = typeof params.description === "string" ? params.description.trim() : "";
   if (!description) throw new Error("run requires description (what this experiment changes).");
   await loadPending(state, cwd);
-  if (state.pending)
-    throw new Error("A run is already pending. Log it (action=log) before running again.");
+  if (state.pending) throw new Error(ALREADY_PENDING_MESSAGE);
   // Validate the history before checks or a measurement can change the tree.
   const entries = await readLog(cwd);
+  const runNumber = nextRunNumber(entries);
+  // Claim the pending slot before checks or the measure command run: the
+  // claim is an exclusive create, so of several concurrent runs exactly one
+  // proceeds and the losers fail here instead of measuring the same run
+  // number in parallel and racing to write pending.json.
+  const claimed = await claimPending(state, cwd, {
+    run: runNumber,
+    description,
+    ...(typeof params.hypothesis === "string" ? { hypothesis: params.hypothesis } : {}),
+  });
+  if (!claimed) throw new Error(ALREADY_PENDING_MESSAGE);
 
   // Correctness gate first.
   if (config.checks) {
@@ -57,7 +72,7 @@ export async function runAction(
       await discardExperiment(cwd, await loadUntrackedSnapshot(cwd), config.dirtyAtInit);
       await saveUntrackedSnapshot(cwd, await listUntracked(cwd));
       const entry: RunEntry = {
-        run: nextRunNumber(entries),
+        run: runNumber,
         at: Date.now(),
         status: "checks_failed",
         description,
@@ -95,7 +110,6 @@ export async function runAction(
 
   const measured = await runCommand(config.measure, cwd, MEASURE_TIMEOUT_MS);
   const metricValue = parseMetric(measured.metricOutput, config.metric);
-  const runNumber = nextRunNumber(entries);
   state.pending = {
     run: runNumber,
     ...(metricValue !== undefined ? { metric: metricValue } : {}),
@@ -144,6 +158,10 @@ export async function logAction(
   const status =
     params.status === "keep" ? "keep" : params.status === "discard" ? "discard" : undefined;
   if (!status) throw new Error("log requires status (keep or discard).");
+  if (state.pending.durationMs === undefined)
+    throw new Error(
+      "This pending run's measurement has not finished. Wait for its run call to return, or stop the campaign (action=stop) to clear a run left by a session that ended.",
+    );
   const entries = await readLog(cwd);
   const description =
     typeof params.description === "string" && params.description.trim()

@@ -2,7 +2,8 @@
  *  mirrored to pending.json so a reload or fresh instance can still log (or
  *  must discard) a mid-experiment run. */
 
-import { readFile, unlink } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { type FileHandle, link, mkdir, open, readFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { isNodeError } from "../../../lib/errors.ts";
 import { writeJsonAtomic } from "../../../lib/json-atomic.ts";
@@ -12,6 +13,10 @@ import type { InstanceState, PendingChanges, PendingMeasurement, RunEntry } from
 // --- Constants ---
 
 const PENDING_FILE = "pending.json";
+
+/** Exclusive-create attempts for the claim's staging file before giving up;
+ *  mirrors writeJsonAtomic's bounded temp-name redraw. */
+const CLAIM_TEMP_ATTEMPTS = 3;
 
 // --- Pending measurement ---
 
@@ -33,9 +38,10 @@ function isPendingMeasurement(value: unknown): value is PendingMeasurement {
     Number.isSafeInteger(pending.run) &&
     (pending.run as number) > 0 &&
     typeof pending.description === "string" &&
-    typeof pending.durationMs === "number" &&
-    Number.isFinite(pending.durationMs) &&
-    pending.durationMs >= 0 &&
+    (pending.durationMs === undefined ||
+      (typeof pending.durationMs === "number" &&
+        Number.isFinite(pending.durationMs) &&
+        pending.durationMs >= 0)) &&
     (pending.metric === undefined ||
       (typeof pending.metric === "number" && Number.isFinite(pending.metric))) &&
     (pending.hypothesis === undefined || typeof pending.hypothesis === "string") &&
@@ -75,6 +81,70 @@ export async function loadPending(state: InstanceState, cwd: string): Promise<vo
   state.pending = parsed;
 }
 
+/**
+ * Claim the pending slot before a run's checks or measure command start:
+ * create pending.json with an exclusive create so exactly one of several
+ * concurrent runs wins. The claim holds only what is known before measuring
+ * (run number, description, hypothesis); savePending rewrites it with the
+ * measured data once the measure command finishes. Returns false when
+ * another run already holds the claim — the caller fails that run with the
+ * "already pending" error.
+ */
+export async function claimPending(
+  state: InstanceState,
+  cwd: string,
+  claim: PendingMeasurement,
+): Promise<boolean> {
+  const dir = autoDir(cwd);
+  const path = join(dir, PENDING_FILE);
+  await mkdir(dir, { recursive: true });
+  let tmp = "";
+  let handle: FileHandle | undefined;
+  for (let attempt = 0; attempt < CLAIM_TEMP_ATTEMPTS; attempt += 1) {
+    tmp = `${path}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`;
+    try {
+      // "wx" = exclusive create: never truncates an existing temp file.
+      handle = await open(tmp, "wx");
+      break;
+    } catch (error) {
+      // A colliding temp name is redrawn; anything else fails visibly.
+      if (isNodeError(error) && error.code === "EEXIST") continue;
+      throw new Error(`autoresearch pending state ${path} could not be claimed: ${String(error)}`);
+    }
+  }
+  if (!handle) {
+    throw new Error(
+      `Could not create a temp file for ${path}: ${CLAIM_TEMP_ATTEMPTS} exclusive-create attempts all hit an existing file`,
+    );
+  }
+  // Stage the fsynced record under a unique temp name and link it onto
+  // pending.json: link is an all-or-nothing create, so racing claimers
+  // cannot both win, and the complete content exists before the name does —
+  // a crash can never leave an empty or torn pending.json that would brick
+  // run, log, and stop until manual repair.
+  try {
+    try {
+      await handle.writeFile(JSON.stringify(claim, null, 2), "utf8");
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    try {
+      await link(tmp, path);
+    } finally {
+      // The temp name is a duplicate directory entry after a winning link
+      // and a stray file after a lost one; remove it either way.
+      await unlink(tmp).catch(() => {});
+    }
+  } catch (error) {
+    await unlink(tmp).catch(() => {});
+    if (isNodeError(error) && error.code === "EEXIST") return false;
+    throw new Error(`autoresearch pending state ${path} could not be claimed: ${String(error)}`);
+  }
+  state.pending = claim;
+  return true;
+}
+
 export async function entriesAndPending(state: InstanceState, cwd: string): Promise<RunEntry[]> {
   const entries = await readLog(cwd);
   await loadPending(state, cwd);
@@ -86,7 +156,7 @@ export async function entriesAndPending(state: InstanceState, cwd: string): Prom
       description: `[pending] ${state.pending.description}`,
       ...(state.pending.hypothesis !== undefined ? { hypothesis: state.pending.hypothesis } : {}),
       ...(state.pending.metric !== undefined ? { metric: state.pending.metric } : {}),
-      durationMs: state.pending.durationMs,
+      ...(state.pending.durationMs !== undefined ? { durationMs: state.pending.durationMs } : {}),
     });
   }
   return entries;

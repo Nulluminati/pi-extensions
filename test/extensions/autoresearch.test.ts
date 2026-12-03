@@ -789,6 +789,76 @@ describe("autoresearch-extension", () => {
     );
   });
 
+  it("a concurrent second run fails fast with the pending error instead of measuring the same run number", async () => {
+    await initSession({ measure: "sleep 0.3; cat metric.txt; echo x >> measure-runs.txt" });
+    const settled = await Promise.allSettled([
+      executeTool({ action: "run", description: "parallel A" }),
+      executeTool({ action: "run", description: "parallel B" }),
+    ]);
+
+    const winner = settled.find((r) => r.status === "fulfilled") as PromiseFulfilledResult<
+      Awaited<ReturnType<typeof executeTool>>
+    >;
+    const loser = settled.find((r) => r.status === "rejected") as PromiseRejectedResult;
+    expect(loser.reason).toBeInstanceOf(Error);
+    expect(loser.reason.message).toBe(
+      "A run is already pending. Log it (action=log) before running again.",
+    );
+
+    // The loser failed before its measure command could run: exactly one
+    // run measurement happened for the shared run number, plus init's
+    // own baseline measurement of the same command.
+    const measureRuns = (await readFile(join(cwd, "measure-runs.txt"), "utf8"))
+      .split("\n")
+      .filter(Boolean);
+    expect(measureRuns).toHaveLength(2);
+
+    // The surviving claim is the winner's, for the next run number.
+    const pending = JSON.parse(
+      await readFile(join(cwd, CONFIG_DIR_NAME, "autoresearch", "pending.json"), "utf8"),
+    ) as { run: number; description: string };
+    expect(pending.run).toBe(2);
+    expect(pending.description).toBe(winner.value.details.pending.description);
+    expect(contentText(winner.value)).toContain("Run 2: time=100");
+  });
+
+  it("run claims the pending slot before the measure command starts", async () => {
+    const pendingRel = `${CONFIG_DIR_NAME}/autoresearch/pending.json`;
+    await initSession({ measure: `test -f ${pendingRel} && cat metric.txt` });
+    await writeFile(join(cwd, "code.txt"), "experiment edit\n");
+    const run = await executeTool({ action: "run", description: "claim first" });
+    // The measure command only finds the metric when the claim already
+    // exists, so a parsed metric proves the claim precedes the measurement.
+    expect(run.details.pending.metric).toBe(100);
+  });
+
+  it("log refuses an in-flight claim whose measurement has not finished", async () => {
+    await initSession();
+    await writeFile(join(cwd, "code.txt"), "measurement in flight\n");
+    const pendingPath = join(cwd, CONFIG_DIR_NAME, "autoresearch", "pending.json");
+    await writeFile(pendingPath, JSON.stringify({ run: 2, description: "in flight" }));
+    await expect(executeTool({ action: "log", status: "discard" })).rejects.toThrow(
+      /measurement has not finished/,
+    );
+    // The claim is untouched so its owning run call can still finish.
+    expect(JSON.parse(await readFile(pendingPath, "utf8"))).toEqual({
+      run: 2,
+      description: "in flight",
+    });
+  });
+
+  it("stop reverts and clears an interrupted claim so re-init can start over", async () => {
+    await initSession();
+    await writeFile(join(cwd, "code.txt"), "interrupted experiment\n");
+    const pendingPath = join(cwd, CONFIG_DIR_NAME, "autoresearch", "pending.json");
+    await writeFile(pendingPath, JSON.stringify({ run: 2, description: "interrupted" }));
+
+    await executeTool({ action: "stop" });
+    expect(existsSync(pendingPath)).toBe(false);
+    expect(await readFile(join(cwd, "code.txt"), "utf8")).toBe("v1\n");
+    await expect(initSession()).resolves.toBeDefined();
+  });
+
   it("keep with a corrupt untracked snapshot fails loudly and does not commit", async () => {
     await initSession();
     await writeFile(
