@@ -44,7 +44,8 @@ import {
   summarizeStreamValue,
 } from "./stream-values.ts";
 
-import type { WorkerActivity, WorkerEvents, WorkerRecord } from "./types.ts";
+import type { WorkerActivity, WorkerEvents, WorkerRecord, WorkerUsage } from "./types.ts";
+import { accumulateWorkerUsage } from "./usage.ts";
 import { captureWorktreePatch } from "./worktree.ts";
 
 export {
@@ -126,7 +127,7 @@ async function readTailLines(
 export function ingestStreamEvent(jsonLine: string, record: WorkerRecord): "blocker" | undefined {
   let event: {
     type?: string;
-    message?: { role?: string; usage?: unknown };
+    message?: { role?: string };
     toolName?: string;
     args?: unknown;
   };
@@ -164,37 +165,7 @@ export function ingestStreamEvent(jsonLine: string, record: WorkerRecord): "bloc
   }
 
   if (event.type !== "message_end" || event.message?.role !== "assistant") return undefined;
-  if (
-    event.message.usage !== undefined &&
-    typeof event.message.usage === "object" &&
-    event.message.usage !== null
-  ) {
-    const u = event.message.usage as {
-      input?: unknown;
-      output?: unknown;
-      cacheRead?: unknown;
-      cacheWrite?: unknown;
-      totalTokens?: unknown;
-      cost?: { total?: unknown };
-    };
-    const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
-    let usage = record.usage;
-    if (usage === undefined) {
-      usage = {
-        inputTokens: 0,
-        outputTokens: 0,
-        cacheReadTokens: 0,
-        cacheWriteTokens: 0,
-        costUsd: 0,
-      };
-      record.usage = usage;
-    }
-    usage.inputTokens += num(u.input);
-    usage.outputTokens += num(u.output);
-    usage.cacheReadTokens += num(u.cacheRead);
-    usage.cacheWriteTokens += num(u.cacheWrite);
-    usage.costUsd += num(u.cost?.total);
-  }
+  accumulateWorkerUsage(event, record);
 }
 
 // --- Parsing ---
@@ -304,9 +275,10 @@ export async function* streamSpoolLines(path: string): AsyncGenerator<string> {
 
 /** Everything finalization needs from a spool, folded in one streaming
  *  pass over every line: the report text and native settlement (raw
- *  format), the parent end marker, the native abort flag, and the last
- *  reported blocker. The scan sees the whole spool, so trailing oversized
- *  events cannot push the final assistant message out of sight. */
+ *  format), the parent end marker, the native abort flag, the last
+ *  reported blocker, the physical model, and the token/cost totals. The
+ *  scan sees the whole spool, so trailing oversized events cannot push the
+ *  final assistant message out of sight. */
 async function scanSpool(
   path: string,
   streamFormat: WorkerRecord["streamFormat"],
@@ -318,8 +290,10 @@ async function scanSpool(
   runAborted: boolean;
   blocker?: WorkerBlocker;
   physical: WorkerPhysicalModel;
+  usage: WorkerUsage | undefined;
 }> {
   const physical: WorkerPhysicalModel = {};
+  const usageTarget: Pick<WorkerRecord, "usage"> = {};
   let ownText = "";
   let report = "";
   let settlement: { stopReason: string; errorMessage?: string } | undefined;
@@ -353,7 +327,10 @@ async function scanSpool(
         error?: unknown;
         aborted?: unknown;
       };
-      if (streamFormat === "raw") updateWorkerPhysicalModel(event, physical);
+      if (streamFormat === "raw") {
+        updateWorkerPhysicalModel(event, physical);
+        accumulateWorkerUsage(event, usageTarget);
+      }
       if (event.type === "workers_end") {
         // The end marker is terminal: the last one wins.
         endMark = {
@@ -374,6 +351,7 @@ async function scanSpool(
     endMark,
     runAborted,
     physical,
+    usage: usageTarget.usage,
     ...(blocker !== undefined ? { blocker } : {}),
   };
 }
@@ -463,6 +441,13 @@ export async function finalizeWorker(options: FinalizeOptions): Promise<WorkerRe
       record.physicalThinkingLevel = scan.physical.physicalThinkingLevel;
     else delete record.physicalThinkingLevel;
   }
+
+  // Usage is accumulated in memory only by the spawning parent's spool
+  // poller; an adopter (janitor, resumed session, adopted deadline) never
+  // ran it. The scan read every line, so it carries the complete totals:
+  // take them when the record has none, and never add them to a live total
+  // the parent already wrote.
+  if (record.usage === undefined && scan.usage !== undefined) record.usage = scan.usage;
 
   // A blocker reported while nobody was watching (adoption, janitor sweep)
   // lives in the spool; recover it so the terminal record keeps the why.

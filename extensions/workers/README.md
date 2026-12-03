@@ -72,7 +72,7 @@ Load `virtual-models` in the worker extension list as well as the parent. Follow
 Mandatory sandbox controls, parent approvals, and isolation settings remain unchanged.
 
 Worker widgets show the configured router and latest physical model/provider. Effective thinking appears when the event reports it.
-Worker status includes the full physical identifier. Finalization restores physical metadata from the stream after parent loss.
+Worker status includes the full physical identifier. Finalization restores physical metadata and the worker's token/cost usage from the stream after parent loss.
 The main-session model label remains unchanged.
 
 | Setting | Default | Purpose |

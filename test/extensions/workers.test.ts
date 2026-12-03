@@ -3391,6 +3391,95 @@ describe("workers-units", () => {
     }
   });
 
+  it("recovers token usage and cost when an adopter only reads the spool", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "workers-usage-adopt-"));
+    try {
+      const record = makeWorkerRecord({ id: "w-usage-adopt", streamFormat: "raw" });
+      await mkdir(join(dir, CONFIG_DIR_NAME, "workers", "streams"), { recursive: true });
+      await writeFile(
+        streamPath(dir, record.id),
+        [
+          JSON.stringify({
+            type: "message_end",
+            message: {
+              role: "assistant",
+              usage: {
+                input: 12000,
+                output: 2000,
+                cacheRead: 24000,
+                cacheWrite: 100,
+                cost: { total: 0.041 },
+              },
+              content: [{ type: "text", text: "first pass" }],
+            },
+          }),
+          JSON.stringify({
+            type: "message_end",
+            message: {
+              role: "assistant",
+              usage: {
+                input: 8000,
+                output: 1000,
+                cacheRead: 0,
+                cacheWrite: 0,
+                cost: { total: 0.02 },
+              },
+              content: [{ type: "text", text: "final report" }],
+            },
+          }),
+          "",
+        ].join("\n"),
+      );
+      const finalized = await finalizeWorker({ cwd: dir, record, exitCode: 0 });
+      expect(finalized.status).toBe("completed");
+      expect(finalized.usage).toEqual({
+        inputTokens: 20000,
+        outputTokens: 3000,
+        cacheReadTokens: 24000,
+        cacheWriteTokens: 100,
+        costUsd: 0.061,
+      });
+      expect(formatWorkerStatus(finalized)).toContain("Usage: 0.061 · 47.1k tok");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps the live usage total instead of adding the spool total twice", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "workers-usage-live-"));
+    try {
+      const record = makeWorkerRecord({ id: "w-usage-live", streamFormat: "raw" });
+      await mkdir(join(dir, CONFIG_DIR_NAME, "workers", "streams"), { recursive: true });
+      await writeFile(
+        streamPath(dir, record.id),
+        [
+          JSON.stringify({
+            type: "message_end",
+            message: {
+              role: "assistant",
+              usage: { input: 5, output: 5, cacheRead: 0, cacheWrite: 0, cost: { total: 0.5 } },
+              content: [{ type: "text", text: "final report" }],
+            },
+          }),
+          "",
+        ].join("\n"),
+      );
+      // The spawning parent's poller already accumulated the same message.
+      record.usage = {
+        inputTokens: 5,
+        outputTokens: 5,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        costUsd: 0.5,
+      };
+      const finalized = await finalizeWorker({ cwd: dir, record, exitCode: 0 });
+      expect(finalized.usage?.costUsd).toBeCloseTo(0.5);
+      expect(finalized.usage?.inputTokens).toBe(5);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("ingestStreamEvent records blocker markers on the record", () => {
     const record = makeWorkerRecord();
 
