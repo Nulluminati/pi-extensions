@@ -782,6 +782,98 @@ describe("todos-extension", () => {
       await pending;
     });
 
+    it("/todos panel drops the frame padding to keep the border at rows 9", async () => {
+      const mockPi = createMockPi();
+      const mockCtx = createMockCommandContext();
+      await todosExtension(mockPi);
+      const tool = getTool(mockPi);
+      await tool.execute(
+        "call-1",
+        { action: "add", items: Array.from({ length: 40 }, (_, i) => `item ${i + 1}`) },
+        undefined,
+        undefined,
+        mockCtx,
+      );
+
+      // biome-ignore lint/suspicious/noExplicitAny: test mock
+      let component: any;
+      mockCtx.ui.custom = mockFn(
+        // biome-ignore lint/suspicious/noExplicitAny: test mock
+        (factory: any) =>
+          new Promise<void>((resolve) => {
+            component = factory(
+              fakeTui({ terminal: { rows: 9 } }),
+              mockCtx.ui.theme,
+              NULL_KEYBINDINGS,
+              resolve,
+            );
+          }),
+      );
+
+      const pending = getCommandHandler(mockPi, "todos")("", mockCtx);
+
+      const lines = component.render(80);
+      const text = lines.join("\n");
+      // 9-row terminal: the overlay keeps floor(9 * 0.8) = 7 lines, so the
+      // body collapses to one item, the indicator and the hints row.
+      expect(lines.length).toBeLessThanOrEqual(7);
+      expect(lines[0]).toContain("╭");
+      expect(lines[lines.length - 1]).toContain("╰");
+      expect(text).toContain("1. ☐ item 1");
+      expect(text).not.toContain("2. ☐ item 2");
+      expect(text).toContain("↓ 39 more");
+      expect(text).toContain("c: clear done");
+
+      component.handleInput("\r");
+      await pending;
+    });
+
+    it("/todos panel drops the blank and indicator rows to keep the border at rows 6", async () => {
+      const mockPi = createMockPi();
+      const mockCtx = createMockCommandContext();
+      await todosExtension(mockPi);
+      const tool = getTool(mockPi);
+      await tool.execute(
+        "call-1",
+        { action: "add", items: Array.from({ length: 40 }, (_, i) => `item ${i + 1}`) },
+        undefined,
+        undefined,
+        mockCtx,
+      );
+
+      // biome-ignore lint/suspicious/noExplicitAny: test mock
+      let component: any;
+      mockCtx.ui.custom = mockFn(
+        // biome-ignore lint/suspicious/noExplicitAny: test mock
+        (factory: any) =>
+          new Promise<void>((resolve) => {
+            component = factory(
+              fakeTui({ terminal: { rows: 6 } }),
+              mockCtx.ui.theme,
+              NULL_KEYBINDINGS,
+              resolve,
+            );
+          }),
+      );
+
+      const pending = getCommandHandler(mockPi, "todos")("", mockCtx);
+
+      const lines = component.render(80);
+      const text = lines.join("\n");
+      // 6-row terminal: the overlay keeps floor(6 * 0.8) = 4 lines, so the
+      // frame drops its padding and the body collapses to one item and the
+      // hints row.
+      expect(lines.length).toBeLessThanOrEqual(4);
+      expect(lines[0]).toContain("╭");
+      expect(lines[lines.length - 1]).toContain("╰");
+      expect(text).toContain("1. ☐ item 1");
+      expect(text).toContain("c: clear done");
+      expect(text).not.toContain("more");
+
+      component.handleInput("\r");
+      await pending;
+    });
+
     it("/todos panel keeps the full list visible while it fits the height budget", async () => {
       const mockPi = createMockPi();
       const mockCtx = createMockCommandContext();

@@ -17,7 +17,9 @@ The agent drives the list through the tool; you inspect and manage it with comma
 ```
 
 The panel uses the same frame and overlay treatment as the context view
-(70% width, centered) and lists every item with its 1-based number.
+(70% width, centered) and lists the items with their 1-based numbers. When
+the items exceed the overlay height, the tail collapses into a `↓ N more`
+row so the bottom border and key hints stay visible.
 
 ### The widget
 
