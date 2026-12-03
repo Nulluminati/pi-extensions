@@ -1450,9 +1450,12 @@ describe("background-jobs-extension", () => {
       expect(lines[lines.length - 1]).toContain("\u2570"); // bottom border never clipped
       const text = lines.join("\n");
       // Only the tail of the 100-line buffer is shown; the rest collapses to
-      // an indicator ("↑ N more lines") above it.
+      // an indicator ("↑ N more lines") above it. tailLines caps the buffer at
+      // 60 lines (61 elements with its prefix and the trailing newline), the
+      // window renders tail[1..7], and the indicator displaces tail[0], so 54
+      // elements stay hidden.
       expect(text).toContain("line 99");
-      expect(text).toContain("more line");
+      expect(text).toContain("↑ 54 more lines");
       // The body must fit the budget exactly, so the frame keeps the key hints
       // row and does not append its own "↓ N more lines" below the tail (the
       // view already shows the tail — nothing more below).
@@ -1460,18 +1463,20 @@ describe("background-jobs-extension", () => {
       expect(text).not.toContain("↓");
     });
 
-    it("keeps the key hints visible when paged output is one row past the exact-fit boundary", async () => {
+    it("keeps the key hints visible when paged output is one row past the exact-fit threshold", async () => {
       const mockPi = createMockPi();
       const mockCtx = createMockCommandContext();
       await backgroundJobsExtension(mockPi);
       const { child } = await startBackgroundJob(mockPi, mockCtx, { command: "npm test" });
-      // 9 output lines on a 20-row terminal (body budget 12) used to pass the
-      // exact-fit check (9 + 3 = 12) even though the body really is output plus
-      // 4 fixed rows (header, blank, blank, hints) = 13 — one row over, so the
-      // frame trimmed the hints and appended a misleading "↓ 2 more lines".
+      // 8 emitted lines split into 9 elements (the trailing newline adds one)
+      // on a 20-row terminal (body budget 12). The exact-fit threshold is
+      // output + 4 fixed rows, so 9 + 4 > 12 must route to the paging window.
+      // The old threshold (9 + 3 = 12) took this input into the exact-fit
+      // branch, built a 13-row body, and the frame trimmed the hints and
+      // appended a misleading "↓ 2 more lines".
       child.stdout.emit(
         "data",
-        Buffer.from(Array.from({ length: 9 }, (_, i) => `line ${i}\n`).join("")),
+        Buffer.from(Array.from({ length: 8 }, (_, i) => `line ${i}\n`).join("")),
       );
       child.emit("exit", 0);
 
@@ -1488,7 +1493,44 @@ describe("background-jobs-extension", () => {
       const text = lines.join("\n");
       expect(lines.length).toBeLessThanOrEqual(16);
       expect(text).toContain("esc: back · q: close");
-      expect(text).toContain("line 8"); // tail end is visible
+      expect(text).toContain("line 7"); // tail end is visible
+      // The indicator replaces the first window line, hiding one more element
+      // than the window length alone suggests ("line 0" and the trailing
+      // newline element are both off-screen).
+      expect(text).toContain("↑ 2 more lines");
+      expect(text).not.toContain("↓");
+    });
+
+    it("degrades the paged body on terminals with 11 rows or fewer so the hints stay visible", async () => {
+      const mockPi = createMockPi();
+      const mockCtx = createMockCommandContext();
+      await backgroundJobsExtension(mockPi);
+      const { child } = await startBackgroundJob(mockPi, mockCtx, { command: "npm test" });
+      child.stdout.emit(
+        "data",
+        Buffer.from(Array.from({ length: 100 }, (_, i) => `line ${i}\n`).join("")),
+      );
+      child.emit("exit", 0);
+
+      const factory = await openPanel(mockPi, mockCtx);
+      // 10-row terminal: the body budget is 4 (max(5, floor(8)) minus the 4
+      // frame rows) — smaller than the paged body's fixed rows. The body must
+      // drop rows from the top instead of letting the frame trim the hints.
+      const component = factory(
+        fakeTui({ terminal: { rows: 10 } }),
+        mockCtx.ui.theme,
+        null,
+        vi.fn(),
+      );
+      component.handleInput("\r"); // page into the output view
+
+      const lines = component.render(80);
+      expect(lines.length).toBeLessThanOrEqual(8); // 4 body rows + 4 frame rows
+      const text = lines.join("\n");
+      expect(text).toContain("esc: back · q: close");
+      expect(text).toContain("more line"); // the indicator survives degradation
+      expect(text).not.toContain("#1"); // header dropped first
+      expect(text).not.toContain("line 99"); // output rows go before the hints
       expect(text).not.toContain("↓");
     });
 

@@ -354,8 +354,10 @@ export class JobPanel {
     }
     const windowSize = Math.max(1, bodyBudget - 4); // header + blank + blank + hints
     const tail = outputLines.slice(-windowSize);
-    const hidden = outputLines.length - tail.length;
-    return [
+    // The indicator row replaces tail[0], so one more line stays hidden than
+    // tail.length alone suggests.
+    const hidden = outputLines.length - (tail.length - 1);
+    const body = [
       header,
       "",
       this.theme.fg("dim", `↑ ${hidden} more line${hidden === 1 ? "" : "s"}`),
@@ -363,6 +365,10 @@ export class JobPanel {
       "",
       hints,
     ];
+    // On terminals with 11 rows or fewer the budget is smaller than the fixed
+    // rows around the window: drop rows from the top (header first, then the
+    // blanks) so the frame never trims the hints.
+    return body.slice(Math.max(0, body.length - bodyBudget));
   }
 
   /**
