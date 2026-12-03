@@ -2022,6 +2022,25 @@ describe("htmlToText", () => {
       ),
     ).toBe("one two");
   });
+
+  it("strips script, style, and noscript blocks that carry markup and attributes", () => {
+    const html =
+      '<script type="text/template"><p>gone</p></script>' +
+      "<style>p > a { color: red }</style>" +
+      "<noscript><img src=x></noscript><p>keep</p>";
+    expect(htmlToText(html)).toBe("keep");
+  });
+
+  it("ends a raw-text block at its own closer", () => {
+    // A script tag inside style is style text, so the style closer ends the
+    // block and the text after it survives.
+    expect(htmlToText("<style>a<script>b</style>c</script>")).toBe("c");
+  });
+
+  it("keeps an unclosed start tag as text", () => {
+    expect(htmlToText("<script")).toBe("<script");
+    expect(htmlToText("<script>after")).toBe("after");
+  });
 });
 
 describe("extractTitle", () => {
@@ -2033,6 +2052,54 @@ describe("extractTitle", () => {
 
   it("keeps a literal less-than sign in the title", () => {
     expect(extractTitle("<title>a < b and <em>c</em></title>")).toBe("a < b and c");
+  });
+
+  it("returns undefined for an unclosed title", () => {
+    expect(extractTitle("<title>open")).toBeUndefined();
+    expect(extractTitle("<title")).toBeUndefined();
+  });
+});
+
+describe("hostile HTML bodies", () => {
+  // A linear pass reads 1 MB in well under this bound. A lazy-regex rescan
+  // needs minutes for the same body, so the bound catches a return to O(n²).
+  const LINEAR_BUDGET_MS = 2_000;
+  const MEGABYTE = 1_000_000;
+
+  function expectLinear<T>(run: () => T): T {
+    const startedAt = performance.now();
+    const value = run();
+    const elapsed = performance.now() - startedAt;
+    expect(elapsed).toBeLessThan(LINEAR_BUDGET_MS);
+    return value;
+  }
+
+  it.each(["<script", "<style", "<noscript"])(
+    "reads 1 MB of unclosed %s openers in linear time",
+    (opener) => {
+      const body = opener.repeat(Math.floor(MEGABYTE / opener.length));
+      expect(expectLinear(() => htmlToText(body))).toBe(body);
+    },
+  );
+
+  it("reads 1 MB of less-than signs in linear time", () => {
+    const body = "<".repeat(MEGABYTE);
+    expect(expectLinear(() => htmlToText(body))).toBe(body);
+  });
+
+  it("reads 1 MB of unclosed comment openers in linear time", () => {
+    const body = "<!--".repeat(Math.floor(MEGABYTE / 4));
+    expect(expectLinear(() => htmlToText(body))).toBe(body);
+  });
+
+  it("reads 1 MB of unclosed title openers in linear time", () => {
+    const body = "<title".repeat(Math.floor(MEGABYTE / 6));
+    expect(expectLinear(() => extractTitle(body))).toBeUndefined();
+  });
+
+  it("still strips 1 MB of complete script blocks in linear time", () => {
+    const body = "<script>var a = 1;</script>".repeat(40_000);
+    expect(expectLinear(() => htmlToText(body))).toBe("");
   });
 });
 
@@ -2138,6 +2205,31 @@ describe("remote text safety", () => {
       const expanded = renderResultLines(tool, result, true);
       expect(expanded).not.toContain(ESC);
       expect(expanded).not.toContain(BEL);
+    });
+
+    it("fetches a hostile HTML body without blocking on a regex rescan", async () => {
+      const body = "<script".repeat(140_000);
+      mockFetch.mockResolvedValue(
+        fetchResponse(body, {
+          contentType: "text/html; charset=utf-8",
+          contentLength: body.length,
+        }),
+      );
+      const tool = await fetchTool();
+
+      const startedAt = performance.now();
+      const result = await tool.execute(
+        "id-1",
+        { url: "https://example.com/hang" },
+        undefined,
+        undefined,
+        {},
+      );
+      expect(performance.now() - startedAt).toBeLessThan(2_000);
+
+      expect(result.isError).toBeUndefined();
+      expect(result.details.contentLength).toBe(body.length);
+      expect(result.details.truncation).toEqual({ truncated: true, originalLength: body.length });
     });
 
     it("normalizes CRLF and drops control bytes from a plain-text body", async () => {

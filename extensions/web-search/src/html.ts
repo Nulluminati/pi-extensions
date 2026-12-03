@@ -3,24 +3,79 @@
 import { BINARY_CONTENT_TYPE_PREFIXES } from "./constants.ts";
 import { stripControlCharacters } from "./sanitize.ts";
 
-export const SCRIPT_BLOCK_REGEX = /<script[\s\S]*?<\/script>/gi;
-
-export const STYLE_BLOCK_REGEX = /<style[\s\S]*?<\/style>/gi;
-
-export const NOSCRIPT_BLOCK_REGEX = /<noscript[\s\S]*?<\/noscript>/gi;
-
 export const BLOCK_CLOSER_REGEX =
   /<\/(p|div|h[1-6]|li|tr|br|blockquote|pre|section|article|header|footer|nav|details|summary)>/gi;
 
 export const SELF_CLOSING_BR_REGEX = /<br\s*\/?>/gi;
 
-// A "<" starts a tag only when a letter, "/" plus a letter, "!" (comment or
-// doctype), or "?" follows it, as in the HTML tokenizer. Any other "<" (a
-// comparison such as "a < b", "<=", "<3") stays as text. The tag body excludes
-// "<", so the scan for an unclosed tag stops at the next "<".
-export const ANY_REMAINING_TAG_REGEX = /<(?:!--[\s\S]*?--|\/?[a-zA-Z][^<>]*|[!?][^<>]*)>/g;
+// The extraction passes walk the body with indexOf instead of lazy regexes.
+// A pattern such as /<script[\s\S]*?<\/script>/ rescans to the end of the
+// body from every opening tag, so a page full of unclosed tags costs O(n²) and
+// blocks the event loop. Each pass below is linear, and it remembers a closer
+// it failed to find: every later search only moves forward, so one miss means
+// no later opening tag can match either.
+const NON_CONTENT_TAGS = [
+  { opener: "<script", closer: "</script>" },
+  { opener: "<style", closer: "</style>" },
+  { opener: "<noscript", closer: "</noscript>" },
+] as const;
 
-export const TITLE_TAG_REGEX = /<title[^>]*>([\s\S]*?)<\/title>/i;
+const LESS_THAN = "<".charCodeAt(0);
+const GREATER_THAN = ">".charCodeAt(0);
+const EXCLAMATION = "!".charCodeAt(0);
+const QUESTION = "?".charCodeAt(0);
+const SLASH = "/".charCodeAt(0);
+
+function foldAscii(code: number): number {
+  return code >= 0x41 && code <= 0x5a ? code + 0x20 : code;
+}
+
+function isAsciiLetter(code: number): boolean {
+  const folded = foldAscii(code);
+  return folded >= 0x61 && folded <= 0x7a;
+}
+
+// Case-insensitive match for ASCII tag names, without a lowercased copy of the
+// body: toLowerCase can change the length of some characters, which would
+// shift every index after it.
+function matchesTagAt(text: string, at: number, pattern: string): boolean {
+  if (at + pattern.length > text.length) return false;
+  for (let offset = 0; offset < pattern.length; offset++) {
+    if (foldAscii(text.charCodeAt(at + offset)) !== pattern.charCodeAt(offset)) return false;
+  }
+  return true;
+}
+
+function indexOfTag(text: string, pattern: string, from: number): number {
+  const last = text.length - pattern.length;
+  for (let at = Math.max(from, 0); at <= last; at++) {
+    if (matchesTagAt(text, at, pattern)) return at;
+  }
+  return -1;
+}
+
+// Returns the index just past the ">" that closes the tag at `open`, or -1
+// when the "<" does not start a tag. A "<" starts a tag only when a letter,
+// "/" plus a letter, "!" (comment or doctype), or "?" follows it, as in the
+// HTML tokenizer. Any other "<" (a comparison such as "a < b", "<=", "<3")
+// stays as text. The tag body excludes "<", so an unclosed tag costs the
+// length of its body, not the length of the input.
+function tagEnd(text: string, open: number): number {
+  let cursor = open + 1;
+  const first = text.charCodeAt(cursor);
+  if (first !== EXCLAMATION && first !== QUESTION) {
+    if (first === SLASH) cursor += 1;
+    if (!isAsciiLetter(text.charCodeAt(cursor))) return -1;
+    cursor += 1;
+  }
+  while (cursor < text.length) {
+    const code = text.charCodeAt(cursor);
+    if (code === GREATER_THAN) return cursor + 1;
+    if (code === LESS_THAN) return -1;
+    cursor += 1;
+  }
+  return -1;
+}
 
 // Named, decimal, and hex character references, e.g. &#x27; (apostrophe). Brave
 // payloads use hex alongside the decimal form, so both must be handled. One
@@ -75,18 +130,67 @@ export const BLANK_LINE_RUN = /\n{3,}/g;
 export const WHITESPACE_RUN = /\s+/g;
 
 export function stripNonContentBlocks(html: string): string {
-  return html
-    .replace(SCRIPT_BLOCK_REGEX, "")
-    .replace(STYLE_BLOCK_REGEX, "")
-    .replace(NOSCRIPT_BLOCK_REGEX, "");
+  const missingCloser = new Set<string>();
+  let kept = "";
+  let copiedTo = 0;
+  let searchFrom = 0;
+  while (searchFrom < html.length) {
+    const open = html.indexOf("<", searchFrom);
+    if (open === -1) break;
+    const tag = NON_CONTENT_TAGS.find(({ opener }) => matchesTagAt(html, open, opener));
+    if (tag === undefined || missingCloser.has(tag.opener)) {
+      searchFrom = open + 1;
+      continue;
+    }
+    const close = indexOfTag(html, tag.closer, open + tag.opener.length);
+    if (close === -1) {
+      missingCloser.add(tag.opener);
+      searchFrom = open + 1;
+      continue;
+    }
+    kept += html.slice(copiedTo, open);
+    copiedTo = close + tag.closer.length;
+    searchFrom = copiedTo;
+  }
+  return copiedTo === 0 ? html : kept + html.slice(copiedTo);
 }
 
 export function convertBlockTagsToNewlines(text: string): string {
   return text.replace(BLOCK_CLOSER_REGEX, "\n").replace(SELF_CLOSING_BR_REGEX, "\n");
 }
 
+// Drops every tag and replaces it with `replacement`. A comment runs to the
+// first "-->"; with no closer it degrades to the same scan as a doctype, as
+// the regex alternation did before. An unclosed comment closer is remembered
+// so a body of "<!--" repeats does not rescan to the end for each one.
+function replaceTags(text: string, replacement: string): string {
+  let commentCloserMissing = false;
+  let kept = "";
+  let copiedTo = 0;
+  let searchFrom = 0;
+  while (searchFrom < text.length) {
+    const open = text.indexOf("<", searchFrom);
+    if (open === -1) break;
+    let end = -1;
+    if (!commentCloserMissing && text.startsWith("<!--", open)) {
+      const close = text.indexOf("-->", open + 4);
+      if (close === -1) commentCloserMissing = true;
+      else end = close + 3;
+    }
+    if (end === -1) end = tagEnd(text, open);
+    if (end === -1) {
+      searchFrom = open + 1;
+      continue;
+    }
+    kept += text.slice(copiedTo, open) + replacement;
+    copiedTo = end;
+    searchFrom = end;
+  }
+  return copiedTo === 0 ? text : kept + text.slice(copiedTo);
+}
+
 export function stripRemainingTags(text: string): string {
-  return text.replace(ANY_REMAINING_TAG_REGEX, " ");
+  return replaceTags(text, " ");
 }
 
 export function decodeHtmlEntities(text: string): string {
@@ -115,11 +219,17 @@ export function htmlToText(html: string): string {
 }
 
 export function extractTitle(html: string): string | undefined {
-  const match = html.match(TITLE_TAG_REGEX);
-  if (!match || match[1] === undefined) return undefined;
+  const open = indexOfTag(html, "<title", 0);
+  if (open === -1) return undefined;
+  // The opening tag ends at the first ">", as [^>]*> did. With no ">" or no
+  // "</title>" after it, no later "<title" can match either.
+  const contentStart = html.indexOf(">", open + "<title".length);
+  if (contentStart === -1) return undefined;
+  const contentEnd = indexOfTag(html, "</title>", contentStart + 1);
+  if (contentEnd === -1) return undefined;
   // The title is shown on one line in the collapsed status line, so control
   // characters and whitespace runs collapse to a single space, as HTML does.
-  const decoded = decodeHtmlEntities(match[1].replace(ANY_REMAINING_TAG_REGEX, ""));
+  const decoded = decodeHtmlEntities(replaceTags(html.slice(contentStart + 1, contentEnd), ""));
   const title = stripControlCharacters(decoded).replace(WHITESPACE_RUN, " ").trim();
   return title || undefined;
 }
