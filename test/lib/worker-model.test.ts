@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -36,7 +37,7 @@ describe("worker-model", () => {
     await rm(cwd, { recursive: true, force: true });
   });
 
-  it("resolves the environment model and default thinking instead of the saved config", async () => {
+  it("resolves the environment model and keeps the saved thinking level", async () => {
     setEnv(WORKER_MODEL_ENV_VAR, "opencode-go/glm-5.3-flash");
     await saveWorkerModelConfig(
       { provider: "synthetic", model: "hf:zai-org/GLM-5.3-Flash", thinkingLevel: "low" },
@@ -47,7 +48,62 @@ describe("worker-model", () => {
 
     expect(selection).toEqual({
       model: "opencode-go/glm-5.3-flash",
-      thinkingLevel: "high",
+      thinkingLevel: "low",
+      source: "environment",
+    });
+  });
+
+  it("honors PI_WORKER_MODEL_THINKING without PI_WORKER_MODEL", async () => {
+    await saveWorkerModelConfig(
+      { provider: "synthetic", model: "worker", thinkingLevel: "xhigh" },
+      configPath,
+    );
+
+    expect(loadWorkerModelConfig({ configPath, env: { PI_WORKER_MODEL_THINKING: "low" } })).toEqual(
+      {
+        config: { provider: "synthetic", model: "worker", thinkingLevel: "low" },
+        source: "config",
+      },
+    );
+  });
+
+  it("uses the default level when PI_WORKER_MODEL is set and no config file exists", () => {
+    expect(loadWorkerModelConfig({ configPath, env: { PI_WORKER_MODEL: "p/m" } })).toEqual({
+      config: { provider: "p", model: "m", thinkingLevel: "high" },
+      source: "environment",
+    });
+  });
+
+  it("treats an empty PI_WORKER_MODEL_THINKING as unset", async () => {
+    await saveWorkerModelConfig(
+      { provider: "synthetic", model: "worker", thinkingLevel: "low" },
+      configPath,
+    );
+
+    expect(
+      loadWorkerModelConfig({
+        configPath,
+        env: { PI_WORKER_MODEL: "p/m", PI_WORKER_MODEL_THINKING: "  " },
+      }).config.thinkingLevel,
+    ).toBe("low");
+  });
+
+  it("rejects an invalid PI_WORKER_MODEL_THINKING value before reading the file", () => {
+    expect(() =>
+      loadWorkerModelConfig({ configPath, env: { PI_WORKER_MODEL_THINKING: "extreme" } }),
+    ).toThrow(`Invalid PI_WORKER_MODEL_THINKING value "extreme"`);
+  });
+
+  it("does not read the config file when both environment variables are set", () => {
+    writeFileSync(configPath, "not json");
+
+    expect(
+      loadWorkerModelConfig({
+        configPath,
+        env: { PI_WORKER_MODEL: "p/m", PI_WORKER_MODEL_THINKING: "low" },
+      }),
+    ).toEqual({
+      config: { provider: "p", model: "m", thinkingLevel: "low" },
       source: "environment",
     });
   });
@@ -77,7 +133,7 @@ describe("worker-model", () => {
     const loaded = loadWorkerModelConfig({ configPath });
 
     expect(loaded).toEqual({
-      config: { provider: "opencode-go", model: "glm-5.3-flash", thinkingLevel: "high" },
+      config: { provider: "opencode-go", model: "glm-5.3-flash", thinkingLevel: "low" },
       source: "environment",
     });
   });

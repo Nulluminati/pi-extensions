@@ -11,11 +11,13 @@ Selects one global model for delegated worker sessions (`workers` extension). Th
 /worker-model status                       # show the current selection
 ```
 
-The workers extension resolves every spawn_worker call through `lib/worker-model.ts`. `PI_WORKER_MODEL` wins over the saved config; individual spawn_worker calls cannot override either source. Worker thinking defaults to `high` when an older config has no level.
+The workers extension resolves every spawn_worker call through `lib/worker-model.ts`. The config file supplies the selection and the environment variables override it; individual spawn_worker calls cannot override either source. Worker thinking defaults to `high` when an older config has no level.
+
+`PI_WORKER_MODEL` replaces only the provider and model. The saved `thinkingLevel` stays in force. `PI_WORKER_MODEL_THINKING` sets the thinking level on its own, with or without `PI_WORKER_MODEL`. When both variables are set, the config file is not read.
 
 ## How It Works
 
-- **Config file**: `<agentDir>/worker-model.json` (override with `PI_WORKER_MODEL_CONFIG`), written atomically with `provider`, `model`, and `thinkingLevel`; `PI_WORKER_MODEL` overrides the file, with `PI_WORKER_MODEL_THINKING` supplying the thinking level in that case.
+- **Config file**: `<agentDir>/worker-model.json` (override with `PI_WORKER_MODEL_CONFIG`), written atomically with `provider`, `model`, and `thinkingLevel`. The environment layers over the file: `PI_WORKER_MODEL` replaces the model, and `PI_WORKER_MODEL_THINKING` replaces the level.
 - **Display**: a grey `/ <icon> provider/model` segment on the status bar's editor meta line, right next to the small model (owned by the status-bar extension, which watches the config file).
 - **Picker**: same searchable model list as `/smallmodel`, filtered to authenticated text models.
 
@@ -31,8 +33,8 @@ The workers extension resolves every spawn_worker call through `lib/worker-model
 
 | Variable | Description |
 |----------|-------------|
-| `PI_WORKER_MODEL` | `provider/model-id`; overrides the config file and disables `/worker-model` (including `status`) with a warning |
-| `PI_WORKER_MODEL_THINKING` | Thinking level used with `PI_WORKER_MODEL`; defaults to `high` |
+| `PI_WORKER_MODEL` | `provider/model-id`; overrides the saved model and keeps the saved thinking level. Disables `/worker-model` (including `status`) with a warning |
+| `PI_WORKER_MODEL_THINKING` | Thinking level override; works with or without `PI_WORKER_MODEL`. Defaults to `high` when neither the file nor the variable sets a level |
 | `PI_WORKER_MODEL_CONFIG` | Alternative config-file path |
 
 Supported levels are `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`. Pi clamps the configured level to what the selected model supports.

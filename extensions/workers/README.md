@@ -32,8 +32,8 @@ You will be woken when a worker exits; read its report with `workers (action=sta
 
 | Variable | Description |
 |----------|-------------|
-| `PI_WORKER_MODEL` | `provider/model-id` for every worker; wins over `worker-model.json`. Unconfigured spawn_worker calls fail descriptively; `/worker-model` manages the saved config |
-| `PI_WORKER_MODEL_THINKING` | Thinking level used with `PI_WORKER_MODEL`; defaults to `high` |
+| `PI_WORKER_MODEL` | `provider/model-id` for every worker; overrides the saved model and keeps the saved thinking level. Unconfigured spawn_worker calls fail descriptively; `/worker-model` manages the saved config |
+| `PI_WORKER_MODEL_THINKING` | Thinking level override; works with or without `PI_WORKER_MODEL`. Defaults to `high` when neither the config file nor the variable sets a level |
 | `PI_WORKER_MODEL_CONFIG` | Alternative worker-model config-file path |
 | `PI_WORKER_EXTENSIONS` | Comma-separated extension names for workers; wins over `worker-extensions.json` |
 | `PI_WORKER_EXTENSIONS_CONFIG` | Alternative worker-extensions config-file path |

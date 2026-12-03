@@ -1,11 +1,12 @@
 /**
  * Worker model configuration.
  *
- * Mirrors the small-model config pattern: an environment variable wins over a
- * JSON config file, and nothing is hardcoded. spawn_worker fails with a descriptive
- * error when no worker model is configured. The selected model and thinking
- * level are passed to every worker process as `--model` and `--thinking`; the
- * child resolves its own auth.
+ * Mirrors the small-model config pattern: the JSON config file supplies the
+ * model and thinking level, and environment variables override them on top.
+ * Nothing is hardcoded. spawn_worker fails with a descriptive error when no
+ * worker model is configured. The selected model and thinking level are passed
+ * to every worker process as `--model` and `--thinking`; the child resolves its
+ * own auth.
  */
 
 import { readFileSync } from "node:fs";
@@ -55,31 +56,24 @@ export function resolveWorkerModelConfigPath(
 }
 
 /**
- * Load the configured worker model: PI_WORKER_MODEL environment variable
- * wins; otherwise <agentDir>/worker-model.json. Throws a descriptive error
- * (including the config path) when unconfigured or malformed.
+ * Load the configured worker model from the environment on top of the config
+ * file. `PI_WORKER_MODEL` replaces the provider and model;
+ * `PI_WORKER_MODEL_THINKING`, when set, replaces the thinking level. Both
+ * variables together fully override the file, so the file is not read in that
+ * case. Throws a descriptive error (including the config path) when
+ * unconfigured or malformed.
  */
 export function loadWorkerModelConfig(options: ConfigOptions = {}): {
   config: WorkerModelConfig;
   source: "environment" | "config";
 } {
   const env = options.env ?? process.env;
-  const environmentSpec = env[WORKER_MODEL_ENV_VAR]?.trim();
-  if (environmentSpec) {
-    const parsed = parseSmallModelSpec(environmentSpec);
-    if (!parsed) {
-      throw new Error(
-        `Invalid ${WORKER_MODEL_ENV_VAR} value "${environmentSpec}". Expected provider/model-id.`,
-      );
-    }
+  const environmentModel = parseEnvironmentModel(env);
+  const environmentThinking = parseEnvironmentThinkingLevel(env);
+
+  if (environmentModel && environmentThinking) {
     return {
-      config: {
-        ...parsed,
-        thinkingLevel: parseThinkingLevel(
-          env[WORKER_MODEL_THINKING_ENV_VAR],
-          WORKER_MODEL_THINKING_ENV_VAR,
-        ),
-      },
+      config: { ...environmentModel, thinkingLevel: environmentThinking },
       source: "environment",
     };
   }
@@ -90,9 +84,18 @@ export function loadWorkerModelConfig(options: ConfigOptions = {}): {
     parsed = JSON.parse(readFileSync(configPath, "utf8"));
   } catch (error) {
     if (isNodeError(error) && error.code === "ENOENT") {
-      throw new Error(
-        `Global worker model is not configured. Run /worker-model to select one or set ${WORKER_MODEL_ENV_VAR} (${configPath}).`,
-      );
+      if (!environmentModel) {
+        throw new Error(
+          `Global worker model is not configured. Run /worker-model to select one or set ${WORKER_MODEL_ENV_VAR} (${configPath}).`,
+        );
+      }
+      return {
+        config: {
+          ...environmentModel,
+          thinkingLevel: environmentThinking ?? DEFAULT_WORKER_THINKING_LEVEL,
+        },
+        source: "environment",
+      };
     }
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`Could not read global worker model config ${configPath}: ${message}`);
@@ -115,12 +118,34 @@ export function loadWorkerModelConfig(options: ConfigOptions = {}): {
 
   return {
     config: {
-      provider: value.provider.trim(),
-      model: value.model.trim(),
-      thinkingLevel: parseThinkingLevel(value.thinkingLevel, "thinkingLevel"),
+      provider: environmentModel?.provider ?? value.provider.trim(),
+      model: environmentModel?.model ?? value.model.trim(),
+      thinkingLevel:
+        environmentThinking ?? parseThinkingLevel(value.thinkingLevel, "thinkingLevel"),
     },
-    source: "config",
+    source: environmentModel ? "environment" : "config",
   };
+}
+
+function parseEnvironmentModel(
+  env: NodeJS.ProcessEnv,
+): Pick<WorkerModelConfig, "provider" | "model"> | undefined {
+  const environmentSpec = env[WORKER_MODEL_ENV_VAR]?.trim();
+  if (!environmentSpec) return undefined;
+  const parsed = parseSmallModelSpec(environmentSpec);
+  if (!parsed) {
+    throw new Error(
+      `Invalid ${WORKER_MODEL_ENV_VAR} value "${environmentSpec}". Expected provider/model-id.`,
+    );
+  }
+  return parsed;
+}
+
+/** An empty variable counts as unset, like an empty PI_WORKER_MODEL. */
+function parseEnvironmentThinkingLevel(env: NodeJS.ProcessEnv): ThinkingLevel | undefined {
+  const value = env[WORKER_MODEL_THINKING_ENV_VAR]?.trim();
+  if (!value) return undefined;
+  return parseThinkingLevel(value, WORKER_MODEL_THINKING_ENV_VAR);
 }
 
 export async function saveWorkerModelConfig(
@@ -133,7 +158,7 @@ export async function saveWorkerModelConfig(
 // --- Resolution ---
 
 /**
- * Resolve the configured model for a delegated worker. PI_WORKER_MODEL wins
+ * Resolve the configured model for a delegated worker. The environment layers
  * over the config file. Throws when neither source provides a valid model.
  */
 export async function resolveWorkerModelSpec(

@@ -82,7 +82,8 @@ The earlier codemode recommendations remain outside this investigation.
 ## Worker loading
 
 Workers start with `--no-extensions` and explicit `-e` entrypoints.
-`PI_WORKER_MODEL` overrides the saved worker selection. `PI_WORKER_MODEL_THINKING` sets its requested thinking level.
+`PI_WORKER_MODEL` overrides the saved worker model and `PI_WORKER_MODEL_THINKING` overrides its requested thinking level.
+Both are overrides on top of the saved config: `PI_WORKER_MODEL` keeps the saved level, and `PI_WORKER_MODEL_THINKING` works on its own.
 `PI_WORKER_EXTENSIONS_CONFIG` can select a temporary extension-list file.
 An explicit tool parameter or `PI_WORKER_EXTENSIONS` takes precedence over that file.
 
