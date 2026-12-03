@@ -83,6 +83,33 @@ describe("todos in a real Pi session", () => {
       { toolName: "todo", content: [{ type: "text", text: "1. ☑ carried over" }] },
     ]);
   });
+
+  it.each([
+    [
+      { action: "check" },
+      "No item numbers provided for action check. Provide ids matching the list returned by this tool.",
+    ],
+    [{ action: "add", items: [] }, "No items to add: provide at least one non-empty item."],
+    // An unknown action never reaches execute in a real session: Pi's schema
+    // validation rejects it first, with its own recoverable error.
+  ])("keeps the turn alive after the recoverable error for %j", async (args, text) => {
+    harness = await createPiSession({
+      extensions: [todosExtension],
+      responses: [callTool("todo", args), fauxAssistantMessage("I will correct that call.")],
+    });
+
+    await harness.session.prompt("track the work");
+
+    // The error must reach the model, so it needs a second request to recover.
+    expect(harness.requests).toHaveLength(2);
+    expect(toolResults(harness.session)).toMatchObject([
+      { toolName: "todo", isError: true, content: [{ type: "text", text }] },
+    ]);
+    expect(harness.session.messages.at(-1)).toMatchObject({
+      role: "assistant",
+      content: [{ type: "text", text: "I will correct that call." }],
+    });
+  });
 });
 
 describe("background-jobs in a real Pi session", () => {

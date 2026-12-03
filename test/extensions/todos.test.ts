@@ -106,7 +106,8 @@ describe("todos-extension", () => {
       expect(result.structuredContent).toEqual({ items: [], ...(error ? { error } : {}) });
       expect(result.content).toEqual([{ type: "text", text }]);
       expect(result.isError).toBe(error ? true : undefined);
-      expect(result.terminate).toBe(error ? true : undefined);
+      // A recoverable error must reach the model, so the turn continues.
+      expect(result.terminate).toBeUndefined();
     });
 
     it("returns numbered structured items after each mutation", async () => {
@@ -171,7 +172,7 @@ describe("todos-extension", () => {
       expect(first.details).toEqual({ items: [{ text: "first", completed: false }] });
     });
 
-    it("add with no usable items errors with terminate", async () => {
+    it("add with no usable items errors without ending the turn", async () => {
       const mockPi = createMockPi();
       const mockCtx = createMockCommandContext();
       await todosExtension(mockPi);
@@ -185,7 +186,8 @@ describe("todos-extension", () => {
       );
 
       expect(result.details).toEqual({ error: "no_items" });
-      expect(result.terminate).toBe(true);
+      expect(result.isError).toBe(true);
+      expect(result.terminate).toBeUndefined();
       expect(mockPi.appendEntry).not.toHaveBeenCalled();
     });
 
@@ -216,7 +218,7 @@ describe("todos-extension", () => {
       ).toEqual([true, false, true]);
     });
 
-    it("check with no ids errors with terminate", async () => {
+    it("check with no ids errors without ending the turn", async () => {
       const mockPi = createMockPi();
       const mockCtx = createMockCommandContext();
       await todosExtension(mockPi);
@@ -230,7 +232,8 @@ describe("todos-extension", () => {
       );
 
       expect(result.details).toEqual({ error: "no_ids" });
-      expect(result.terminate).toBe(true);
+      expect(result.isError).toBe(true);
+      expect(result.terminate).toBeUndefined();
     });
 
     it("uncheck restores items", async () => {
@@ -430,7 +433,7 @@ describe("todos-extension", () => {
       expect(result.details.items).toHaveLength(1);
     });
 
-    it("unknown action errors with terminate", async () => {
+    it("unknown action errors without ending the turn", async () => {
       const mockPi = createMockPi();
       const mockCtx = createMockCommandContext();
       await todosExtension(mockPi);
@@ -444,7 +447,8 @@ describe("todos-extension", () => {
       );
 
       expect(result.details).toEqual({ error: "unknown_action" });
-      expect(result.terminate).toBe(true);
+      expect(result.isError).toBe(true);
+      expect(result.terminate).toBeUndefined();
     });
   });
 

@@ -131,7 +131,6 @@ export default async function todosExtension(pi: ExtensionAPI) {
             details: { error: "no_items" },
             structuredContent: data("no_items"),
             isError: true,
-            terminate: true,
           };
         }
         return {
@@ -156,7 +155,6 @@ export default async function todosExtension(pi: ExtensionAPI) {
             details: { error: "no_ids" },
             structuredContent: data("no_ids"),
             isError: true,
-            terminate: true,
           };
         }
         const result = markTodoItems(pi, ids, action === "check");
@@ -224,7 +222,6 @@ export default async function todosExtension(pi: ExtensionAPI) {
         details: { error: "unknown_action" },
         structuredContent: data("unknown_action"),
         isError: true,
-        terminate: true,
       };
     },
   });
