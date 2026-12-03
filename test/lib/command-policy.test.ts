@@ -20,6 +20,7 @@ describe("command policy", () => {
       "rm -rf /Volumes",
       "rm -rf /private",
       "rm -rf ~/.ssh",
+      "rm -rf node_modules/.git",
       "mkfs.ext4 /dev/sda",
       "dd if=/dev/zero of=/dev/sda",
       "git clean -fdx",
@@ -159,6 +160,41 @@ describe("command policy", () => {
     },
   );
 
+  it.each([
+    "~/projects",
+    "~/projects/",
+    "~/..",
+    "$HOME/projects",
+    "$HOME/..",
+    "$" + "{HOME}/projects",
+    '"$HOME/projects"',
+    '"$HOME"/projects',
+    "../'..'",
+    "'..\\/..'",
+    "'/home/me'/projects",
+    "'/home/me'/'.pi'",
+  ])("hard-denies the shell spelling %s of the workspace, an ancestor, or home", (target) => {
+    expect(
+      classifyCommand(
+        `rm -rf ${target}`,
+        "/home/me/projects/demo",
+        "/home/me/.pi/agent",
+        "/home/me",
+      ),
+    ).toBe("hard-deny");
+  });
+
+  it("hard-denies a root deletion in a later stage spelled with a home prefix", () => {
+    expect(
+      classifyCommand(
+        "rm -rf node_modules; rm -rf $HOME/projects",
+        "/home/me/projects/demo",
+        "/home/me/.pi/agent",
+        "/home/me",
+      ),
+    ).toBe("hard-deny");
+  });
+
   it("keeps deletions below the home directory and workspace judgeable", () => {
     for (const command of [
       "rm -rf /home/me/projects/other",
@@ -167,6 +203,11 @@ describe("command policy", () => {
       "rm -rf ../sibling",
       "rm -rf /home/me/.cache",
       "rm -rf /Users/me/Downloads",
+      "rm -rf ~/sibling",
+      "rm -rf ~/projects/other",
+      "rm -rf $HOME/projects/other",
+      "rm -rf $HOMELESS",
+      'rm -rf "$HOMELESS"',
     ])
       expect(
         classifyCommand(command, "/home/me/projects/demo", "/home/me/.pi/agent", "/home/me"),

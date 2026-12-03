@@ -67,8 +67,10 @@ function isRootDeletion(command: string, cwd: string, agentDir: string, home: st
 
 /** True when a literal path names the workspace, one of its ancestors, or the home directory. */
 function isWorkspaceOrHome(target: string, cwd: string, home: string): boolean {
-  // Shell expansions and globs have no literal path to resolve.
-  if (/[~$*?[\\]/.test(target)) return false;
+  // Globs and expansions that no argument can resolve have no literal path to
+  // resolve. A literal `~` or backslash only names a relative child, which
+  // resolve cannot confuse with an ancestor.
+  if (/[*?[$]/.test(target)) return false;
   const resolved = resolve(cwd, target);
   const workspace = resolve(cwd);
   return (
@@ -80,11 +82,48 @@ function isWorkspaceOrHome(target: string, cwd: string, home: string): boolean {
   );
 }
 
+/** Shell home spellings at the start of a path name the home directory. */
+function expandHome(target: string, home: string): string {
+  return target.replace(/^(?:~|\$\{HOME\}|\$HOME)(?=\/|$)/, home);
+}
+
+/** The word after `rm` and its option words, honoring `--`. */
+function rmOperandWord(words: string[]): string | undefined {
+  for (let i = words.indexOf("rm") + 1; i < words.length; i++) {
+    const word = words[i];
+    if (word === "--") return words[i + 1];
+    if (word !== undefined && !word.startsWith("-")) return word;
+  }
+  return undefined;
+}
+
+/** The operand's shell value: quotes and escapes resolved, home spellings expanded. */
+function shellOperand(stage: string, home: string): string | undefined {
+  // The scanner refuses `$`, so expand the home spellings before scanning.
+  const words = commandWords(
+    stage.replace(/\$\{HOME\}/g, home).replace(/\$HOME(?![A-Za-z0-9_])/g, home),
+  );
+  const operand = words === undefined ? undefined : rmOperandWord(words);
+  return operand === undefined ? undefined : expandHome(operand, home);
+}
+
 function isRootDeletionStage(stage: string, cwd: string, agentDir: string, home: string): boolean {
   const match = RM_INVOCATION.exec(stage);
   if (!match || !RECURSIVE_FLAG.test(match[1] ?? "")) return false;
   const target = match[2]?.replace(/^["']|["'](?=\/*$)/g, "");
   if (!target) return false;
+  // The shell turns each spelling into the same path the plain form denies.
+  // The raw spelling covers stages the scanner refuses (redirections, other
+  // expansions), the home-expanded spelling covers a home prefix, and the
+  // shell word covers quotes and escapes.
+  const spellings = new Set([target, expandHome(target, home), shellOperand(stage, home)]);
+  return [...spellings].some(
+    (spelling) => spelling !== undefined && isRootTarget(spelling, cwd, agentDir, home),
+  );
+}
+
+/** True when one spelling of the operand names a protected deletion root. */
+function isRootTarget(target: string, cwd: string, agentDir: string, home: string): boolean {
   const bareTarget = target.replace(/\/+$/, "") || "/";
   const bareAgentDir = agentDir.replace(/\/+$/, "");
   return (
