@@ -1,3 +1,4 @@
+import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Check } from "typebox/value";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -2381,6 +2382,58 @@ describe("web-search-extension", () => {
           isError: true,
         });
         expect(wasCancelled()).toBe(true);
+      });
+
+      it("accepts a multi-chunk stream at exactly the cap", async () => {
+        const { response } = chunkedResponse(
+          [new Uint8Array(500_000).fill(0x61), new Uint8Array(500_000).fill(0x61)],
+          { contentType: "text/plain" },
+        );
+        mockFetch.mockResolvedValue(response);
+
+        const mockPi = createMockPi();
+        await webSearchExtension(mockPi);
+        const tool = getRegisteredTool(mockPi, "web_fetch");
+        const result = await tool.execute(
+          "id-1",
+          { url: "https://example.com" },
+          undefined,
+          undefined,
+          {},
+        );
+
+        expect(result.isError).toBeUndefined();
+        expect(result.content[0].text).toContain("URL: https://example.com");
+      });
+
+      it("aborts a stream one byte over the cap and skips the spill file", async () => {
+        const { response, wasCancelled } = chunkedResponse(
+          [new Uint8Array(500_000).fill(0x61), new Uint8Array(500_001).fill(0x61)],
+          { contentType: "text/plain" },
+        );
+        mockFetch.mockResolvedValue(response);
+
+        const mockPi = createMockPi();
+        await webSearchExtension(mockPi);
+        const tool = getRegisteredTool(mockPi, "web_fetch");
+        const result = await tool.execute(
+          "id-1",
+          { url: "https://example.com/big" },
+          undefined,
+          undefined,
+          {},
+        );
+
+        expect(result.isError).toBe(true);
+        expect(result.content[0].text).toContain("too large");
+        expect(result.details).toEqual({
+          url: "https://example.com/big",
+          contentLength: 1_000_001,
+          isError: true,
+        });
+        expect(wasCancelled()).toBe(true);
+        // The size error lands before truncation, so no spill file is written.
+        expect(writeFile).not.toHaveBeenCalled();
       });
 
       it("reads a small stream with no content-length header to completion", async () => {

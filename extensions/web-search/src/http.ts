@@ -15,7 +15,7 @@ export class BodyTooLargeError extends Error {
     maxBytes: number,
   ) {
     super(
-      `Response body too large (${formatBytes(contentLength)}). Maximum is ${formatBytes(maxBytes)}.`,
+      `Response body too large (${formatBytes(contentLength)} decompressed). Maximum is ${formatBytes(maxBytes)}.`,
     );
     this.name = "BodyTooLargeError";
   }
@@ -23,10 +23,19 @@ export class BodyTooLargeError extends Error {
 
 // Read the body through the stream reader and abort once the accumulated
 // bytes pass maxBytes, so a response with no Content-Length (chunked transfer
-// encoding) cannot pull unbounded data into memory. Responses without a body
-// stream fall back to arrayBuffer, which cannot exceed the cap.
+// encoding) cannot pull unbounded data into memory. The fetch stack
+// decompresses transparently, so the count is decompressed bytes: a compressed
+// Content-Length under the cap does not guarantee the body fits. Responses
+// without a body stream (204, 304) fall back to arrayBuffer; the cap still
+// applies to the buffer's byte count.
 async function readBodyBytes(res: Response, maxBytes: number): Promise<Uint8Array> {
-  if (!res.body) return new Uint8Array(await res.arrayBuffer());
+  if (!res.body) {
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (bytes.byteLength > maxBytes) {
+      throw new BodyTooLargeError(bytes.byteLength, maxBytes);
+    }
+    return bytes;
+  }
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
   let received = 0;
@@ -37,8 +46,9 @@ async function readBodyBytes(res: Response, maxBytes: number): Promise<Uint8Arra
       chunks.push(value);
       received += value.byteLength;
       if (received > maxBytes) {
-        // Release the connection; the rest of the body is never read.
-        await reader.cancel();
+        // Release the connection; the rest of the body is never read. A
+        // rejecting cancel must not mask the size error.
+        await reader.cancel().catch(() => {});
         throw new BodyTooLargeError(received, maxBytes);
       }
     }

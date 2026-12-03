@@ -353,7 +353,9 @@ export default async function webSearchExtension(pi: ExtensionAPI) {
       } catch (error: unknown) {
         if (error instanceof BodyTooLargeError) {
           // The stream reader already cancelled the body, so the connection
-          // is released. Same shape as the Content-Length pre-check above.
+          // is released. Same shape as the Content-Length pre-check above,
+          // but contentLength is the byte count read before the abort; the
+          // success and pre-check paths carry the header value.
           return {
             content: [{ type: "text", text: `Error: ${error.message}` }],
             isError: true,
