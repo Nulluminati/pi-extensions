@@ -101,14 +101,14 @@ export function startMonitor(options: StartMonitorOptions): Job {
     const out = `${result.stdout ?? ""}${result.stderr ?? ""}`;
     appendBuffer(job, out);
 
-    // A structurally-broken poll ("command not found" in stderr) can never
-    // satisfy — abort with a diagnostic instead of running to the deadline.
-    // Legit pending polls (test -f, nc -z, grep -q) fail without that marker
-    // and must NOT be classified as broken.
-    const notFound = /(?:command not found|not found|No such file or directory)/i.test(
-      result.stderr ?? "",
-    );
-    job.pollFailures = notFound ? (job.pollFailures ?? 0) + 1 : 0;
+    // A structurally-broken poll can never satisfy — abort with a diagnostic
+    // instead of running to the deadline. Broken means the shell itself could
+    // not run the command: POSIX exit code 127 or a "command not found" stderr
+    // marker. A poll that runs but fails on a missing path (e.g. grep -q on a
+    // file that does not exist yet, "No such file or directory") is a normal
+    // pending poll and must keep polling until the deadline.
+    const commandMissing = result.code === 127 || /command not found/i.test(result.stderr ?? "");
+    job.pollFailures = commandMissing ? (job.pollFailures ?? 0) + 1 : 0;
     if ((job.pollFailures ?? 0) >= MONITOR_POLL_FAIL_THRESHOLD) {
       job.exitCode = result.code ?? undefined;
       job.status = "timeout";

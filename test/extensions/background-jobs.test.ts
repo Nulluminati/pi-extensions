@@ -644,6 +644,119 @@ describe("background-jobs-extension", () => {
       expect(wakes).toHaveLength(1);
       expect(wakes[0]).toContain("command not found");
     });
+
+    it("keeps polling while the polled file does not exist yet", async () => {
+      const mockPi = createMockPi();
+      const mockCtx = createMockCommandContext();
+      await backgroundJobsExtension(mockPi);
+      const pendingPoll = {
+        stdout: "",
+        stderr: "grep: /tmp/work/build.log: No such file or directory",
+        code: 2,
+        killed: false,
+        truncated: false,
+      };
+      mockPi.exec
+        .mockResolvedValueOnce(pendingPoll)
+        .mockResolvedValueOnce(pendingPoll)
+        .mockResolvedValueOnce(pendingPoll)
+        .mockResolvedValue({
+          stdout: "DONE\n",
+          stderr: "",
+          code: 0,
+          killed: false,
+          truncated: false,
+        });
+
+      await startMonitor(mockPi, mockCtx, {
+        command: "grep -q DONE /tmp/work/build.log",
+        satisfy_on: "exit_zero",
+        interval_seconds: 1,
+        timeout_seconds: 600,
+      });
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      const wakes = wakeTexts(mockPi);
+      expect(wakes).toHaveLength(1);
+      expect(wakes[0]).toContain("satisfied");
+      expect(mockPi.exec).toHaveBeenCalledTimes(4);
+    });
+
+    it("times out instead of aborting when every poll fails on a missing path", async () => {
+      const mockPi = createMockPi();
+      const mockCtx = createMockCommandContext();
+      await backgroundJobsExtension(mockPi);
+      mockPi.exec.mockResolvedValue({
+        stdout: "",
+        stderr: "grep: /tmp/work/build.log: No such file or directory",
+        code: 2,
+        killed: false,
+        truncated: false,
+      });
+
+      await startMonitor(mockPi, mockCtx, {
+        command: "grep -q DONE /tmp/work/build.log",
+        satisfy_on: "exit_zero",
+        interval_seconds: 1,
+        timeout_seconds: 5,
+      });
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      const wakes = wakeTexts(mockPi);
+      expect(wakes).toHaveLength(1);
+      expect(wakes[0]).toContain("timed out");
+      expect(wakes[0]).not.toContain("aborted");
+    });
+
+    it("aborts on exit code 127 polls even without a stderr marker", async () => {
+      const mockPi = createMockPi();
+      const mockCtx = createMockCommandContext();
+      await backgroundJobsExtension(mockPi);
+      mockPi.exec.mockResolvedValue({
+        stdout: "",
+        stderr: "",
+        code: 127,
+        killed: false,
+        truncated: false,
+      });
+
+      await startMonitor(mockPi, mockCtx, {
+        command: "check",
+        satisfy_on: "exit_zero",
+        interval_seconds: 1,
+        timeout_seconds: 600,
+      });
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      const wakes = wakeTexts(mockPi);
+      expect(wakes).toHaveLength(1);
+      expect(wakes[0]).toContain("aborted");
+    });
+
+    it("aborts when stderr reports command not found with a non-127 exit", async () => {
+      const mockPi = createMockPi();
+      const mockCtx = createMockCommandContext();
+      await backgroundJobsExtension(mockPi);
+      mockPi.exec.mockResolvedValue({
+        stdout: "",
+        stderr: "sh: build: command not found",
+        code: 2,
+        killed: false,
+        truncated: false,
+      });
+
+      await startMonitor(mockPi, mockCtx, {
+        command: "make all",
+        satisfy_on: "exit_zero",
+        interval_seconds: 1,
+        timeout_seconds: 600,
+      });
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      const wakes = wakeTexts(mockPi);
+      expect(wakes).toHaveLength(1);
+      expect(wakes[0]).toContain("aborted");
+    });
   });
 
   describe("jobs tool", () => {
