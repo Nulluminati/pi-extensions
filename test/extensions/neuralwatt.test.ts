@@ -1,5 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import type { ClassifierApi, ClassifierModel, ClassifierQuestion } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 import neuralwattExtension from "../../extensions/neuralwatt/neuralwatt.ts";
 import { MISSING_MODELS_MESSAGE } from "../../extensions/neuralwatt/src/catalog.ts";
@@ -10,7 +11,8 @@ import {
   fetchFlexCapableIds,
   injectServiceTier,
 } from "../../extensions/neuralwatt/src/flex.ts";
-import { STATIC_MODELS } from "../../extensions/neuralwatt/src/models.ts";
+import { STATIC_CLASSIFIER_MODELS, STATIC_MODELS } from "../../extensions/neuralwatt/src/models.ts";
+import { NEURALWATT_CLASSIFIERS } from "../../extensions/neuralwatt/src/systemone.ts";
 import type {
   NeuralwattModelsResponse,
   NeuralwattQuotaResponse,
@@ -54,6 +56,10 @@ const EXPECTED_MODEL_IDS = [
   "qwen3.6-35b-fast",
 ];
 
+// Decision-model ids the live catalog publishes. They register as classifier
+// models (POST /v1/systemone) and never appear in /model.
+const EXPECTED_CLASSIFIER_MODEL_IDS = ["mammoth-1", "nw-decision"];
+
 describe("neuralwatt-extension", () => {
   let debugSpy: MockInstance<typeof console.debug>;
   let mockFetch: ReturnType<typeof vi.fn>;
@@ -84,7 +90,7 @@ describe("neuralwatt-extension", () => {
       const sourceFiles = await readdir(resolve(extensionDir, "src"));
 
       expect(rootTypeScriptFiles).toEqual(["neuralwatt.ts"]);
-      expect(sourceFiles.filter((file) => file.endsWith(".ts"))).toHaveLength(7);
+      expect(sourceFiles.filter((file) => file.endsWith(".ts"))).toHaveLength(8);
     });
   });
 
@@ -95,6 +101,62 @@ describe("neuralwatt-extension", () => {
     expect(ids).toEqual([...EXPECTED_MODEL_IDS].sort());
   });
 
+  it("exposes a static classifier list matching the live catalog's decision model ids", () => {
+    const ids = STATIC_CLASSIFIER_MODELS.map((m) => m.id).sort();
+    expect(ids).toEqual([...EXPECTED_CLASSIFIER_MODEL_IDS].sort());
+  });
+
+  it("configures mammoth-1 and nw-decision from live metadata as classifiers", () => {
+    const byId = Object.fromEntries(STATIC_CLASSIFIER_MODELS.map((model) => [model.id, model]));
+
+    // mammoth-1 is a decision model: the catalog marks task:decision, reports
+    // the "decisions" output modality, zero output tokens, and no streaming,
+    // tools, vision, or reasoning. /v1/chat/completions rejects it outright, so
+    // it registers on the System One classifier api instead.
+    expect(byId["mammoth-1"]).toEqual({
+      type: "classifier",
+      id: "mammoth-1",
+      name: "mammoth-1",
+      api: "typesafe-system-one",
+      input: ["text"],
+      cost: { input: 0.18, output: 0, cacheRead: 0.018, cacheWrite: 0 },
+      contextWindow: 32753,
+    });
+    // nw-decision is the decision tracking alias for the same model: identical
+    // huggingface_id, capabilities, limits, and price.
+    expect(byId["nw-decision"]).toEqual({
+      type: "classifier",
+      id: "nw-decision",
+      name: "Neuralwatt Decision",
+      api: "typesafe-system-one",
+      input: ["text"],
+      cost: { input: 0.18, output: 0, cacheRead: 0.018, cacheWrite: 0 },
+      contextWindow: 32753,
+    });
+  });
+
+  it("keeps decision models out of the chat list", () => {
+    for (const id of EXPECTED_CLASSIFIER_MODEL_IDS) {
+      expect(
+        STATIC_MODELS.some((m) => m.id === id),
+        `${id} must not be a chat model`,
+      ).toBe(false);
+    }
+    // Decision models do not chat, so their entries carry no reasoning flag, no
+    // output limit, and no thinking map — only classifier fields.
+    for (const model of STATIC_CLASSIFIER_MODELS) {
+      expect(Object.keys(model).sort(), `${model.id} fields`).toEqual([
+        "api",
+        "contextWindow",
+        "cost",
+        "id",
+        "input",
+        "name",
+        "type",
+      ]);
+    }
+  });
+
   it("documents the DeepSeek V4.1, Kimi K3.1 Pro, and MiMo models in the introduction and catalog tables", async () => {
     const readme = await readFile(
       resolve(import.meta.dirname, "../../extensions/neuralwatt/README.md"),
@@ -102,17 +164,22 @@ describe("neuralwatt-extension", () => {
     );
     const introduction = readme.split("## Usage")[0];
     const catalog = readme.split("### Static catalog")[1]?.split("### Startup staleness check")[0];
+    const decisions = readme.split("### Static decision catalog")[1]?.split("### Startup")[0];
     const thinking = readme.split("## Thinking levels")[1]?.split("## Pi APIs Used")[0];
 
     expect(introduction).toContain("DeepSeek V4.1 Flash");
     expect(introduction).toContain("DeepSeek V4.1 Flash (Speed)");
     expect(introduction).toContain("Kimi K3.1 Pro");
     expect(introduction).toContain("MiMo-V2.6-Pro");
+    expect(introduction).toContain("mammoth-1");
     expect(catalog).toContain("| kimi-k3.1-pro | 1M | yes | yes | $2.00 / $10.00 |");
     expect(catalog).toContain("| nw-large | 1M | yes | yes | $2.00 / $10.00 |");
     expect(catalog).toContain("| deepseek-v4.1-flash | 1M | yes | yes | $0.15 / $0.60 |");
     expect(catalog).toContain("| deepseek-v4.1-flash-speed | 1M | yes | yes | $0.15 / $0.60 |");
     expect(catalog).toContain("| mimo-v2.6-pro | 1M | yes | yes | $0.435 / $0.87 |");
+    expect(decisions).toContain("| mammoth-1 | 32K | no | — | $0.18 / $0.00 |");
+    expect(decisions).toContain("| nw-decision | 32K | no | — | $0.18 / $0.00 |");
+    expect(decisions).toContain("/v1/systemone");
     expect(thinking).toContain("| kimi-k3.1-pro | none | minimal | low | medium | high | max |");
     expect(thinking).toContain(
       "| deepseek-v4.1-flash | none | minimal | low | medium | high | xhigh |",
@@ -269,6 +336,20 @@ describe("neuralwatt-extension", () => {
     );
     const ids = (config.models as Array<{ id: string }>).map((m) => m.id);
     expect(ids).toEqual(expect.arrayContaining(EXPECTED_MODEL_IDS));
+    expect(ids).toEqual(expect.arrayContaining(EXPECTED_CLASSIFIER_MODEL_IDS));
+  });
+
+  it("supplies the System One classifier implementation for the decision models", async () => {
+    const mockPi = createMockPi();
+    await neuralwattExtension(mockPi);
+
+    const config = mockPi.registerProvider.mock.calls[0][1];
+    // Pi only publishes provider.classify when the extension supplies an
+    // implementation for the model's api, so the models are unusable without
+    // this map.
+    expect(config.classifiers).toEqual({
+      "typesafe-system-one": { classify: expect.any(Function) },
+    });
   });
 
   it("registers the static list even with no API key configured", async () => {
@@ -547,6 +628,47 @@ describe("neuralwatt-extension", () => {
     );
   });
 
+  it("startup check does not warn about decision models registered as classifiers", async () => {
+    const mockPi = createMockPi();
+    const mockCtx = createMockCommandContext();
+    await neuralwattExtension(mockPi);
+
+    // The live public catalog: chat models, their flex siblings, and the
+    // decision models. Every id is known to the extension, so mammoth-1 and
+    // nw-decision must not surface the missing-models warning.
+    const live = [
+      ...STATIC_MODELS.flatMap((m) => [{ id: m.id }, { id: `${m.id}-flex` }]),
+      ...STATIC_CLASSIFIER_MODELS.map((m) => ({ id: m.id })),
+    ];
+    mockFetch.mockResolvedValueOnce(mockModelsResponse(live));
+
+    const handler = getEventHandler(mockPi, "session_start");
+    await handler({ type: "session_start", reason: "new" }, mockCtx);
+    await settleStartupChecks();
+
+    const warnings = mockCtx.ui.notify.mock.calls.filter((call) => call[1] === "warning");
+    expect(warnings).toEqual([]);
+  });
+
+  it("startup check warns when the live catalog exposes decision models not in the static list", async () => {
+    const mockPi = createMockPi();
+    const mockCtx = createMockCommandContext();
+    await neuralwattExtension(mockPi);
+
+    const live = [
+      ...STATIC_MODELS.map((m) => ({ id: m.id })),
+      ...STATIC_CLASSIFIER_MODELS.map((m) => ({ id: m.id })),
+      { id: "mammoth-2" },
+    ];
+    mockFetch.mockResolvedValueOnce(mockModelsResponse(live));
+
+    const handler = getEventHandler(mockPi, "session_start");
+    await handler({ type: "session_start", reason: "new" }, mockCtx);
+    await settleStartupChecks();
+
+    expect(mockCtx.ui.notify).toHaveBeenCalledWith(expect.stringContaining("mammoth-2"), "warning");
+  });
+
   it("startup check ignores flex siblings represented by the flex toggle", async () => {
     const mockPi = createMockPi();
     const mockCtx = createMockCommandContext();
@@ -780,6 +902,12 @@ describe("neuralwatt-extension", () => {
     expect(mockCtx.ui.notify).toHaveBeenCalledWith(expect.stringContaining("reasoning"), "info");
     expect(mockCtx.ui.notify).toHaveBeenCalledWith(
       expect.stringContaining("kimi-k3.1-pro"),
+      "info",
+    );
+    // Decision models are listed with their own capability label.
+    expect(mockCtx.ui.notify).toHaveBeenCalledWith(expect.stringContaining("decision"), "info");
+    expect(mockCtx.ui.notify).toHaveBeenCalledWith(
+      expect.stringContaining("mammoth-1 (decision)"),
       "info",
     );
   });
@@ -1323,5 +1451,213 @@ describe("neuralwatt flex integration", () => {
       liveCtx,
     );
     expect(result).toEqual({ model: "glm-5.2", messages: [], service_tier: "flex" });
+  });
+});
+
+describe("neuralwatt decision classifier", () => {
+  const classify = NEURALWATT_CLASSIFIERS["typesafe-system-one"].classify;
+
+  function classifierModel(): ClassifierModel<ClassifierApi> {
+    return {
+      type: "classifier",
+      id: "mammoth-1",
+      name: "mammoth-1",
+      api: "typesafe-system-one",
+      provider: "neuralwatt",
+      baseUrl: "https://api.neuralwatt.com/v1",
+      input: ["text"],
+      cost: { input: 0.18, output: 0, cacheRead: 0.018, cacheWrite: 0 },
+      contextWindow: 32753,
+    };
+  }
+
+  const question: ClassifierQuestion = {
+    type: "bool",
+    instructions: "Is this text positive?",
+    criteria: { true: "positive", false: "not positive" },
+  };
+
+  function mockDecisionResponse(body: unknown, status = 200): Response {
+    return {
+      ok: status >= 200 && status < 300,
+      status,
+      headers: new Headers({ "content-type": "application/json" }),
+      json: () => Promise.resolve(body),
+    } as Response;
+  }
+
+  function asFetch(mock: ReturnType<typeof vi.fn>): typeof fetch {
+    return mock as unknown as typeof fetch;
+  }
+
+  it("posts bool questions as noul to /v1/systemone with bearer auth and client attribution", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      mockDecisionResponse({
+        id: "decision-1",
+        answers: {
+          positive: {
+            type: "noul",
+            noul: 0.9,
+            probabilities: { yes: 0.9, no: 0.1 },
+            confidence: 0.8,
+          },
+        },
+        usage: { input_tokens: 100, output_tokens: 1 },
+      }),
+    );
+
+    const result = await classify(
+      classifierModel(),
+      { state: { text: "I love it." }, questions: { positive: question } },
+      { apiKey: "nw_test_key", fetch: asFetch(fetchMock) },
+    );
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("https://api.neuralwatt.com/v1/systemone");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({
+      model: "mammoth-1",
+      state: { text: "I love it." },
+      questions: {
+        positive: {
+          type: "noul",
+          instructions: "Is this text positive?",
+          criteria: { true: "positive", false: "not positive" },
+        },
+      },
+    });
+    expect(init.headers).toEqual(
+      expect.objectContaining({
+        authorization: "Bearer nw_test_key",
+        "content-type": "application/json",
+        Referer: "https://pi.dev",
+        "X-Title": "pi-extensions/neuralwatt",
+      }),
+    );
+    expect(result).toEqual(
+      expect.objectContaining({
+        api: "typesafe-system-one",
+        provider: "neuralwatt",
+        model: "mammoth-1",
+        stopReason: "stop",
+        responseId: "decision-1",
+      }),
+    );
+    expect(result.answers.positive).toEqual({ type: "bool", probability: 0.9 });
+    expect(result.usage).toEqual(
+      expect.objectContaining({ input: 100, output: 1, totalTokens: 101 }),
+    );
+  });
+
+  it("parses choice and score answers", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      mockDecisionResponse({
+        answers: {
+          sentiment: {
+            type: "choice",
+            choice: "positive",
+            probabilities: { positive: 0.9, negative: 0.1 },
+            confidence: 0.7,
+          },
+          intensity: { type: "score", score: 3.5, confidence: 0.2 },
+        },
+      }),
+    );
+
+    const result = await classify(
+      classifierModel(),
+      {
+        state: { text: "I love it." },
+        questions: {
+          sentiment: {
+            type: "choice",
+            instructions: "What is the sentiment?",
+            criteria: { positive: "praise", negative: "complaint" },
+          },
+          intensity: {
+            type: "score",
+            instructions: "How intense is it?",
+            criteria: ["none", "slight", "mild", "strong", "extreme"],
+          },
+        },
+      },
+      { apiKey: "nw_test_key", fetch: asFetch(fetchMock) },
+    );
+
+    expect(result.answers.sentiment).toEqual({
+      type: "choice",
+      choice: "positive",
+      probabilities: { positive: 0.9, negative: 0.1 },
+      confidence: 0.7,
+    });
+    expect(result.answers.intensity).toEqual({ type: "score", score: 3.5, confidence: 0.2 });
+    // A response without usage counts leaves usage undefined.
+    expect(result.usage).toBeUndefined();
+  });
+
+  it("returns an error result instead of throwing when the endpoint rejects the request", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(mockDecisionResponse({ detail: "bad request" }, 400));
+
+    const result = await classify(
+      classifierModel(),
+      { state: { text: "hi" }, questions: { positive: question } },
+      { apiKey: "nw_test_key", fetch: asFetch(fetchMock) },
+    );
+
+    expect(result.stopReason).toBe("error");
+    expect(result.errorMessage).toContain("400");
+    expect(result.answers).toEqual({});
+  });
+
+  it("returns an error result when no API key is configured", async () => {
+    const fetchMock = vi.fn();
+
+    const result = await classify(
+      classifierModel(),
+      { state: { text: "hi" }, questions: { positive: question } },
+      { fetch: asFetch(fetchMock) },
+    );
+
+    expect(result.stopReason).toBe("error");
+    expect(result.errorMessage).toContain("No API key");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects images, which decision models do not accept", async () => {
+    const fetchMock = vi.fn();
+
+    const result = await classify(
+      classifierModel(),
+      {
+        state: { text: "hi" },
+        images: [{ type: "image", data: "AAAA", mimeType: "image/png" }],
+        questions: { positive: question },
+      },
+      { apiKey: "nw_test_key", fetch: asFetch(fetchMock) },
+    );
+
+    expect(result.stopReason).toBe("error");
+    expect(result.errorMessage).toContain("does not accept images");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("marks an aborted request as aborted", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const fetchMock = vi.fn().mockRejectedValue(new Error("aborted"));
+
+    const result = await classify(
+      classifierModel(),
+      { state: { text: "hi" }, questions: { positive: question } },
+      {
+        apiKey: "nw_test_key",
+        fetch: asFetch(fetchMock),
+        signal: controller.signal,
+      },
+    );
+
+    expect(result.stopReason).toBe("aborted");
   });
 });

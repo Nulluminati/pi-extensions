@@ -28,8 +28,9 @@ import {
   fetchFlexCapableIds,
   injectServiceTier,
 } from "./src/flex.ts";
-import { STATIC_MODELS } from "./src/models.ts";
+import { STATIC_CLASSIFIER_MODELS, STATIC_MODELS } from "./src/models.ts";
 import { fetchQuota, formatQuotaDisplay } from "./src/quota.ts";
+import { NEURALWATT_CLASSIFIERS } from "./src/systemone.ts";
 
 // --- Extension ---
 
@@ -49,14 +50,19 @@ export default async function neuralwattExtension(pi: ExtensionAPI) {
   }
 
   // Register the static catalog synchronously. No startup fetch blocks
-  // registration, and the list is available even without an API key.
+  // registration, and the list is available even without an API key. Chat and
+  // decision models share the list: decision models carry type:"classifier"
+  // and the typesafe-system-one api, which matches Neuralwatt's System One
+  // protocol. Pi only publishes provider.classify when the extension supplies
+  // an implementation for the model's api, so the classifiers map is required.
   pi.registerProvider("neuralwatt", {
     baseUrl: NEURALWATT_API_BASE_URL,
     apiKey: "$NEURALWATT_API_KEY",
     api: "openai-completions",
     authHeader: true,
     headers: NEURALWATT_CLIENT_HEADERS,
-    models: STATIC_MODELS,
+    models: [...STATIC_MODELS, ...STATIC_CLASSIFIER_MODELS],
+    classifiers: NEURALWATT_CLASSIFIERS,
   });
 
   // session_start: best-effort staleness check against the public catalog.
@@ -171,12 +177,13 @@ export default async function neuralwattExtension(pi: ExtensionAPI) {
     },
   });
 
-  // /neuralwatt:models command
+  // /neuralwatt:models command. Lists chat and decision models together;
+  // decision models appear with a "decision" capability label.
   pi.registerCommand("neuralwatt:models", {
     description: "Display all available Neuralwatt models with pricing and capabilities",
     handler: async (_args, ctx) => {
       if (!ctx.hasUI) return;
-      const text = formatProviderModelList(STATIC_MODELS);
+      const text = formatProviderModelList([...STATIC_MODELS, ...STATIC_CLASSIFIER_MODELS]);
       ctx.ui.notify(`Neuralwatt models:\n${text}`, "info");
     },
   });

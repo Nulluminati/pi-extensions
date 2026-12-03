@@ -4,7 +4,7 @@ import {
   NEURALWATT_CLIENT_HEADERS,
   NEURALWATT_MODELS_ENDPOINT,
 } from "./constants.ts";
-import { STATIC_MODELS } from "./models.ts";
+import { STATIC_CLASSIFIER_MODELS, STATIC_MODELS } from "./models.ts";
 import type { NeuralwattCatalogModel, NeuralwattModelsResponse } from "./types.ts";
 
 /** Prefix used for the missing-models notice so callers/tests can match it. */
@@ -53,13 +53,17 @@ export async function fetchCatalog(
 }
 
 /**
- * Compare the live public catalog against the static list and return any
- * non-deprecated, priced model ids the static list does not include. Flex
+ * Compare the live public catalog against the static lists and return any
+ * non-deprecated, priced model ids the static lists do not include. Flex
  * siblings are represented by the extension's service-tier toggle rather than
- * separate selectable models, so they do not count as missing.
+ * separate selectable models, so they do not count as missing. Decision models
+ * are compared too: they register as classifier models instead of chat models.
  */
 export function findMissingModels(catalog: NeuralwattCatalogModel[]): string[] {
-  const known = new Set(STATIC_MODELS.map((m) => m.id));
+  const known = new Set([
+    ...STATIC_MODELS.map((m) => m.id),
+    ...STATIC_CLASSIFIER_MODELS.map((m) => m.id),
+  ]);
   const missing: string[] = [];
   for (const m of catalog) {
     if (m.metadata?.deprecated) continue;

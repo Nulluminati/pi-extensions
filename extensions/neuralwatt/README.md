@@ -4,7 +4,7 @@ Registers [Neuralwatt](https://neuralwatt.com) as a Pi model provider using thei
 
 ## What It Does
 
-Registers the `neuralwatt` provider so you can use Neuralwatt's hosted open-source models (DeepSeek V4.1 Flash, DeepSeek V4.1 Flash (Speed), Gemma 4, GLM-5.3, Kimi K3.1 Pro, MiMo-V2.6-Pro, Qwen3.6/3.8, and the nw-large/nw-flash/nw-small tracking aliases) in Pi. It:
+Registers the `neuralwatt` provider so you can use Neuralwatt's hosted open-source models (DeepSeek V4.1 Flash, DeepSeek V4.1 Flash (Speed), Gemma 4, GLM-5.3, Kimi K3.1 Pro, MiMo-V2.6-Pro, Qwen3.6/3.8, and the nw-large/nw-flash/nw-small tracking aliases) in Pi. It also registers Neuralwatt's decision models (mammoth-1 and the nw-decision alias) as Pi classifier models. It:
 
 1. Registers the provider at load time with a hardcoded catalog of public models, so Pi starts even when the API is unreachable or no key is configured.
 2. On `session_start`, fetches the public `/v1/models` view and warns when Neuralwatt publishes models the static list lacks.
@@ -68,9 +68,22 @@ The catalog comes from Neuralwatt's `/v1/models` metadata. Pricing is per millio
 
 The Qwen3.6 reasoning model pairs with a `-fast` non-reasoning variant that shares its pricing. The nw-* ids are Neuralwatt's tracking aliases: first-class selectable ids that follow the catalog's current model per size tier (nw-large currently tracks Kimi K3.1 Pro, nw-flash DeepSeek V4.1 Flash, nw-small Qwen3.8-27B) with notice before each move, and they match the tracked model's pricing, limits, and reasoning behavior. `glm-5.3-flash` is the exception: a reasoning fast variant (exited preview 2026-09-11) with native vision at its own pricing. `glm-5.3` remains a gated preview with no fast variant, `kimi-k3.1-pro` is a multimodal reasoning model with no fast variant, and `qwen-3.8-27b` is a dense VL model with no fast variant. DeepSeek V4.1 Flash has vision, and `deepseek-v4.1-flash-speed` serves that checkpoint on a private-preview dedicated lane (few sessions at the engine's solo decode rate) with the same pricing. Gemma has no listed fast variant; its catalog metadata lists reasoning support and direct probes confirm levels through `xhigh` are accepted and `none` disables it. Flex siblings are not separate entries because `/neuralwatt:flex` selects that service tier without changing the model id. The K2.5 and K2.6 families were removed from `/v1/models` (K2.5 ids now return HTTP 410 "has been deprecated"), and Qwen3.5, GLM-5.2, DeepSeek V4 Flash, Kimi K2.7, and Kimi K3 dropped from the catalog, so their entries were removed to mirror the live list.
 
+### Static decision catalog
+
+The catalog also publishes decision models. They do not chat: `/v1/chat/completions` rejects them with HTTP 400 and points at `POST /v1/systemone`. The extension registers them as Pi classifier models on the `typesafe-system-one` api, so they never appear in `/model`. Reach them from a `codemode` script with `models.getModelOfType("classifier", "neuralwatt", "mammoth-1")` and run them with `models.classify()`.
+
+Pi resolves `@earendil-works/pi-ai` imports in an extension to a fixed set of virtual modules that excludes api implementations, so a provider that is not built into Pi must supply its own `classify`. `src/systemone.ts` is that implementation: it posts `{model, state, questions}` to `/v1/systemone`, rewrites public `bool` questions to the gateway's wire-level `noul` type, reads `answer.noul` back as a probability, and prices the reported `{input_tokens, output_tokens}` usage from the model's catalog entry.
+
+| Model | Context | Reasoning | Vision | In / Out (per 1M) |
+|-------|---------|-----------|--------|--------------------|
+| mammoth-1 | 32K | no | — | $0.18 / $0.00 |
+| nw-decision | 32K | no | — | $0.18 / $0.00 |
+
+Both entries bill no output tokens, because the model emits no generated tokens; cached input costs $0.018 per million. The catalog allows 32K tokens per question and 64K per request, so the registered context window is the per-question limit. `nw-decision` is a tracking alias for the decision tier: the catalog reports the same huggingface id (`baselabs/mammoth-1`), capabilities, limits, and price.
+
 ### Startup staleness check
 
-On `session_start`, if a Neuralwatt key is configured, the extension fetches the unauthenticated `/v1/models` view. When the live catalog contains selectable models the static list lacks, Pi shows a warning once per session. `-flex` siblings are ignored because the flex toggle already represents them. A network error or non-OK response skips the warning and logs one `console.debug` diagnostic containing the provider and the error or HTTP status; no UI warning is shown for a failed check, and flex-capable discovery still runs. Both requests run in the background and in parallel, so they do not delay startup; the warning and the flex state arrive when the requests settle.
+On `session_start`, if a Neuralwatt key is configured, the extension fetches the unauthenticated `/v1/models` view. When the live catalog contains selectable models the static lists lack, Pi shows a warning once per session. Both the chat list and the decision list count as known. `-flex` siblings are ignored because the flex toggle already represents them. A network error or non-OK response skips the warning and logs one `console.debug` diagnostic containing the provider and the error or HTTP status; no UI warning is shown for a failed check, and flex-capable discovery still runs. Both requests run in the background and in parallel, so they do not delay startup; the warning and the flex state arrive when the requests settle.
 
 ### Auth resolution
 
@@ -118,7 +131,7 @@ The probe checks `reasoning_content`, `reasoning`, and `reasoning_text`. Neuralw
 
 | API | Purpose |
 |-----|---------|
-| `pi.registerProvider("neuralwatt")` | Registers the provider and its models |
+| `pi.registerProvider("neuralwatt")` | Registers the provider, its chat models, its decision (classifier) models, and the System One classifier implementation |
 | `pi.registerCommand("neuralwatt:flex")` | Toggles the flex pricing tier for the current model only; each model keeps its own setting for the Pi session |
 | `pi.registerCommand("neuralwatt:models")` | Lists models with capabilities and pricing |
 | `pi.registerCommand("neuralwatt:quota")` | Displays quota and energy usage |

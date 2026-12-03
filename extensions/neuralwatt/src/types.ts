@@ -13,6 +13,24 @@ export interface NeuralwattModelsResponse {
   data: NeuralwattCatalogModel[];
 }
 
+/** Answer shapes the System One endpoint returns, keyed by question id. */
+export interface NeuralwattDecisionAnswer {
+  type: "noul" | "choice" | "score";
+  noul?: number;
+  choice?: string;
+  score?: number;
+  probabilities?: Record<string, number>;
+  confidence?: number;
+}
+
+/** Response body from POST /v1/systemone. */
+export interface NeuralwattDecisionResponse {
+  id?: string;
+  model?: string;
+  answers?: Record<string, NeuralwattDecisionAnswer>;
+  usage?: { input_tokens?: number; output_tokens?: number };
+}
+
 export interface NeuralwattQuotaResponse {
   snapshot_at?: string;
   balance?: {

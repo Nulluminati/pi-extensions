@@ -1,5 +1,8 @@
 import type { ThinkingLevelMap } from "@earendil-works/pi-ai";
-import type { ProviderChatModelConfig } from "../../../lib/pi-types.ts";
+import type {
+  ProviderChatModelConfig,
+  ProviderClassifierModelConfig,
+} from "../../../lib/pi-types.ts";
 
 /**
  * Compat flags applied to non-reasoning Neuralwatt models. The gateway accepts
@@ -381,5 +384,56 @@ export const STATIC_MODELS: ProviderChatModelConfig[] = [
     contextWindow: 1048560,
     maxTokens: 393216,
     compat: NEURALWATT_REASONING_COMPAT,
+  },
+];
+
+// --- Static decision catalog ---
+
+/**
+ * Hardcoded catalog of Neuralwatt's decision models.
+ *
+ * Decision models do not chat. `/v1/chat/completions` rejects them with HTTP
+ * 400 ("is a decision model and cannot be used with /v1/chat/completions"), and
+ * the catalog marks them task:decision with output modality "decisions": no
+ * streaming, tools, vision, reasoning, or output tokens. They are served on
+ * POST /v1/systemone and answer typed questions (bool, choice, score) about a
+ * JSON state with a probability per option.
+ *
+ * They register as Pi classifier models on the `typesafe-system-one` api, whose
+ * wire format matches the gateway: URL `<baseUrl>/systemone`, the
+ * `{model, state, questions}` body, `{input_tokens, output_tokens}` usage, and
+ * answers under `answer.noul` for bool questions. `src/systemone.ts` supplies
+ * the `classify` implementation for that api, including the `bool` to `noul`
+ * question rewrite, because Pi does not expose api implementations to
+ * extensions. Classifier models never appear in `/model`; reach them from a
+ * codemode script through `models.getModelOfType("classifier", ...)`.
+ */
+export const STATIC_CLASSIFIER_MODELS: ProviderClassifierModelConfig[] = [
+  // mammoth-1 — Baseten's 27B decision model. The catalog allows 32K tokens
+  // per question and 64K per request, so contextWindow is the per-question
+  // limit. Output bills at zero because the model emits no generated tokens,
+  // and cached input is the default read path at $0.018 per million.
+  {
+    type: "classifier",
+    id: "mammoth-1",
+    name: "mammoth-1",
+    api: "typesafe-system-one",
+    input: ["text"],
+    cost: { input: 0.18, output: 0, cacheRead: 0.018, cacheWrite: 0 },
+    contextWindow: 32753,
+  },
+
+  // nw-decision — decision-tier tracking alias for the same model: the catalog
+  // reports the identical huggingface_id (baselabs/mammoth-1), capabilities,
+  // limits, and price. Like the nw-* chat aliases it moves to a newer model
+  // with notice, so re-check this entry when Neuralwatt announces a move.
+  {
+    type: "classifier",
+    id: "nw-decision",
+    name: "Neuralwatt Decision",
+    api: "typesafe-system-one",
+    input: ["text"],
+    cost: { input: 0.18, output: 0, cacheRead: 0.018, cacheWrite: 0 },
+    contextWindow: 32753,
   },
 ];

@@ -6,6 +6,9 @@ export const NEURALWATT_MODELS_ENDPOINT = `${NEURALWATT_API_BASE_URL}/models`;
 
 export const NEURALWATT_QUOTA_ENDPOINT = `${NEURALWATT_API_BASE_URL}/quota`;
 
+// Decision models answer typed questions here, not on /v1/chat/completions.
+export const NEURALWATT_SYSTEMONE_ENDPOINT = `${NEURALWATT_API_BASE_URL}/systemone`;
+
 export const FETCH_TIMEOUT_MS = 15_000;
 
 // Client attribution headers Neuralwatt's gateway expects (same convention as
