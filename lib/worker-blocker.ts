@@ -26,8 +26,8 @@ export const BLOCKER_MARKER_TYPE = "workers_blocker";
  * path of the worker's own spool file. */
 export const WORKER_STREAM_ENV_VAR = "PI_WORKER_STREAM";
 
-/** Hard cap on a blocker reason: it travels one line and must stay a
- * glanceable status, not a report. */
+/** Hard cap on a blocker reason in characters (grapheme clusters): it
+ * travels one line and must stay a glanceable status, not a report. */
 export const BLOCKER_REASON_MAX_CHARS = 500;
 
 // --- Types ---
@@ -43,8 +43,10 @@ export interface WorkerBlocker {
 /**
  * Force a blocker reason into a single short line: control characters
  * (C0/C1) and Unicode line/paragraph separators become spaces, whitespace
- * runs collapse, and the result is trimmed and capped. Non-string input
- * yields an empty reason (nothing to report).
+ * runs collapse, and the result is trimmed and capped. The cap counts whole
+ * characters, so a cut never splits a surrogate pair or a joined emoji
+ * sequence, and the cut result is trimmed again. Non-string input yields an
+ * empty reason (nothing to report).
  */
 /** Whether a code point is a C0/C1 control character or a Unicode
  * line/paragraph separator — the characters that must not survive in a
@@ -53,13 +55,22 @@ function isStrippableControl(code: number): boolean {
   return code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029;
 }
 
+/** Splits a sanitized line into user-perceived characters. A cap applied to
+ * UTF-16 code units can land inside an emoji, so the slice must count what a
+ * reader sees. */
+const graphemeSegmenter = new Intl.Segmenter("en", { granularity: "grapheme" });
+
 export function sanitizeBlockerReason(raw: unknown): { reason: string; truncated: boolean } {
   if (typeof raw !== "string") return { reason: "", truncated: false };
   let spaced = "";
   for (const char of raw) spaced += isStrippableControl(char.codePointAt(0) ?? 0) ? " " : char;
   const oneLine = spaced.replace(/\s+/g, " ").trim();
+  // Code units never outnumber graphemes, so a short line needs no slicing.
   if (oneLine.length <= BLOCKER_REASON_MAX_CHARS) return { reason: oneLine, truncated: false };
-  return { reason: oneLine.slice(0, BLOCKER_REASON_MAX_CHARS), truncated: true };
+  const capped = Array.from(graphemeSegmenter.segment(oneLine), (part) => part.segment)
+    .slice(0, BLOCKER_REASON_MAX_CHARS)
+    .join("");
+  return { reason: capped.trimEnd(), truncated: true };
 }
 
 // --- Parsing ---

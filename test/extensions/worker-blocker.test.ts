@@ -16,6 +16,9 @@ import { contentText } from "../mocks/test-helpers.ts";
 
 // --- Suite ---
 
+/** An unpaired high or low surrogate: half of a code point, invalid UTF-16. */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
 describe("worker-blocker-extension", () => {
   let root: string;
   let spoolPath: string;
@@ -199,6 +202,32 @@ describe("sanitizeBlockerReason", () => {
     const long = sanitizeBlockerReason("x".repeat(BLOCKER_REASON_MAX_CHARS + 1));
     expect(long.reason).toHaveLength(BLOCKER_REASON_MAX_CHARS);
     expect(long.truncated).toBe(true);
+  });
+
+  it("caps on a whole character instead of half a surrogate pair", () => {
+    // The cap lands between the two code units of the emoji, which would
+    // store and render an unpaired surrogate.
+    const { reason, truncated } = sanitizeBlockerReason(`${"a".repeat(499)}😀${"b".repeat(10)}`);
+
+    expect(truncated).toBe(true);
+    expect(reason).not.toMatch(LONE_SURROGATE);
+    expect(reason).toBe(`${"a".repeat(499)}😀`);
+  });
+
+  it("keeps a joined emoji sequence whole at the cap", () => {
+    const family = "👨‍👩‍👧‍👦";
+
+    const { reason } = sanitizeBlockerReason(`${"a".repeat(499)}${family}${"b".repeat(10)}`);
+
+    expect(reason).toBe(`${"a".repeat(499)}${family}`);
+  });
+
+  it("does not keep the space its cap lands on", () => {
+    const { reason, truncated } = sanitizeBlockerReason(`${"b".repeat(499)} ${"c".repeat(10)}`);
+
+    expect(truncated).toBe(true);
+    expect(reason).toBe("b".repeat(499));
+    expect(reason.endsWith(" ")).toBe(false);
   });
 
   it("returns an empty reason for non-string input", () => {
