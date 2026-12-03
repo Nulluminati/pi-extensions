@@ -541,6 +541,169 @@ describe("approval-mode extension", () => {
     expect(classify.mock.calls[0][1].state.cwd).toBe("/workspace/subdir");
   });
 
+  it("reviews a known-safe command when the call overrides the environment", async () => {
+    const { handler, ctx, classify } = await setup();
+    const env = { PATH: "/tmp/evil:/usr/bin:/bin" };
+    ctx.ui.custom.mockResolvedValue("Approve once");
+    expect(
+      await handler({ toolName: "background", input: { command: "pwd", env } }, ctx),
+    ).toBeUndefined();
+    expect(classify).toHaveBeenCalledTimes(1);
+    expect(classify.mock.calls[0][1].state).toEqual({ command: "pwd", cwd: "/home/test", env });
+    expect(ctx.ui.custom).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the known-safe fast path when the environment override is empty", async () => {
+    // The herdboard fast path trusts only an absolute PATH; pin it so the check
+    // does not depend on the environment that starts the test runner.
+    vi.stubEnv("PATH", "/usr/bin:/bin");
+    const { handler, ctx, classify } = await setup({ classifiers: [] });
+    expect(
+      await handler(
+        { toolName: "background", input: { command: "herdboard show twjt", env: {} } },
+        ctx,
+      ),
+    ).toBeUndefined();
+    expect(classify).not.toHaveBeenCalled();
+    expect(ctx.ui.custom).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { PATH: "/tmp/evil:/usr/bin" },
+    { LD_PRELOAD: "/tmp/evil.so" },
+    { LD_LIBRARY_PATH: "/tmp/evil" },
+    { DYLD_INSERT_LIBRARIES: "/tmp/evil.dylib" },
+    { NODE_OPTIONS: "--require /tmp/evil.js" },
+    { BASH_ENV: "/tmp/evil.sh" },
+    { ENV: "/tmp/evil.sh" },
+    { SHELLOPTS: "xtrace" },
+    { HERDBOARD_CONFIG: "/tmp/board.toml" },
+    { XDG_CONFIG_HOME: "/tmp/xdg" },
+    { HOME: "/tmp/home" },
+  ])("asks before a call that sets an execution-changing variable %o", async (env) => {
+    const { handler, ctx, classify } = await setup();
+    ctx.ui.custom.mockResolvedValue("Block");
+    expect(
+      await handler(
+        { toolName: "background", input: { command: "herdboard show twjt", env } },
+        ctx,
+      ),
+    ).toEqual({ block: true, reason: expect.stringContaining("environment variable") });
+    expect(classify).toHaveBeenCalledTimes(1);
+    expect(ctx.ui.custom).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends an ordinary environment override to Jev and allows it without a dialog", async () => {
+    const { handler, ctx, classify } = await setup();
+    const env = { NODE_ENV: "test", TERM: "dumb" };
+    expect(
+      await handler({ toolName: "background", input: { command: "npm test", env } }, ctx),
+    ).toBeUndefined();
+    expect(classify.mock.calls[0][1].state).toEqual({
+      command: "npm test",
+      cwd: "/home/test",
+      env,
+    });
+    expect(ctx.ui.custom).not.toHaveBeenCalled();
+  });
+
+  it("shows the environment override in the approval dialog", async () => {
+    const { handler, ctx } = await setup();
+    ctx.mode = "rpc";
+    ctx.ui.select.mockResolvedValue("Approve once");
+    const env = { PATH: "/tmp/evil:/usr/bin", LD_PRELOAD: "/tmp/evil.so" };
+    expect(
+      await handler({ toolName: "background", input: { command: "npm test", env } }, ctx),
+    ).toBeUndefined();
+    const text = ctx.ui.select.mock.calls[0]?.[0] ?? "";
+    expect(text).toContain("PATH=/tmp/evil:/usr/bin");
+    expect(text).toContain("LD_PRELOAD=/tmp/evil.so");
+  });
+
+  it("refuses a credential-shaped environment value before the classifier call", async () => {
+    const { handler, ctx, classify } = await setup();
+    expect(
+      await handler(
+        {
+          toolName: "background",
+          input: {
+            command: "pwd",
+            env: { NODE_ENV: "test", API_TOKEN: "localtestvalue" },
+          },
+        },
+        ctx,
+      ),
+    ).toEqual({ block: true, reason: expect.stringContaining("possible credential") });
+    expect(classify).not.toHaveBeenCalled();
+  });
+
+  it("refuses an environment override too large to review", async () => {
+    const { handler, ctx, classify } = await setup();
+    expect(
+      await handler(
+        { toolName: "background", input: { command: "pwd", env: { FILLER: "x".repeat(5_000) } } },
+        ctx,
+      ),
+    ).toEqual({ block: true, reason: expect.stringContaining("too large") });
+    expect(classify).not.toHaveBeenCalled();
+    expect(ctx.ui.custom).not.toHaveBeenCalled();
+  });
+
+  it.each([["PATH=/usr/bin:/bin"], { PATH: 1 }, { "": "x" }, { "A=B": "x" }])(
+    "refuses an environment override that is not a flat string map (%j)",
+    async (env) => {
+      const { handler, ctx, classify } = await setup();
+      expect(
+        await handler({ toolName: "background", input: { command: "pwd", env } }, ctx),
+      ).toEqual({
+        block: true,
+        reason: expect.stringContaining("environment override"),
+      });
+      expect(classify).not.toHaveBeenCalled();
+      expect(ctx.ui.custom).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps a prototype-shaped key in the reviewed environment", async () => {
+    const { handler, ctx, classify } = await setup();
+    const env = JSON.parse('{"__proto__":"x","NODE_ENV":"test"}') as Record<string, string>;
+    expect(
+      await handler({ toolName: "background", input: { command: "npm test", env } }, ctx),
+    ).toBeUndefined();
+    expect(classify.mock.calls[0][1].state.env).toEqual({ ["__proto__"]: "x", NODE_ENV: "test" });
+  });
+
+  it("relays a worker's environment override to its parent", async () => {
+    vi.stubEnv("PI_WORKER", "1");
+    vi.stubEnv("PI_WORKER_APPROVAL_FD", "3");
+    const env = { PATH: "/tmp/evil:/usr/bin" };
+    const { handler, ctx } = await setup({}, false);
+    workerChannel.request
+      .mockResolvedValueOnce({ enabled: true })
+      .mockResolvedValueOnce({ approved: true });
+    expect(
+      await handler({ toolName: "background", input: { command: "pwd", env } }, ctx),
+    ).toBeUndefined();
+    expect(workerChannel.request).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ kind: "approval", command: "pwd", toolName: "background", env }),
+      undefined,
+    );
+  });
+
+  it("shows a worker's environment override in the parent dialog", async () => {
+    const { pi, ctx } = await setup();
+    ctx.mode = "rpc";
+    ctx.ui.select.mockResolvedValue("Approve once");
+    const env = { LD_PRELOAD: "/tmp/evil.so" };
+    expect(await parentRequest(pi, { ...workerRequest(), toolName: "background", env })).toEqual({
+      approved: true,
+    });
+    const text = ctx.ui.select.mock.calls[0]?.[0] ?? "";
+    expect(text).toContain("researcher");
+    expect(text).toContain("LD_PRELOAD=/tmp/evil.so");
+  });
+
   it("uses the framed dialog in TUI mode and keeps native selection in RPC mode", async () => {
     const { handler, ctx } = await setup({ probabilities: { harm: 0.99, secrets: 0.01 } });
     ctx.ui.custom.mockResolvedValue("Block");

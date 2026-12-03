@@ -18,7 +18,7 @@ import {
   WORKER_APPROVAL_FD_ENV_VAR,
   type WorkerApprovalEvent,
 } from "../../lib/worker-approval.ts";
-import { promptApproval } from "./src/dialog.ts";
+import { type ApprovalReview, promptApproval } from "./src/dialog.ts";
 import { judgeCommand } from "./src/jev.ts";
 
 const STATE_EVENT = "approval-mode:state";
@@ -39,6 +39,15 @@ const READONLY_TOOLS = new Set([
   "web_search",
   "web_fetch",
 ]);
+
+// --- Types ---
+
+/** The reviewable parts of a command: what runs, where, and with which environment. */
+interface CommandUnderReview {
+  command: string;
+  cwd: string;
+  env?: Record<string, string> | undefined;
+}
 
 // --- Helpers ---
 
@@ -63,6 +72,28 @@ function parseRejectFlag(value: string | boolean | undefined): "ask" | "block" |
   return text === "ask" || text === "block" ? text : "invalid";
 }
 
+/**
+ * Read the tool call's environment override. A key with `=` or NUL cannot reach a
+ * child environment, and a non-string value is not reviewable, so both are invalid.
+ */
+function readEnvironment(
+  raw: unknown,
+): { kind: "none" } | { kind: "invalid" } | { kind: "env"; env: Record<string, string> } {
+  if (raw === undefined) return { kind: "none" };
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return { kind: "invalid" };
+  const entries = Object.entries(raw);
+  if (entries.length === 0) return { kind: "none" };
+  const env: Array<[string, string]> = [];
+  for (const [key, value] of entries) {
+    if (!key || key.includes("=") || key.includes("\0") || typeof value !== "string") {
+      return { kind: "invalid" };
+    }
+    env.push([key, value]);
+  }
+  // fromEntries keeps a `__proto__` key as an own entry, so the review shows it too.
+  return { kind: "env", env: Object.fromEntries(env) };
+}
+
 // --- Extension ---
 
 export default async function approvalMode(pi: ExtensionAPI) {
@@ -78,13 +109,8 @@ export default async function approvalMode(pi: ExtensionAPI) {
   let channel: ReturnType<typeof connectWorkerApprovalChannel> | undefined;
 
   // Tool calls and worker requests share one queue. No approval is persisted.
-  async function approve(
-    ctx: ExtensionContext,
-    command: string,
-    decision: "reject" | "uncertain",
-    reason: string,
-    source?: string,
-  ): Promise<boolean> {
+  async function approve(ctx: ExtensionContext, review: ApprovalReview): Promise<boolean> {
+    const { decision } = review;
     // The parent owns this policy for local commands and worker requests alike.
     // Rejects do not wait behind unrelated approval dialogs.
     if (enabled && rejectPolicy === "block" && decision === "reject") return false;
@@ -104,7 +130,7 @@ export default async function approvalMode(pi: ExtensionAPI) {
       if (reportBlocked) pi.events.emit("herdr:blocked", { active: true, label: "Approval Mode" });
       let choice: Awaited<ReturnType<typeof promptApproval>>;
       try {
-        choice = await promptApproval({ ...ctx, signal }, command, decision, reason, source);
+        choice = await promptApproval({ ...ctx, signal }, review);
       } finally {
         if (reportBlocked) pi.events.emit("herdr:blocked", { active: false });
       }
@@ -122,26 +148,30 @@ export default async function approvalMode(pi: ExtensionAPI) {
    */
   async function gate(
     ctx: ExtensionContext,
-    command: string,
-    cwd: string,
+    review: CommandUnderReview,
     toolName: string,
     source?: string,
   ): Promise<string | undefined> {
+    const { command, cwd, env } = review;
     const classification = classifyCommand(command, cwd);
     if (classification === "hard-deny") {
       return "Approval Mode hard deny: this command cannot be approved by Jev.";
     }
-    if (worker && channel && classification !== "known-safe") {
+    // An environment override decides what the command runs, so it never takes
+    // the known-safe fast path that trusts Pi's own environment.
+    const knownSafe = classification === "known-safe" && env === undefined;
+    if (worker && channel && !knownSafe) {
       const mode = await channel.request({ kind: "mode" }, ctx.signal);
       if (!("enabled" in mode) || ctx.signal?.aborted) {
         return "Approval Mode blocked: parent approval channel unavailable.";
       }
       enabled = mode.enabled;
     }
-    if (!enabled || classification === "known-safe") return undefined;
+    if (!enabled || knownSafe) return undefined;
     const result = await judgeCommand({
       command,
       cwd,
+      env,
       modelRegistry: ctx.modelRegistry,
       ...(ctx.signal ? { signal: ctx.signal } : {}),
     });
@@ -158,13 +188,23 @@ export default async function approvalMode(pi: ExtensionAPI) {
           toolName,
           decision: result.decision,
           reason: result.reason,
+          ...(env === undefined ? {} : { env }),
         },
         ctx.signal,
       );
       if (reply && "approved" in reply && reply.approved && !ctx.signal?.aborted) return undefined;
       return `Approval Mode blocked: ${result.reason}.`;
     }
-    if (await approve(ctx, command, result.decision, result.reason, source)) return undefined;
+    if (
+      await approve(ctx, {
+        command,
+        env,
+        decision: result.decision,
+        reason: result.reason,
+        source,
+      })
+    )
+      return undefined;
     return `Approval Mode blocked: ${result.reason}.`;
   }
 
@@ -182,8 +222,7 @@ export default async function approvalMode(pi: ExtensionAPI) {
     }
     void gate(
       request.ctx,
-      request.command,
-      request.cwd,
+      { command: request.command, cwd: request.cwd },
       "bash",
       `${request.source}\nDirectory: ${request.cwd}`,
     )
@@ -217,10 +256,13 @@ export default async function approvalMode(pi: ExtensionAPI) {
     const source = `Worker: ${event.worker.name} (${event.worker.id})\nDirectory: ${request.cwd}\nTool: ${request.toolName}`;
     void approve(
       { ...ctx, signal: event.signal },
-      request.command,
-      request.decision,
-      request.reason,
-      source,
+      {
+        command: request.command,
+        env: request.env,
+        decision: request.decision,
+        reason: request.reason,
+        source,
+      },
     )
       .then((approved) => event.respond({ approved }))
       .catch(() => event.respond({ approved: false }));
@@ -351,7 +393,18 @@ export default async function approvalMode(pi: ExtensionAPI) {
       event.toolName === "background" && typeof input?.cwd === "string"
         ? resolve(ctx.cwd, input.cwd)
         : ctx.cwd;
-    const reason = await gate(ctx, command, cwd, event.toolName);
+    const environment = readEnvironment(input?.env);
+    if (environment.kind === "invalid") {
+      return {
+        block: true,
+        reason: "The environment override must be a flat map of string values.",
+      };
+    }
+    const reason = await gate(
+      ctx,
+      { command, cwd, env: environment.kind === "env" ? environment.env : undefined },
+      event.toolName,
+    );
     return reason === undefined ? undefined : { block: true, reason };
   });
 

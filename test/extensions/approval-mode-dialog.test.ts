@@ -64,6 +64,22 @@ describe("Approval Mode confirmation dialog", () => {
     expect(lines.every((line) => visibleWidth(line) <= 28)).toBe(true);
   });
 
+  it("shows an environment override and requires review of it before approval", () => {
+    const env = Object.fromEntries(
+      Array.from({ length: 12 }, (_, index) => [`VAR_${index}`, `/tmp/${index}`]),
+    );
+    const { component, done } = setup("npm test", env);
+    const text = component.render(70).join("\n");
+    expect(text).toContain("Environment override:");
+    expect(text).toContain("VAR_0=/tmp/0");
+    component.handleInput("up");
+    component.handleInput("enter");
+    expect(done).not.toHaveBeenCalled();
+    component.handleInput("pageDown");
+    component.handleInput("enter");
+    expect(done).toHaveBeenCalledWith("Approve once");
+  });
+
   it("blocks on escape without requiring command review", () => {
     const { component, done } = setup(Array.from({ length: 13 }, (_, i) => `step ${i}`).join("\n"));
     component.render(70);
@@ -123,7 +139,11 @@ describe("promptApproval abort handling", () => {
     ctx.signal = controller.signal as unknown as typeof ctx.signal;
     const dialog = captureDialog(ctx);
 
-    const pending = promptApproval(ctx, "git push origin main", "reject", "Jev rejected this");
+    const pending = promptApproval(ctx, {
+      command: "git push origin main",
+      decision: "reject",
+      reason: "Jev rejected this",
+    });
     controller.abort();
     const choice = await pending;
 
@@ -141,7 +161,11 @@ describe("promptApproval abort handling", () => {
     ctx.signal = controller.signal as unknown as typeof ctx.signal;
     const dialog = captureDialog(ctx);
 
-    const pending = promptApproval(ctx, "git push origin main", "reject", "Jev rejected this");
+    const pending = promptApproval(ctx, {
+      command: "git push origin main",
+      decision: "reject",
+      reason: "Jev rejected this",
+    });
     dialog.component.render(70);
     dialog.component.handleInput("up");
     dialog.component.handleInput("enter");
@@ -158,7 +182,11 @@ describe("promptApproval abort handling", () => {
     controller.abort();
     const dialog = captureDialog(ctx);
 
-    const choice = await promptApproval(ctx, "git push origin main", "reject", "Jev rejected this");
+    const choice = await promptApproval(ctx, {
+      command: "git push origin main",
+      decision: "reject",
+      reason: "Jev rejected this",
+    });
 
     expect(choice).toBe("Block");
     expect(dialog.doneCalls).toBe(1);
@@ -170,7 +198,11 @@ describe("promptApproval overlay capture", () => {
     const ctx = createMockContext();
     ctx.ui.custom = mockFn(() => Promise.resolve("Block" as const));
 
-    await promptApproval(ctx, "git push origin main", "reject", "Jev rejected this");
+    await promptApproval(ctx, {
+      command: "git push origin main",
+      decision: "reject",
+      reason: "Jev rejected this",
+    });
 
     expect(ctx.ui.custom).toHaveBeenCalledTimes(1);
     const [factory, options] = ctx.ui.custom.mock.calls[0];
@@ -185,7 +217,7 @@ describe("promptApproval overlay capture", () => {
   });
 });
 
-function setup(command: string) {
+function setup(command: string, env?: Record<string, string>) {
   const done = vi.fn();
   const tui = fakeTui();
   const theme = {
@@ -204,6 +236,7 @@ function setup(command: string) {
   const keybindings = { matches: (data: string, binding: string) => bindings[data] === binding };
   const component = createApprovalDialog({
     command,
+    env,
     reason: "The command changes resources outside the project",
     decision: "reject",
     tui,

@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { classifyCommand } from "../../lib/command-policy.ts";
+import { classifyCommand, envChangesExecution } from "../../lib/command-policy.ts";
 
 describe("command policy", () => {
   it("blocks catastrophic targets before known-safe matching", () => {
@@ -563,6 +563,44 @@ describe("command policy", () => {
         "doas herdboard list",
       ])
         expect(classifyCommand(command, "/workspace", undefined, HOME)).toBe("hard-deny");
+    });
+  });
+
+  describe("environment override policy", () => {
+    it.each([
+      "PATH",
+      "HOME",
+      "XDG_CONFIG_HOME",
+      "HERDBOARD_CONFIG",
+      "HERDBOARD_TODOS_DIR",
+      "GIT_CONFIG_GLOBAL",
+      "GIT_EXEC_PATH",
+      "BASH_FUNC_ls%%",
+      "LD_PRELOAD",
+      "LD_LIBRARY_PATH",
+      "DYLD_INSERT_LIBRARIES",
+      "NODE_OPTIONS",
+      "BASH_ENV",
+      "ENV",
+      "SHELLOPTS",
+      "IFS",
+      "PYTHONPATH",
+      "RUBYOPT",
+    ])("treats %s as a change to what runs", (key) => {
+      expect(envChangesExecution({ [key]: "value" })).toBe(true);
+    });
+
+    it.each(["NODE_ENV", "TERM", "COLUMNS", "CI", "API_TOKEN", "git_dir", "path", "Path"])(
+      "leaves %s to the classifier",
+      (key) => {
+        expect(envChangesExecution({ [key]: "value" })).toBe(false);
+      },
+    );
+
+    it("flags one execution-changing key among ordinary ones", () => {
+      expect(envChangesExecution({ NODE_ENV: "test", LD_PRELOAD: "/tmp/evil.so" })).toBe(true);
+      expect(envChangesExecution({ NODE_ENV: "test", CI: "1" })).toBe(false);
+      expect(envChangesExecution({})).toBe(false);
     });
   });
 });

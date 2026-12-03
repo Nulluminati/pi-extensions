@@ -7,6 +7,9 @@ import type { Duplex } from "node:stream";
 export const WORKER_APPROVAL_FD_ENV_VAR = "PI_WORKER_APPROVAL_FD";
 export const WORKER_APPROVAL_EVENT = "approval-mode:worker-request";
 const MAX_FRAME_BYTES = 32 * 1024;
+const MAX_ENV_BYTES = 8 * 1024;
+const MAX_ENV_ENTRIES = 64;
+const MAX_ENV_VALUE_LENGTH = 4_096;
 const MAX_PENDING = 16;
 const MODE_TIMEOUT_MS = 5_000;
 const APPROVAL_TIMEOUT_MS = 300_000;
@@ -26,6 +29,8 @@ export type WorkerApprovalRequest =
       toolName: string;
       decision: "reject" | "uncertain";
       reason: string;
+      /** The child environment override, so the parent reviews what will run. */
+      env?: Record<string, string> | undefined;
     };
 
 export type WorkerApprovalReply = { enabled: boolean } | { approved: boolean } | { error: string };
@@ -49,17 +54,38 @@ function text(value: unknown, max: number): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= max;
 }
 
+/** A flat environment of string values that the parent dialog can render without truncation. */
+function validEnvironment(value: unknown): value is Record<string, string> {
+  if (!object(value)) return false;
+  const entries = Object.entries(value);
+  return (
+    entries.length > 0 &&
+    entries.length <= MAX_ENV_ENTRIES &&
+    entries.every(
+      ([key, entry]) =>
+        text(key, 256) &&
+        !key.includes("=") &&
+        !key.includes("\0") &&
+        typeof entry === "string" &&
+        entry.length <= MAX_ENV_VALUE_LENGTH,
+    ) &&
+    JSON.stringify(value).length <= MAX_ENV_BYTES
+  );
+}
+
 function validRequest(value: unknown): value is WorkerApprovalRequest {
   if (!object(value)) return false;
   if (value.kind === "mode") return Object.keys(value).length === 1;
+  if (value.kind !== "approval") return false;
+  const withEnv = "env" in value;
   return (
-    value.kind === "approval" &&
-    Object.keys(value).length === 6 &&
+    Object.keys(value).length === (withEnv ? 7 : 6) &&
     text(value.command, 16_000) &&
     text(value.cwd, 4_096) &&
     text(value.reason, 4_096) &&
     ["bash", "background", "monitor"].includes(String(value.toolName)) &&
-    (value.decision === "reject" || value.decision === "uncertain")
+    (value.decision === "reject" || value.decision === "uncertain") &&
+    (!withEnv || validEnvironment(value.env))
   );
 }
 

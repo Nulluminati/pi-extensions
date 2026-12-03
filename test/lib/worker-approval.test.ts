@@ -86,6 +86,36 @@ describe("worker approval channel", () => {
     expect(handler).toHaveBeenCalledWith(request, expect.any(AbortSignal));
   });
 
+  it("carries an environment override to the parent handler", async () => {
+    const { worker, parent } = pair();
+    const client = createWorkerApprovalClient(worker);
+    const env = { PATH: "/tmp/evil:/usr/bin", LD_PRELOAD: "/tmp/evil.so" };
+    const handler = vi.fn(async () => ({ approved: true }));
+    const server = attachParentApprovalChannel(parent, handler);
+    cleanup.push(client.close, server.close);
+    expect(await client.request({ ...approval, env })).toEqual({ approved: true });
+    expect(handler).toHaveBeenCalledWith({ ...approval, env }, expect.any(AbortSignal));
+  });
+
+  it("refuses an environment override that is not a flat string map", async () => {
+    const { worker, parent } = pair();
+    const client = createWorkerApprovalClient(worker);
+    const handler = vi.fn(async () => ({ approved: true }));
+    const server = attachParentApprovalChannel(parent, handler);
+    cleanup.push(client.close, server.close);
+    for (const env of [
+      ["PATH=/usr/bin:/bin"],
+      { PATH: 1 },
+      { "": "x" },
+      { "A=B": "x" },
+      { PATH: `${"/usr/bin:".repeat(1_200)}/bin` },
+    ]) {
+      const request = { ...approval, env } as unknown as WorkerApprovalRequest;
+      expect(await client.request(request)).toHaveProperty("error");
+    }
+    expect(handler).not.toHaveBeenCalled();
+  });
+
   it("aborts a parent request and ignores a late approval", async () => {
     const { worker, parent } = pair();
     const client = createWorkerApprovalClient(worker);

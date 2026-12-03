@@ -37,6 +37,8 @@ The model calls `background` with:
 | `wake_on_pattern` | no | Regexp; wake early on the first output match (once) |
 | `env` | no | Extra environment variables, merged over the inherited environment |
 
+Approval Mode reviews the `env` object with the command and shows it in the approval dialog. See [Approval Mode](../approval-mode/README.md#environment-overrides).
+
 ### Poll for a condition
 
 The model calls `monitor` with:

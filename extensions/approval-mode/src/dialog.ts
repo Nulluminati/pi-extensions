@@ -9,17 +9,22 @@ import { formatStyledKeyHints } from "../../../lib/ui-format.ts";
 
 export type ApprovalChoice = "Approve once" | "Block";
 
+/** What the dialog shows: the command, its environment override, and the Jev verdict. */
+export interface ApprovalReview {
+  command: string;
+  env?: Record<string, string> | undefined;
+  reason: string;
+  decision: "reject" | "uncertain";
+  source?: string | undefined;
+}
+
 interface DialogTheme {
   fg(color: string, text: string): string;
   bold(text: string): string;
   bg?(color: string, text: string): string;
 }
 
-interface DialogOptions {
-  command: string;
-  reason: string;
-  decision: "reject" | "uncertain";
-  source?: string;
+interface DialogOptions extends ApprovalReview {
   tui: { requestRender(): void; terminal?: { rows: number } };
   theme: DialogTheme;
   keybindings: { matches(data: string, keybinding: string): boolean };
@@ -46,9 +51,20 @@ function visibleCommand(command: string): string {
   return visible;
 }
 
+/** One line per variable. Control characters are escaped so a value cannot redraw the dialog. */
+function formatEnvironment(env: Record<string, string>): string {
+  return Object.entries(env)
+    .map(([key, value]) => visibleCommand(`${key}=${value}`))
+    .join("\n");
+}
+
 export function createApprovalDialog(options: DialogOptions) {
-  const { command, reason, decision, source, tui, theme, keybindings, done } = options;
-  const reviewText = source ? `${source}\n\n${command}` : command;
+  const { command, env, reason, decision, source, tui, theme, keybindings, done } = options;
+  const reviewText = [
+    ...(source ? [source] : []),
+    command,
+    ...(env ? [`Environment override:\n${formatEnvironment(env)}`] : []),
+  ].join("\n\n");
   const selector = new SelectList(
     [
       { value: "Approve once", label: "Approve once" },
@@ -195,14 +211,13 @@ export function createApprovalDialog(options: DialogOptions) {
 
 export async function promptApproval(
   ctx: ExtensionContext,
-  command: string,
-  decision: "reject" | "uncertain",
-  reason: string,
-  source?: string,
+  review: ApprovalReview,
 ): Promise<ApprovalChoice | undefined> {
+  const { command, env, reason, decision, source } = review;
+  const environment = env ? `\n\nEnvironment override:\n${formatEnvironment(env)}` : "";
   if (ctx.mode !== "tui") {
     return ctx.ui.select(
-      `Warning: Jev ${decision === "reject" ? "rejected" : "could not confirm"} this command.\n${visibleCommand(reason)}\n\n${source ? `${visibleCommand(source)}\n\n` : ""}${visibleCommand(command)}\n\nApprove this call only?`,
+      `Warning: Jev ${decision === "reject" ? "rejected" : "could not confirm"} this command.\n${visibleCommand(reason)}\n\n${source ? `${visibleCommand(source)}\n\n` : ""}${visibleCommand(command)}${environment}\n\nApprove this call only?`,
       ["Block", "Approve once"],
       ctx.signal ? { signal: ctx.signal } : {},
     ) as Promise<ApprovalChoice | undefined>;
@@ -216,9 +231,10 @@ export async function promptApproval(
       return {
         ...createApprovalDialog({
           command,
+          env,
           reason,
           decision,
-          ...(source ? { source } : {}),
+          source,
           tui,
           theme,
           keybindings,

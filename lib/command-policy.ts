@@ -265,6 +265,23 @@ function isKnownSafeHerdboard(command: string, home: string): boolean {
   );
 }
 
+// --- Environment overrides ---
+
+/**
+ * Environment keys that decide which program runs, which code it loads, or which
+ * configuration it reads. A child environment that sets one is not the environment
+ * the gate inspected, so the call needs review. Whole families are covered because
+ * each tool family keeps adding new hooks: exported shell functions, Git config and
+ * helper paths, herdboard configuration, and dynamic loaders.
+ */
+const EXECUTION_ENV_KEY =
+  /^(?:PATH|HOME|XDG_CONFIG_HOME|BASH_ENV|BASHOPTS|SHELLOPTS|PS4|PROMPT_COMMAND|IFS|ENV|NODE_OPTIONS|PYTHONPATH|PYTHONHOME|PYTHONSTARTUP|PERL5OPT|PERL5LIB|RUBYOPT|BASH_FUNC_[^=]*|HERDBOARD_[A-Z0-9_]*|GIT_[A-Z0-9_]*|LD_[A-Z0-9_]*|DYLD_[A-Z0-9_]*)$/;
+
+/** True when the override can change what the command runs, not only what it prints. */
+export function envChangesExecution(env: Record<string, string>): boolean {
+  return Object.keys(env).some((key) => EXECUTION_ENV_KEY.test(key));
+}
+
 // --- Execution hooks ---
 
 /** These options invoke another program whose effects the outer command does not describe. */
