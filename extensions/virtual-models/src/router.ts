@@ -1,4 +1,4 @@
-import { type Api, clampThinkingLevel, type Model } from "@earendil-works/pi-ai";
+import { type Api, clampThinkingLevel, isContextOverflow, type Model } from "@earendil-works/pi-ai";
 import type {
   AgentBeforeSettleEvent,
   BoundaryResult,
@@ -113,11 +113,15 @@ function createRouter(
           !request.failed ||
           !approvedWorkerModel(spec(request.failed.model)) ||
           (policy.family && workerFamily(spec(request.failed.model)) !== policy.family) ||
-          history.latest?.modelSpec !== spec(request.failed.model) ||
-          history.latest.message.stopReason !== "error"
+          history.latest?.modelSpec !== spec(request.failed.model)
         )
           throw new Error("Retry has no recorded failed physical dispatch");
-        if (!workerFailure(request.failed.message))
+        // Pi's compact-and-retry recovers a context overflow or a truncated response; workerFailure
+        // excludes both categories, so the availability gate only applies to provider failures.
+        const failedMessage = request.failed.message;
+        const compactedRetry =
+          failedMessage.stopReason === "length" || isContextOverflow(failedMessage);
+        if (!compactedRetry && !workerFailure(failedMessage))
           throw new Error("Virtual model routing does not retry this failure category");
       }
       const user = request.messages.filter((message) => message.role === "user").at(-1);

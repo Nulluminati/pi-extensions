@@ -35,7 +35,7 @@ afterEach(async () => {
 });
 async function offlineSession(
   family: keyof typeof chains,
-  failure: "quota" | "temporary" | "exhausted",
+  failure: "quota" | "temporary" | "exhausted" | "overflow" | "truncated",
   retry = false,
 ) {
   const dir = await mkdtemp(join(tmpdir(), "pi-family-fallback-"));
@@ -76,6 +76,18 @@ async function offlineSession(
       steps.set(spec, step + 1);
       if (spec === chain[0] && step === 0)
         return ai.fauxAssistantMessage(ai.fauxToolCall("complete_once", {}));
+      // Compact-and-retry fires once on the primary's third dispatch (second prompt), after a
+      // completed first prompt, mirroring Pi's post-run overflow recovery. Every other
+      // dispatch succeeds so only the recovery path is under test.
+      if (failure === "overflow" && spec === chain[0] && step === 2)
+        return ai.fauxAssistantMessage("", {
+          stopReason: "error",
+          errorMessage: "maximum context length is 100 tokens",
+        });
+      if (failure === "truncated" && spec === chain[0] && step === 2)
+        return ai.fauxAssistantMessage("FAMILY_RESULT=do", { stopReason: "length" });
+      if (failure === "overflow" || failure === "truncated")
+        return ai.fauxAssistantMessage("FAMILY_RESULT=done");
       if (failure === "exhausted" || spec !== chain.at(-1))
         return ai.fauxAssistantMessage("", {
           stopReason: "error",
@@ -114,7 +126,11 @@ async function offlineSession(
   );
   await runtime.refresh({ allowNetwork: false });
   const settings = sdk.SettingsManager.inMemory({
-    compaction: { enabled: false },
+    compaction: {
+      enabled: failure === "overflow" || failure === "truncated",
+      // The offline session is small; keep-recent 0 gives the recovery compaction work to do.
+      keepRecentTokens: failure === "overflow" || failure === "truncated" ? 0 : undefined,
+    },
     retry: { enabled: retry, maxRetries: 8, baseDelayMs: 1, maxAgentDelayMs: 1 },
   });
   const loader = new sdk.DefaultResourceLoader({
@@ -278,4 +294,51 @@ describe.each(["glm", "deepseek"] as const)("main-session %s fallback (offline S
     expect(`${routed.model.provider}/${routed.model.id}`).toBe(chain[0]);
     expect(routed.thinkingLevel).toBe("off");
   });
+
+  it.each([
+    ["context overflow", "overflow"],
+    ["truncated response", "truncated"],
+  ] as const)(
+    "survives Pi's compact-and-retry after a %s and finishes the turn",
+    async (_label, failure) => {
+      const { id, session, manager, calls, chain, executions, classifications } =
+        await offlineSession(family, failure);
+      await session.prompt("Complete one operation and return FAMILY_RESULT=done.");
+      const afterFirst = calls.length;
+      await session.prompt("Return FAMILY_RESULT=done again.");
+      // The turn continues on the compacted context instead of ending in a routing error.
+      expect(session.getLastAssistantText()).toBe("FAMILY_RESULT=done");
+      const last = session.messages
+        .filter((message: { role: string }) => message.role === "assistant")
+        .at(-1) as { stopReason?: string; errorMessage?: string } | undefined;
+      expect(last?.stopReason).toBe("stop");
+      expect(last?.errorMessage ?? "").not.toMatch(/Virtual model routing/);
+      expect(session.model.id).toBe(id);
+      expect(executions()).toBe(1);
+      expect(classifications()).toBe(0);
+      // The failed primary keeps the assignment across the compaction summary and the retry.
+      expect(calls.slice(afterFirst).every((call) => call.spec === chain[0])).toBe(true);
+      expect(calls.length).toBeGreaterThan(afterFirst + 1);
+      const raw = manager.getBranch() as Array<{
+        type: string;
+        message?: { stopReason?: string; errorMessage?: string };
+      }>;
+      expect(raw.some((entry) => entry.type === "compaction")).toBe(true);
+      // The failed attempt stays in raw history while the projection omits it.
+      const failedAttempt = raw.find(
+        (entry) =>
+          entry.type === "message" &&
+          entry.message?.stopReason === (failure === "truncated" ? "length" : "error"),
+      );
+      expect(failedAttempt).toBeDefined();
+      // The retried request never sees the omitted failed attempt again.
+      expect(
+        calls
+          .at(-1)
+          ?.messages.some(
+            (message) => message.role === "assistant" && message.stopReason === "error",
+          ),
+      ).toBe(false);
+    },
+  );
 });

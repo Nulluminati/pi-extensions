@@ -1,4 +1,4 @@
-import { fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, type StopReason } from "@earendil-works/pi-ai";
 import type { ExtensionVirtualModel, ModelRouteRequest } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import extension from "../../extensions/virtual-models/virtual-models.ts";
@@ -42,16 +42,18 @@ function model(spec: string, api = "openai-completions") {
     },
   });
 }
-function assistant(id: string, spec: string, error?: string) {
+function assistant(id: string, spec: string, error?: string, stopReason?: StopReason) {
   const physical = model(spec);
   return {
     type: "message",
     id,
     message: {
-      ...fauxAssistantMessage(error ? "" : "completed"),
+      ...fauxAssistantMessage(
+        stopReason === "length" ? "partially streamed response" : error ? "" : "completed",
+      ),
       provider: physical.provider,
       model: physical.id,
-      stopReason: error ? ("error" as const) : ("stop" as const),
+      stopReason: stopReason ?? (error ? ("error" as const) : ("stop" as const)),
       ...(error ? { errorMessage: error } : {}),
     },
   };
@@ -277,6 +279,45 @@ describe("fixed-family fallback virtual models", () => {
     it("does not retry an unrecorded or unsupported failure", async () => {
       const { route } = await boot(profile);
       await expect(route({ reason: "retry" })).rejects.toThrow(/recorded failed physical dispatch/);
+    });
+
+    it("retries Pi's compact-and-retry on the failed provider after a context overflow", async () => {
+      const failed = assistant("overflow", primary, "maximum context length is 100 tokens");
+      const { route, ctx } = await boot(profile, false, [failed]);
+      const result = await route({
+        reason: "retry",
+        state: state(primary),
+        failed: { model: model(primary), message: failed.message },
+      });
+      expect(`${result.model.provider}/${result.model.id}`).toBe(primary);
+      expect(result.state).toEqual(state(primary));
+      expect(ctx.modelRegistry.classify).not.toHaveBeenCalled();
+    });
+
+    it("retries Pi's compact-and-retry on the failed provider after a truncated response", async () => {
+      const failed = assistant("truncated", primary, undefined, "length");
+      const { route, ctx } = await boot(profile, false, [failed]);
+      const result = await route({
+        reason: "retry",
+        state: state(primary),
+        failed: { model: model(primary), message: failed.message },
+      });
+      expect(`${result.model.provider}/${result.model.id}`).toBe(primary);
+      expect(ctx.modelRegistry.classify).not.toHaveBeenCalled();
+    });
+
+    it("continues Pi's compact-and-retry down the provider chain when the failed provider is unavailable", async () => {
+      const failed = assistant("overflow", primary, "maximum context length is 100 tokens");
+      const { route, ctx, pool } = await boot(profile, false, [failed]);
+      ctx.modelRegistry.getAvailable.mockReturnValue(
+        pool.filter((item) => `${item.provider}/${item.id}` !== primary),
+      );
+      const result = await route({
+        reason: "retry",
+        state: state(primary),
+        failed: { model: model(primary), message: failed.message },
+      });
+      expect(`${result.model.provider}/${result.model.id}`).toBe(alternate);
     });
   });
 

@@ -622,6 +622,28 @@ describe("opt-in automatic worker model policy", () => {
     expect(`${route.model.provider}/${route.model.id}`).toBe(MODEL_POOL.deepseek);
   });
 
+  it.each([
+    ["context overflow", "maximum context length is 100 tokens", "error"],
+    ["truncated response", undefined, "length"],
+  ] as const)(
+    "routes Pi's compact-and-retry after a %s back to the failed model",
+    async (_label, error, stopReason) => {
+      const failed = assistant("recovered", MODEL_POOL.glm, error, stopReason);
+      const { ctx, router } = await boot([assignment, failed]);
+      const route = await router.route(
+        request({
+          reason: "retry",
+          failed: {
+            model: model(MODEL_POOL.glm),
+            message: failed.message as ReturnType<typeof fauxAssistantMessage>,
+          },
+        }),
+        ctx,
+      );
+      expect(`${route.model.provider}/${route.model.id}`).toBe(MODEL_POOL.glm);
+    },
+  );
+
   it("retries one transient failure, then changes model after the second", async () => {
     const failed = assistant("first", MODEL_POOL.glm, "503 service unavailable");
     const entries = [assignment, failed];
