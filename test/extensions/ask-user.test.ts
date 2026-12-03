@@ -12,6 +12,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import askUserExtension from "../../extensions/ask-user/ask-user.ts";
 import {
   createQuestionnaireState,
+  QuestionnaireComponent,
+  type QuestionnaireOutcome,
   reduceQuestionnaire,
   toSubmittedAnswers,
 } from "../../extensions/ask-user/src/dialog.ts";
@@ -663,6 +665,38 @@ describe("ask-user schema and state", () => {
 
     expect(state.currentIndex).toBe(QUESTIONS.length);
     expect(state.canSubmit).toBe(true);
+  });
+
+  it("does not restore text typed for an earlier question when undoing in a later field", () => {
+    const freeformQuestions: AskUserQuestion[] = [
+      { id: "first", header: "First", question: "First freeform question?" },
+      { id: "second", header: "Second", question: "Second freeform question?" },
+    ];
+    const outcomes: QuestionnaireOutcome[] = [];
+    const component = new QuestionnaireComponent({
+      questions: freeformQuestions,
+      tui: fakeTui(),
+      theme: createMockContext().ui.theme,
+      keybindings: { matches: matchesQuestionnaireKey },
+      done: (outcome) => outcomes.push(outcome),
+    });
+    component.focused = true;
+    for (const character of "secret answer") component.handleInput(character);
+    component.handleInput("\r"); // save the first answer, advance to the second question
+    component.handleInput("\u001f"); // tui.editor.undo (ctrl+-) in the second field
+    for (const character of "later answer") component.handleInput(character);
+    component.handleInput("\r"); // save the second answer
+    component.handleInput("\r"); // submit on the review screen
+
+    expect(outcomes).toEqual([
+      {
+        status: "submitted",
+        answers: [
+          { questionId: "first", selectedValues: [], customText: "secret answer" },
+          { questionId: "second", selectedValues: [], customText: "later answer" },
+        ],
+      },
+    ]);
   });
 
   it("renders every TUI line within narrow terminal widths", async () => {

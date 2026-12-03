@@ -188,7 +188,7 @@ export class QuestionnaireComponent {
   private readonly theme: QuestionnaireTheme;
   private readonly keybindings: QuestionnaireKeybindings;
   private readonly done: (outcome: QuestionnaireOutcome) => void;
-  private readonly input = new Input();
+  private input = new Input();
   private state: QuestionnaireState;
   private settled = false;
   private _focused = false;
@@ -303,7 +303,7 @@ export class QuestionnaireComponent {
         return;
       }
       this.state = reduceQuestionnaire(this.state, { type: "cancelCustom" }, this.questions);
-      this.input.setValue("");
+      this.resetInput("");
       return;
     }
     if (this.keybindings.matches(data, "tui.select.confirm")) {
@@ -312,7 +312,7 @@ export class QuestionnaireComponent {
         { type: "saveCustom", value: this.input.getValue() },
         this.questions,
       );
-      this.input.setValue("");
+      this.resetInput("");
       return;
     }
     this.input.handleInput(data);
@@ -340,6 +340,14 @@ export class QuestionnaireComponent {
     return undefined;
   }
 
+  /** Give the answer field a fresh Input: undo history and the kill ring must
+   *  never carry text typed for one question into another. */
+  private resetInput(value: string): void {
+    this.input = new Input();
+    this.input.focused = this.focused && this.state.editingQuestionIndex !== undefined;
+    setInputValue(this.input, value);
+  }
+
   private navigate(delta: -1 | 1): void {
     const count = this.questions.length + 1;
     const target = (this.state.currentIndex + delta + count) % count;
@@ -349,8 +357,7 @@ export class QuestionnaireComponent {
       this.questions,
     );
     const editingIndex = this.state.editingQuestionIndex;
-    setInputValue(
-      this.input,
+    this.resetInput(
       editingIndex === undefined ? "" : (this.state.answers[editingIndex]?.customText ?? ""),
     );
   }
@@ -361,7 +368,7 @@ export class QuestionnaireComponent {
     if (!question || !answer) return;
     const customRow = question.options?.length ?? 0;
     if (answer.cursorIndex === customRow) {
-      setInputValue(this.input, answer.customText ?? "");
+      this.resetInput(answer.customText ?? "");
       this.state = reduceQuestionnaire(this.state, { type: "startCustom" }, this.questions);
       return;
     }
