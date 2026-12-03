@@ -1,7 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
 import {
   darkenHex,
   parseWalSurface,
+  startWalSurfaceMonitor,
   toBackgroundAnsi,
 } from "../../extensions/tool-style/src/surface.ts";
 
@@ -31,5 +35,44 @@ describe("tool-style surface", () => {
   it("converts a computed surface to a truecolor background sequence", () => {
     expect(toBackgroundAnsi("#1e2029")).toBe("\u001b[48;2;30;32;41m");
     expect(toBackgroundAnsi("invalid")).toBeUndefined();
+  });
+
+  it("stays quiet while pywal rewrites the palette file without an atomic rename", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "tool-style-surface-"));
+    const path = join(directory, "colors.json");
+    const changes: (string | undefined)[] = [];
+    const errors: string[] = [];
+    const waitForPoll = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 1000));
+
+    await writeFile(path, JSON.stringify({ special: { background: "#282A36" } }));
+    const stop = startWalSurfaceMonitor({
+      path,
+      onChange: (surface) => changes.push(surface),
+      onError: (message) => errors.push(message),
+    });
+
+    try {
+      await vi.waitFor(() => expect(changes).toEqual(["#1e2029"]), { timeout: 3000 });
+
+      await writeFile(path, "");
+      await waitForPoll();
+      expect(errors).toEqual([]);
+      expect(changes).toEqual(["#1e2029"]);
+
+      await writeFile(path, '{"special": {"background": "#0000');
+      await waitForPoll();
+      expect(errors).toEqual([]);
+      expect(changes).toEqual(["#1e2029"]);
+
+      await writeFile(path, JSON.stringify({ special: { background: "#0A0E14" } }));
+      await vi.waitFor(() => expect(changes).toEqual(["#1e2029", "#080b0f"]), {
+        timeout: 3000,
+      });
+    } finally {
+      stop();
+      await rm(directory, { recursive: true, force: true });
+    }
+
+    expect(errors).toEqual([]);
   });
 });

@@ -59,10 +59,9 @@ export function startWalSurfaceMonitor(options: SurfaceMonitorOptions): () => vo
     try {
       const json = await readFile(path, "utf8");
       const surface = parseWalSurface(json, SURFACE_DARKENING);
-      if (!surface) {
-        options.onError(`Cannot read a terminal background from ${path}`);
-        return;
-      }
+      // pywal writes colors.json without an atomic rename, so a poll can see an
+      // empty or partial file. Keep the current surface and wait for the next write.
+      if (!surface) return;
       if (!stopped) options.onChange(surface);
     } catch (error) {
       if (isMissingFileError(error)) {
