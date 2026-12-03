@@ -75,6 +75,45 @@ describe("Approval Mode confirmation dialog", () => {
     expect(done).toHaveBeenCalledWith("Approve once");
   });
 
+  it("keeps approval available when a height change leaves the last line visible", () => {
+    const { component, done, tui } = setup(
+      Array.from({ length: 12 }, (_, i) => `line-${i + 1}`).join("\n"),
+    );
+    tui.terminal.rows = 16;
+    component.render(80);
+    expect(component.render(80).join("\n")).toContain("1-1/12");
+    for (let index = 0; index < 20; index++) component.handleInput("pageDown");
+    expect(component.render(80).join("\n")).toContain("12-12/12");
+    component.handleInput("up");
+    tui.terminal.rows = 20;
+    expect(component.render(80).join("\n")).toContain("8-12/12");
+    component.handleInput("enter");
+    expect(done).toHaveBeenCalledWith("Approve once");
+  });
+
+  it("keeps approval available across a height change that keeps the same page size", () => {
+    const { component, done, tui } = setup(
+      Array.from({ length: 12 }, (_, i) => `line-${i + 1}`).join("\n"),
+    );
+    component.render(80);
+    component.handleInput("pageDown");
+    component.handleInput("up");
+    tui.terminal.rows = 34;
+    expect(component.render(80).join("\n")).toContain("5-12/12");
+    component.handleInput("enter");
+    expect(done).toHaveBeenCalledWith("Approve once");
+  });
+
+  it("clears the review warning once the last command line becomes visible again", () => {
+    const { component } = setup(Array.from({ length: 12 }, (_, i) => `line-${i + 1}`).join("\n"));
+    component.render(80);
+    component.handleInput("up");
+    component.handleInput("enter");
+    expect(component.render(80).join("\n")).toContain("Review all command lines");
+    component.handleInput("pageDown");
+    expect(component.render(80).join("\n")).not.toContain("Review all command lines");
+  });
+
   it("does not hide the end of an unbroken command", () => {
     const { component, done } = setup(`${"a".repeat(200)}; git push origin feature/auth`);
     component.render(28);

@@ -158,7 +158,9 @@ export function createApprovalDialog(options: DialogOptions) {
       lastCommandRows = commandRows;
       const maxScroll = Math.max(0, commandLines.length - commandRows);
       scrollTop = Math.min(scrollTop, maxScroll);
-      if (commandLines.length <= commandRows) reviewedToEnd = true;
+      // Set-only: the end counts as reviewed whenever the frame shows it, but
+      // hiding it again only re-clears through the geometry-change reset.
+      if (scrollTop + commandRows >= commandLines.length) reviewedToEnd = true;
       const end = Math.min(commandLines.length, scrollTop + commandRows);
       const commandExcerpt = commandLines
         .slice(scrollTop, end)
@@ -201,7 +203,10 @@ export function createApprovalDialog(options: DialogOptions) {
         const direction = keybindings.matches(data, "tui.select.pageDown") ? 1 : -1;
         const maxScroll = Math.max(0, commandLines.length - commandRows);
         scrollTop = Math.max(0, Math.min(maxScroll, scrollTop + direction * commandRows));
-        if (reviewAvailable && scrollTop === maxScroll) reviewedToEnd = true;
+        if (reviewAvailable && scrollTop === maxScroll) {
+          reviewedToEnd = true;
+          reviewWarning = false;
+        }
       } else if (
         keybindings.matches(data, "tui.select.up") ||
         keybindings.matches(data, "tui.select.down")
