@@ -21,7 +21,7 @@ Choose the test style by what the behavior depends on:
 1. **Test the full tool result shape.** Every field the Pi runtime inspects must be asserted:
    - `result.content` — what the model sees
    - `result.details` — structured data for logs / rendering
-   - `result.terminate` — when the tool should end the turn (`true` for completion, error, or abort tools)
+   - `result.terminate` — when the tool should end the turn. Set it to `true` only for a state the model cannot recover from, such as an abort or a dismissed prompt. A recoverable validation error keeps `isError: true` and leaves `terminate` undefined, so the model reads the error and retries in the same turn.
    ```typescript
    expect(result.content[0].text).toBe("Added 1 item(s):\n1. ☐ first");
    expect(result.details).toEqual({ items: [{ text: "first", completed: false }] });
@@ -63,7 +63,7 @@ Choose the test style by what the behavior depends on:
    expect(mockCtx.ui.notify).toHaveBeenCalledWith("No active mission to reconcile.", "info");
    ```
 
-7. **Test error paths with the same rigor as success paths.** Call tools when preconditions fail, assert the error content, details, and `terminate` flag.
+7. **Test error paths with the same rigor as success paths.** Call tools when preconditions fail, assert the error content and details. Also assert `terminate`: `true` for a state the model cannot recover from, absent for a validation error it can fix.
 
 8. **Use `toHaveBeenNthCalledWith` for ordered assertions.** When multiple calls happen to the same mock, assert order matters:
    ```typescript
@@ -288,7 +288,7 @@ When an extension tracks budgets (tokens, time, iterations), test the boundary:
 
 When you fix a bug, add a test that would have failed before the fix. Name it descriptively:
 ```typescript
-it("check with no ids returns terminate: true so the turn ends immediately", ...);
+it("a dismissed prompt ends the turn instead of asking again", ...);
 ```
 
 ### Biome Import Ordering
