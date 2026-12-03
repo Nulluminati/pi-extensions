@@ -38,6 +38,43 @@ describe("Approval Mode confirmation dialog", () => {
     expect(done).toHaveBeenCalledWith("Approve once");
   });
 
+  it("blocks approval again when a height change hides the last command line", () => {
+    const { component, done, tui } = setup(
+      Array.from({ length: 12 }, (_, i) => `line-${i + 1}`).join("\n"),
+    );
+    component.render(80);
+    expect(component.render(80).join("\n")).toContain("1-8/12");
+    component.handleInput("pageDown");
+    expect(component.render(80).join("\n")).toContain("5-12/12");
+    component.handleInput("up");
+    tui.terminal.rows = 20;
+    expect(component.render(80).join("\n")).toContain("5-9/12");
+    component.handleInput("enter");
+    expect(done).not.toHaveBeenCalled();
+    expect(component.render(80).join("\n")).toContain("Review all command lines");
+    component.handleInput("pageDown");
+    component.handleInput("enter");
+    expect(done).toHaveBeenCalledWith("Approve once");
+  });
+
+  it("blocks approval again after the terminal becomes too short to review", () => {
+    const { component, done, tui } = setup(
+      Array.from({ length: 12 }, (_, i) => `line-${i + 1}`).join("\n"),
+    );
+    component.render(80);
+    component.handleInput("pageDown");
+    component.handleInput("up");
+    tui.terminal.rows = 10;
+    expect(component.render(80).join("\n")).toContain("Resize the terminal");
+    component.handleInput("enter");
+    expect(done).not.toHaveBeenCalled();
+    tui.terminal.rows = 40;
+    expect(component.render(80).join("\n")).toContain("5-12/12");
+    component.handleInput("pageDown");
+    component.handleInput("enter");
+    expect(done).toHaveBeenCalledWith("Approve once");
+  });
+
   it("does not hide the end of an unbroken command", () => {
     const { component, done } = setup(`${"a".repeat(200)}; git push origin feature/auth`);
     component.render(28);
@@ -232,7 +269,7 @@ describe("promptApproval overlay capture", () => {
 
 function setup(command: string, env?: Record<string, string>) {
   const done = vi.fn();
-  const tui = fakeTui();
+  const tui = fakeTui({ terminal: { rows: 40 } });
   const theme = {
     fg: (_color: string, text: string) => text,
     bold: (text: string) => text,

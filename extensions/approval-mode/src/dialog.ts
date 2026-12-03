@@ -91,6 +91,7 @@ export function createApprovalDialog(options: DialogOptions) {
   let commandLines: string[] = [];
   let commandRows = COMMAND_ROWS;
   let lastContentWidth = 0;
+  let lastCommandRows = 0;
   let scrollTop = 0;
   let reviewedToEnd = false;
   let reviewAvailable = false;
@@ -148,7 +149,13 @@ export function createApprovalDialog(options: DialogOptions) {
         scrollTop = 0;
         reviewedToEnd = commandLines.length <= commandRows;
         reviewWarning = false;
+      } else if (commandRows !== lastCommandRows) {
+        // A height change re-buckets which lines the frame shows, so the end
+        // the user reviewed may now be off screen. Require review again.
+        reviewedToEnd = false;
+        reviewWarning = false;
       }
+      lastCommandRows = commandRows;
       const maxScroll = Math.max(0, commandLines.length - commandRows);
       scrollTop = Math.min(scrollTop, maxScroll);
       if (commandLines.length <= commandRows) reviewedToEnd = true;
