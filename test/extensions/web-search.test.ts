@@ -1923,6 +1923,113 @@ describe("web-search-extension", () => {
       expect(result.content[0].text).toContain("page text");
     });
 
+    it("rejects a binary content type that carries parameters", async () => {
+      mockFetch.mockResolvedValue(
+        fetchResponse("binary data", { contentType: "application/pdf; charset=binary" }),
+      );
+
+      const mockPi = createMockPi();
+      await webSearchExtension(mockPi);
+      const tool = getRegisteredTool(mockPi, "web_fetch");
+      const result = await tool.execute(
+        "id-1",
+        { url: "https://example.com/doc.pdf" },
+        undefined,
+        undefined,
+        {},
+      );
+
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toBe(
+        "Error: Unsupported content type: application/pdf; charset=binary. web_fetch supports text pages only.",
+      );
+    });
+
+    it("accepts a response with no Content-Type header", async () => {
+      mockFetch.mockResolvedValue(fetchResponse("plain text"));
+
+      const mockPi = createMockPi();
+      await webSearchExtension(mockPi);
+      const tool = getRegisteredTool(mockPi, "web_fetch");
+      const result = await tool.execute(
+        "id-1",
+        { url: "https://example.com/page" },
+        undefined,
+        undefined,
+        {},
+      );
+
+      expect(result.isError).toBeUndefined();
+      expect(result.content[0].text).toContain("plain text");
+      expect(result.details.contentType).toBeUndefined();
+    });
+
+    it("matches the media type case-insensitively", async () => {
+      const html = "<html><head><title>Case Test</title></head><body>uppercase check</body></html>";
+      mockFetch.mockResolvedValue(fetchResponse(html, { contentType: "TEXT/HTML" }));
+
+      const mockPi = createMockPi();
+      await webSearchExtension(mockPi);
+      const tool = getRegisteredTool(mockPi, "web_fetch");
+      const result = await tool.execute(
+        "id-1",
+        { url: "https://example.com/page" },
+        undefined,
+        undefined,
+        {},
+      );
+
+      expect(result.isError).toBeUndefined();
+      expect(result.details.title).toBe("Case Test");
+      expect(result.content[0].text).toContain("uppercase check");
+      expect(result.content[0].text).not.toContain("<html>");
+    });
+
+    it("cancels the unread body when the content type is binary", async () => {
+      const cancel = vi.fn(() => Promise.resolve());
+      mockFetch.mockResolvedValue({
+        ...fetchResponse("binary data", { contentType: "application/pdf" }),
+        body: { cancel },
+      });
+
+      const mockPi = createMockPi();
+      await webSearchExtension(mockPi);
+      const tool = getRegisteredTool(mockPi, "web_fetch");
+      const result = await tool.execute(
+        "id-1",
+        { url: "https://example.com/doc.pdf" },
+        undefined,
+        undefined,
+        {},
+      );
+
+      expect(result.isError).toBe(true);
+      expect(cancel).toHaveBeenCalledTimes(1);
+    });
+
+    it("cancels the unread body when the response is too large", async () => {
+      const cancel = vi.fn(() => Promise.resolve());
+      mockFetch.mockResolvedValue({
+        ...fetchResponse("large body", { contentLength: 2_000_000 }),
+        body: { cancel },
+      });
+
+      const mockPi = createMockPi();
+      await webSearchExtension(mockPi);
+      const tool = getRegisteredTool(mockPi, "web_fetch");
+      const result = await tool.execute(
+        "id-1",
+        { url: "https://example.com/big" },
+        undefined,
+        undefined,
+        {},
+      );
+
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain("too large");
+      expect(cancel).toHaveBeenCalledTimes(1);
+    });
+
     it("handles HTTP errors", async () => {
       mockFetch.mockResolvedValue(
         fetchResponse("Not Found", { ok: false, status: 404, statusText: "Not Found" }),

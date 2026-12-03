@@ -33,7 +33,7 @@ import {
   MIN_MAX_RESULTS,
   PROVIDER_STATE_TYPE,
 } from "./src/constants.ts";
-import { assertTextContentType } from "./src/html.ts";
+import { assertTextContentType, isTextContentType } from "./src/html.ts";
 import { extractBodyAsText, fetchUrlOrThrow } from "./src/http.ts";
 import { getProvider, PROVIDERS, reconstructProviderId } from "./src/providers.ts";
 import {
@@ -284,12 +284,19 @@ export default async function webSearchExtension(pi: ExtensionAPI) {
         // The Content-Type header comes from the server and lands in the tool
         // result, the error text, and the render header line.
         const contentType = stripControlCharacters(res.headers.get("content-type") ?? "");
+        // Undici holds the connection until the body is consumed or cancelled.
+        // A rejected content type means the body is never read, so release it.
+        if (!isTextContentType(contentType)) {
+          await res.body?.cancel();
+        }
         assertTextContentType(contentType);
 
         // Pre-check content length to avoid loading huge responses into memory
         const contentLengthHeader = res.headers.get("content-length");
         const contentLength = contentLengthHeader ? Number(contentLengthHeader) : undefined;
         if (contentLength !== undefined && contentLength > MAX_FETCH_CONTENT_LENGTH) {
+          // The too-large body is never read either; release the connection.
+          await res.body?.cancel();
           return {
             content: [
               {

@@ -241,7 +241,8 @@ export function extractTitle(html: string): string | undefined {
 // --- Content-type helpers ---
 
 export function isHtmlContentType(contentType: string): boolean {
-  return contentType.includes("text/html");
+  // Media types are case-insensitive, so "TEXT/HTML" is HTML too.
+  return contentType.toLowerCase().includes("text/html");
 }
 
 // Content-type parameters (charset and so on) do not change the media type. A
