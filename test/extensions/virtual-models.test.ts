@@ -326,6 +326,21 @@ describe("fixed-family fallback virtual models", () => {
       );
     });
 
+    it("keeps the routing error when the trace file cannot be written", async () => {
+      const { route, ctx, pi } = await boot();
+      ctx.modelRegistry.getAvailable.mockReturnValue([]);
+      const error = await Promise.resolve(route()).then(
+        () => undefined,
+        (reason: Error) => reason,
+      );
+      expect(error?.message).toMatch(/glm provider pool exhausted/);
+      expect(error?.message).not.toMatch(/ENOENT/);
+      expect(pi.appendEntry).toHaveBeenCalledWith(
+        "virtual-models-route",
+        expect.objectContaining({ status: "error", reason: "provider-routing-stopped" }),
+      );
+    });
+
     it("reports the write failure once for the whole process", async () => {
       const { route, pi, ctx } = await boot();
       await route();
