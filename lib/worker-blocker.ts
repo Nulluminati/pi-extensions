@@ -76,6 +76,9 @@ export function parseBlockerMarker(line: string): WorkerBlocker | undefined {
   } catch {
     return undefined;
   }
+  // Spool lines are untrusted: a line of JSON null parses "successfully"
+  // but has no fields to read.
+  if (typeof event !== "object" || event === null) return undefined;
   if (event.type !== BLOCKER_MARKER_TYPE) return undefined;
   const { reason } = sanitizeBlockerReason(event.reason);
   if (!reason) return undefined;

@@ -6,6 +6,7 @@ import workerBlockerExtension from "../../extensions/worker-blocker/worker-block
 import {
   BLOCKER_MARKER_TYPE,
   BLOCKER_REASON_MAX_CHARS,
+  parseBlockerMarker,
   sanitizeBlockerReason,
   WORKER_STREAM_ENV_VAR,
 } from "../../lib/worker-blocker.ts";
@@ -154,6 +155,33 @@ describe("worker-blocker-extension", () => {
     } finally {
       await chmod(parent, 0o755);
     }
+  });
+});
+
+describe("parseBlockerMarker", () => {
+  it("parses a valid marker with its reason and timestamp", () => {
+    expect(parseBlockerMarker('{"type":"workers_blocker","at":5,"reason":"blocked"}')).toEqual({
+      reason: "blocked",
+      at: 5,
+    });
+  });
+
+  it("returns undefined for a JSON null line instead of throwing", () => {
+    // A spool carries whatever any process wrote; a line of JSON null parses
+    // "successfully" but has no fields, and the parser promises undefined
+    // for anything that is not a marker.
+    expect(parseBlockerMarker("null")).toBeUndefined();
+  });
+
+  it("returns undefined for non-object JSON lines", () => {
+    for (const line of ['"a string"', "42", "true", "[]"]) {
+      expect(parseBlockerMarker(line)).toBeUndefined();
+    }
+  });
+
+  it("returns undefined for non-marker objects and reasons that sanitize to empty", () => {
+    expect(parseBlockerMarker('{"type":"message_end"}')).toBeUndefined();
+    expect(parseBlockerMarker('{"type":"workers_blocker","reason":"   "}')).toBeUndefined();
   });
 });
 

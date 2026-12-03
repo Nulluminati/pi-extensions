@@ -162,6 +162,9 @@ export function formatStreamEntries(entries: string): string[] {
     } catch {
       continue;
     }
+    // Spool lines are untrusted: a line of JSON null parses "successfully"
+    // but has no fields to read.
+    if (typeof event !== "object" || event === null) continue;
     const time = typeof event.at === "number" ? `${shortTime(event.at)} ` : "";
     if (event.kind === "assistant" && typeof event.text === "string") {
       lines.push(`${time}✎ ${event.text}`);
@@ -212,6 +215,9 @@ export function formatRawStreamEntries(lines: string[]): string[] {
     } catch {
       continue;
     }
+    // Spool lines are untrusted: a line of JSON null parses "successfully"
+    // but has no fields to read.
+    if (typeof event !== "object" || event === null) continue;
     const time = typeof event.at === "number" ? `${shortTime(event.at)} ` : "";
     if (event.type === "tool_execution_start" && typeof event.toolName === "string") {
       const detail = summarizeStreamValue(event.args);

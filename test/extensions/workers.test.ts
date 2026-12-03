@@ -25,6 +25,7 @@ import {
 import {
   createWorkersWidget,
   formatRawStreamEntries,
+  formatStreamEntries,
   formatWorkerLine,
   formatWorkerStatus,
   formatWorkersStatus,
@@ -3105,6 +3106,17 @@ describe("workers-units", () => {
     expect(formatRawStreamEntries(lines)).toEqual(["▷ started do it", "✎ half done"]);
   });
 
+  it("formatRawStreamEntries and formatStreamEntries skip a JSON null line", () => {
+    // Spool lines are untrusted in both formats: null must render as
+    // nothing, not throw.
+    expect(formatRawStreamEntries(["null", '{"type":"workers_start","task":"do it"}'])).toEqual([
+      "▷ started do it",
+    ]);
+    expect(formatStreamEntries('null\n{"kind":"start","task":"do it"}')).toEqual([
+      "▷ started do it",
+    ]);
+  });
+
   it("abortReason prefers the signal reason and uses the caller's fallback", () => {
     const aborted = (reason: unknown) => {
       const controller = new AbortController();
@@ -3314,6 +3326,18 @@ describe("workers-units", () => {
     expect(record.blocker).toEqual({ reason: "line1 line2", at: 6 });
     ingestStreamEvent('{"type":"workers_blocker","at":7,"reason":"the final answer"}', record);
     expect(record.blocker).toEqual({ reason: "the final answer", at: 7 });
+  });
+
+  it("ingestStreamEvent ignores a JSON null line", () => {
+    // Anything the worker redirects into the spool lands here; a line of
+    // JSON null parses "successfully" but has no fields, and one bad line
+    // must never end the parent session's poller.
+    const record = makeWorkerRecord();
+
+    expect(ingestStreamEvent("null", record)).toBeUndefined();
+    expect(record.blocker).toBeUndefined();
+    expect(record.activity).toBeUndefined();
+    expect(record.usage).toBeUndefined();
   });
 
   it("isGitRepo detects git and non-git directories", async () => {
@@ -4494,6 +4518,32 @@ describe("worker store (session-scoped)", () => {
       expect(finalized.error).toBeUndefined();
     },
   );
+
+  it("finalizeWorker ignores a JSON null line in the spool", async () => {
+    // Anything the worker redirects into $PI_WORKER_STREAM lands here; one
+    // null line must not reject finalization.
+    const record = makeWorkerRecord({ id: "w-null-line", status: "running", streamFormat: "raw" });
+    const path = streamPath(cwd, record.id);
+    await mkdir(join(path, ".."), { recursive: true });
+    await writeFile(
+      path,
+      [
+        "null",
+        JSON.stringify({
+          type: "message_end",
+          message: { role: "assistant", content: [{ type: "text", text: "final report" }] },
+        }),
+        '{"type":"workers_blocker","at":5,"reason":"stuck"}',
+      ].join("\n"),
+      "utf8",
+    );
+
+    const finalized = await finalizeWorker({ cwd, record });
+
+    expect(finalized.status).toBe("completed");
+    expect(finalized.outputText).toBe("final report");
+    expect(finalized.blocker).toEqual({ reason: "stuck", at: 5 });
+  });
 
   it.each([
     {

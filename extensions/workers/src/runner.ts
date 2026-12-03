@@ -135,6 +135,9 @@ export function ingestStreamEvent(jsonLine: string, record: WorkerRecord): "bloc
   } catch {
     return undefined;
   }
+  // Spool lines are untrusted: a line of JSON null parses "successfully"
+  // but has no fields to read.
+  if (typeof event !== "object" || event === null) return undefined;
 
   updateWorkerPhysicalModel(event, record);
 
@@ -878,36 +881,41 @@ export async function startWorker(options: StartWorkerOptions): Promise<RunningW
   // A blocker wakes the parent exactly once, however many reports arrive.
   let blockerWakeSent = false;
   const ingestTimer = setInterval(() => {
-    void ingestNewSpoolBytes(spoolFile).then((ingested) => {
-      if (ingested === undefined) return;
-      const [newBytes, nextOffset, skipped] = ingested;
-      ingestOffset = nextOffset;
-      if (skipped) ingestBuffer = "";
-      const lines = `${ingestBuffer}${newBytes}`.split("\n");
-      ingestBuffer = (lines.pop() ?? "").slice(-STREAM_TAIL_BYTES);
-      if (skipped) lines.shift();
-      for (const line of lines) {
-        if (!line.trim()) continue;
-        if (ingestStreamEvent(line, record) === "blocker" && !blockerWakeSent) {
-          blockerWakeSent = true;
-          events.wake(
-            `[worker ${record.name} (${record.id}) reported a blocker]. Use the workers tool (action=status, id=${record.id}) for details. If environmental, fix ${projectStateRelative("provision-worktree")} or ${projectStateRelative("sandbox.json")} in the parent checkout and re-delegate.`,
-          );
+    void ingestNewSpoolBytes(spoolFile)
+      .then((ingested) => {
+        if (ingested === undefined) return;
+        const [newBytes, nextOffset, skipped] = ingested;
+        ingestOffset = nextOffset;
+        if (skipped) ingestBuffer = "";
+        const lines = `${ingestBuffer}${newBytes}`.split("\n");
+        ingestBuffer = (lines.pop() ?? "").slice(-STREAM_TAIL_BYTES);
+        if (skipped) lines.shift();
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          if (ingestStreamEvent(line, record) === "blocker" && !blockerWakeSent) {
+            blockerWakeSent = true;
+            events.wake(
+              `[worker ${record.name} (${record.id}) reported a blocker]. Use the workers tool (action=status, id=${record.id}) for details. If environmental, fix ${projectStateRelative("provision-worktree")} or ${projectStateRelative("sandbox.json")} in the parent checkout and re-delegate.`,
+            );
+          }
         }
-      }
-      // The widget refreshes on activity or physical target changes (throttled by the root).
-      const toolCount = record.activity?.toolCount ?? 0;
-      if (
-        toolCount !== lastActivityToolCount ||
-        record.physicalModel !== lastActivityModel ||
-        record.physicalThinkingLevel !== lastActivityThinking
-      ) {
-        lastActivityToolCount = toolCount;
-        lastActivityModel = record.physicalModel;
-        lastActivityThinking = record.physicalThinkingLevel;
-        events.onActivity();
-      }
-    });
+        // The widget refreshes on activity or physical target changes (throttled by the root).
+        const toolCount = record.activity?.toolCount ?? 0;
+        if (
+          toolCount !== lastActivityToolCount ||
+          record.physicalModel !== lastActivityModel ||
+          record.physicalThinkingLevel !== lastActivityThinking
+        ) {
+          lastActivityToolCount = toolCount;
+          lastActivityModel = record.physicalModel;
+          lastActivityThinking = record.physicalThinkingLevel;
+          events.onActivity();
+        }
+        // One bad poll iteration must never reject unhandled: Node exits the
+        // process on an unhandled rejection, which would end the parent
+        // session instead of skipping the line.
+      })
+      .catch(() => {});
   }, INGEST_POLL_MS);
   ingestTimer.unref?.();
 
