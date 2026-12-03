@@ -1080,6 +1080,69 @@ describe("autoresearch-extension", () => {
     expect(await readFile(join(cwd, "notes.txt"), "utf8")).toBe("notes from the new session\n");
   });
 
+  it("a foreign stop of a legacy pending run falls back to the unscoped revert", async () => {
+    mockCtx.sessionManager.getSessionId = vi.fn(() => "session-A");
+    await initSession();
+    await writeFile(join(cwd, "code.txt"), "owner experiment\n");
+    await writeFile(join(cwd, "extra.txt"), "experiment file\n");
+    await executeTool({ action: "run", description: "owner run" });
+
+    // A pending recorded before `changes` existed carries no path set; the
+    // stop must still revert the experiment instead of leaving it stranded.
+    const path = join(cwd, CONFIG_DIR_NAME, "autoresearch", "pending.json");
+    const pending = JSON.parse(await readFile(path, "utf8"));
+    delete pending.changes;
+    await writeFile(path, JSON.stringify(pending));
+
+    const foreignCtx = createMockContext();
+    (foreignCtx as { cwd: string }).cwd = cwd;
+    foreignCtx.sessionManager.getSessionId = vi.fn(() => "session-B");
+    const tool = mockPi.registerTool.mock.calls[0][0];
+    const stopped = await tool.execute(
+      "foreign-stop",
+      { action: "stop" } as never,
+      undefined,
+      undefined,
+      foreignCtx,
+    );
+
+    expect(stopped.details.active).toBe(false);
+    expect(await readFile(join(cwd, "code.txt"), "utf8")).toBe("v1\n");
+    expect(existsSync(join(cwd, "extra.txt"))).toBe(false);
+    expect(existsSync(path)).toBe(false);
+    expect((await loadConfig(cwd))?.stopped).toBe(true);
+  });
+
+  it("a foreign stop halts a live owner's loop on its next turn", async () => {
+    mockCtx.sessionManager.getSessionId = vi.fn(() => "session-A");
+    await initSession();
+    await writeFile(join(cwd, "code.txt"), "owner experiment\n");
+    await executeTool({ action: "run", description: "owner run" });
+
+    // The owner session is still alive; another session stops the campaign.
+    const foreignCtx = createMockContext();
+    (foreignCtx as { cwd: string }).cwd = cwd;
+    foreignCtx.sessionManager.getSessionId = vi.fn(() => "session-B");
+    const tool = mockPi.registerTool.mock.calls[0][0];
+    await tool.execute(
+      "foreign-stop",
+      { action: "stop" } as never,
+      undefined,
+      undefined,
+      foreignCtx,
+    );
+
+    // The owner's next turn does not continue the loop, and its run and log
+    // report the stopped campaign instead of acting on the stale pending run.
+    mockPi.sendUserMessage.mockClear();
+    await getEventHandler("agent_end")({ type: "agent_end", messages: [] }, mockCtx);
+    expect(mockPi.sendUserMessage).not.toHaveBeenCalled();
+    await expect(executeTool({ action: "run", description: "after stop" })).rejects.toThrow(
+      /is stopped/i,
+    );
+    await expect(executeTool({ action: "log", status: "discard" })).rejects.toThrow(/is stopped/i);
+  });
+
   it("status from another session names the owner and how to take over", async () => {
     mockCtx.sessionManager.getSessionId = vi.fn(() => "session-A");
     await initSession();
