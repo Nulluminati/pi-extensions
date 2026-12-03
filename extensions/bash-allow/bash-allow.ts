@@ -9,6 +9,11 @@ import {
 // --- Constants ---
 
 const SHELL_TOOLS = new Set(["bash", "background", "monitor"]);
+// A POSIX token list cannot describe PowerShell syntax, so the gate refuses
+// the powershell tool by name whenever a list is set.
+const POWERSHELL_TOOL = "powershell";
+const POWERSHELL_REFUSAL =
+  "bash-allow blocks the powershell tool: a POSIX command list cannot describe PowerShell. Unset the list to use PowerShell.";
 const SUPPORTED_SHELL_NAMES = new Set(["bash", "sh", "bash.exe", "sh.exe"]);
 
 // --- Helpers ---
@@ -73,9 +78,11 @@ export default async function bashAllowExtension(pi: ExtensionAPI): Promise<void
   });
 
   pi.on("tool_call", (event) => {
-    if (!SHELL_TOOLS.has(event.toolName)) return;
+    const isPowerShell = event.toolName === POWERSHELL_TOOL;
+    if (!isPowerShell && !SHELL_TOOLS.has(event.toolName)) return;
     if (listError) return { block: true, reason: listError };
     if (rules === undefined) return;
+    if (isPowerShell) return { block: true, reason: POWERSHELL_REFUSAL };
     // Built-in tools capture their shell configuration when Pi creates them.
     // A settings change alone must not clear an unsupported startup shell.
     const shellError = startupShellError ?? shellRefusal(pi);

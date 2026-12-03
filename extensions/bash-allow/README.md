@@ -1,6 +1,7 @@
 # bash-allow
 
 Enforce a static command allow list for the `bash`, `background`, and `monitor` tools.
+With a list set, the extension also refuses Pi's `powershell` tool by name.
 This extension uses no model, prompt judgment, dialog, or network request.
 A blocked call returns a reason to the model. It never asks for approval.
 
@@ -40,6 +41,15 @@ Without an allow list, the extension leaves shell selection unrestricted.
 `background` and `monitor` always execute through `/bin/sh`, not through `shellPath`.
 The unsupported-`shellPath` refusal is a conservative session policy that disables all three tools.
 It does not validate `/bin/sh`; the launcher must trust that interpreter and its compatible shell behavior.
+
+## PowerShell
+
+Pi provides a `powershell` tool on Windows hosts.
+A POSIX token list cannot describe PowerShell syntax, so this extension cannot check its commands.
+With a list set, the extension refuses the `powershell` tool by name and names it in the reason.
+It refuses the tool even when the command text would match a rule, such as `pwd`.
+Without a list, the extension leaves the `powershell` tool unrestricted, like the other shell tools.
+A malformed list blocks the `powershell` tool with the list error.
 
 ## Patterns
 
@@ -117,6 +127,7 @@ Herdboard integration belongs to card `t6wd`; this extension does not change its
 
 This extension handles `tool_call` events only. User commands entered with `!` stay unrestricted.
 It gates `background` and `monitor` only when those tools exist.
+It refuses the `powershell` tool only when a list is set; without a list that tool runs unchecked.
 Workers always load `bash-allow` before `approval-mode`, even with an empty or custom worker extension list.
 The parent passes its effective list to each new worker through `--bash-allow=<list>`.
 A parent flag takes priority over `PI_BASH_ALLOW` in workers too.
@@ -140,6 +151,7 @@ The `mission` tool runs verification commands through `runExec` outside this gat
 The `autoresearch` tool also uses `runExec` for checks and measurements.
 Do not expose those tools to an agent that must obey this command list.
 Use an explicit `--tools` list that excludes them, such as `--tools read,grep,bash`.
+That list also leaves out `powershell`: with a list set, this extension refuses it, so do not offer it to the model.
 Use `worker-sandbox` for filesystem and network isolation.
 
 `approval-mode` remains independent. A call that passes this list can still reach its model check or approval dialog.
@@ -154,6 +166,7 @@ Callers that require enforcement must pass the flag; an environment variable alo
 1. Run `PI_BASH_ALLOW='pwd:*' pi -e extensions/bash-allow/bash-allow.ts`.
 2. Ask the model to run `pwd`.
 3. Ask the model to run `ls` and confirm that the tool returns a blocked reason.
-4. Enter `!ls` and confirm that the user command still runs.
-5. Start without the flag or variable and confirm that model shell calls are unrestricted.
-6. Set `PI_BASH_ALLOW='a:*'` with `--bash-allow 'b:*'` and confirm that only `b` matches.
+4. On a Windows host, start with `--tools read,grep,bash,powershell` and confirm that the `powershell` tool returns a blocked reason that names it.
+5. Enter `!ls` and confirm that the user command still runs.
+6. Start without the flag or variable and confirm that model shell calls are unrestricted.
+7. Set `PI_BASH_ALLOW='a:*'` with `--bash-allow 'b:*'` and confirm that only `b` matches.

@@ -89,8 +89,24 @@ describe("bash-allow", () => {
   });
   it("leaves shell calls unrestricted without a list", async () => {
     const { call } = await setup();
-    for (const tool of ["bash", "background", "monitor"])
+    for (const tool of ["bash", "background", "monitor", "powershell"])
       expect(await call("anything > x", tool)).toBeUndefined();
+  });
+  it("refuses the powershell tool by name when a list is set", async () => {
+    const { call } = await setup("pwd:*");
+    for (const command of ["pwd", "Remove-Item -Recurse -Force C:\\Users\\me"]) {
+      expect(await call(command, "powershell")).toEqual({
+        block: true,
+        reason: expect.stringContaining("powershell"),
+      });
+    }
+  });
+  it("fails closed for the powershell tool on a malformed list", async () => {
+    const { call } = await setup("a,,b");
+    expect(await call("pwd", "powershell")).toEqual({
+      block: true,
+      reason: expect.stringContaining("could not read"),
+    });
   });
   it.each(["bash", "background", "monitor"])("gates %s by its command input", async (tool) => {
     const { call } = await setup("pwd:*");
@@ -203,7 +219,7 @@ describe("bash-allow", () => {
   });
   it.each(["a,,b", "", "a*b"])("fails closed for malformed list %j", async (list) => {
     const { ctx, call } = await setup(list);
-    for (const tool of ["bash", "background", "monitor"]) {
+    for (const tool of ["bash", "background", "monitor", "powershell"]) {
       expect(await call("a", tool)).toEqual({
         block: true,
         reason: expect.stringContaining("bash-allow could not read its list:"),
