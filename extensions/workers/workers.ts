@@ -68,6 +68,7 @@ import {
 import { DELEGATE_PARAMETERS, WORKERS_PARAMETERS } from "./src/schemas.ts";
 import {
   createWorkerPersistence,
+  isWorkerProcessAlive,
   listRecordFiles,
   loadWorker,
   loadWorkersFromBranch,
@@ -116,8 +117,15 @@ export default async function workersExtension(pi: ExtensionAPI) {
    *  Owned workers (restored by pi -c) get wakes on completion; foreign
    *  leftovers finalize silently into their record files. The record's
    *  persisted deadline is re-armed for the remaining time. */
-  function adoptWorker(ctx: ExtensionContext, record: WorkerRecord, owned: boolean): boolean {
-    if (record.pid === undefined || !isProcessAlive(record.pid)) return false;
+  async function adoptWorker(
+    ctx: ExtensionContext,
+    record: WorkerRecord,
+    owned: boolean,
+  ): Promise<boolean> {
+    // An alive pid that the record's stamp does not name is a recycled pid,
+    // not the worker: refusing adoption keeps the watcher — and every kill
+    // path it arms — away from the pid's unrelated owner.
+    if (record.pid === undefined || !(await isWorkerProcessAlive(record))) return false;
     if (adopted.has(record.id)) return true;
     // The exit poller's interval is created below; the holder lets the
     // deadline's synchronous hook clear it before the kill.
@@ -147,6 +155,9 @@ export default async function workersExtension(pi: ExtensionAPI) {
       },
     });
     const timer = setInterval(() => {
+      // Pid-only poll is safe here: adoption verified the record's start-
+      // time stamp, and a mid-watch recycle is caught by the armed
+      // deadline's kill guard, which refuses to signal a recycled pid.
       if (isProcessAlive(record.pid ?? -1)) return;
       void stopWatching(record.id).then(async (stillRunning) => {
         if (!stillRunning) return;
@@ -339,7 +350,9 @@ export default async function workersExtension(pi: ExtensionAPI) {
     const sweepRecords = await listRecordFiles(ctx.cwd);
     for (const record of sweepRecords) {
       if (myIds.has(record.id) || record.status !== "running") continue;
-      if (record.pid !== undefined && isProcessAlive(record.pid)) continue;
+      // A recycled pid is not a live worker: the record falls through to
+      // salvage finalization like any dead worker's record.
+      if (await isWorkerProcessAlive(record)) continue;
       await finalizeWorker({
         cwd: ctx.cwd,
         record,
@@ -512,7 +525,12 @@ export default async function workersExtension(pi: ExtensionAPI) {
             `Worker ${id} belongs to another live session and cannot be cancelled here (parent pid ${record.parentPid}).`,
           );
         }
-        if (record.pid !== undefined) await killPidTree(record.pid);
+        if (
+          record.pid !== undefined &&
+          !(await isRecycledPid(record.pid, record.processStartedAt))
+        ) {
+          await killPidTree(record.pid);
+        }
         const owned = state.branchWorkers.has(id);
         await stopWatching(id);
         const finalized = await finalizeWorker({
@@ -634,7 +652,7 @@ export default async function workersExtension(pi: ExtensionAPI) {
     // captured, and the user woken), or re-adopt live ones as watchers.
     for (const record of state.branchWorkers.values()) {
       if (record.status !== "running") continue;
-      if (adoptWorker(ctx, record, true)) continue;
+      if (await adoptWorker(ctx, record, true)) continue;
       await finalizeWorker({
         cwd: ctx.cwd,
         record,
@@ -671,7 +689,7 @@ export default async function workersExtension(pi: ExtensionAPI) {
     // the user's attention. Terminal leftovers are silent: discoverable
     // via workers (action=list, scope=orphans), drained by retention.
     const sweep = await sweepWorkerArtifacts(ctx.cwd, new Set(state.branchWorkers.keys()));
-    for (const orphan of sweep.liveOrphans) adoptWorker(ctx, orphan, false);
+    for (const orphan of sweep.liveOrphans) await adoptWorker(ctx, orphan, false);
     if (sweep.liveOrphans.length > 0 && ctx.hasUI) {
       const ids = sweep.liveOrphans
         .slice(0, 5)
@@ -706,7 +724,11 @@ export default async function workersExtension(pi: ExtensionAPI) {
       // same as locally spawned ones.
       const record = await loadWorker(lastCwd, id);
       if (record?.status === "running" && record.pid !== undefined) {
-        await killPidTree(record.pid);
+        // Only the stamped process may be signalled: a recycled pid names
+        // an unrelated process now, and the worker is already gone.
+        if (!(await isRecycledPid(record.pid, record.processStartedAt))) {
+          await killPidTree(record.pid);
+        }
         await finalizeWorker({
           cwd: lastCwd,
           record,

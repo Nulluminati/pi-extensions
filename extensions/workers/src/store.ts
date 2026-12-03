@@ -339,6 +339,22 @@ export interface ArtifactSweep {
 }
 
 /**
+ * True when the record's worker pid is alive and still names the spawned
+ * process: the operating system reassigns pids after their owner dies, so
+ * an alive pid whose start time differs from the record's stamp is a
+ * recycled pid, not the worker (see lib/process-identity). Records without
+ * a stamp keep pid-only behavior — absence of evidence is never proof of
+ * recycling.
+ */
+export async function isWorkerProcessAlive(record: WorkerRecord): Promise<boolean> {
+  return (
+    record.pid !== undefined &&
+    isProcessAlive(record.pid) &&
+    !(await isRecycledPid(record.pid, record.processStartedAt))
+  );
+}
+
+/**
  * Classify project artifact records from this session's point of view.
  * Records belonging to this session (its transcript owns them) are skipped;
  * a record whose parent pid is still alive belongs to a live session;
@@ -367,7 +383,7 @@ export async function sweepWorkerArtifacts(
       continue;
     }
     if (record.status === "running") {
-      const workerAlive = record.pid !== undefined && isProcessAlive(record.pid);
+      const workerAlive = await isWorkerProcessAlive(record);
       if (workerAlive) sweep.liveOrphans.push(record);
       // Running with a dead worker pid is NOT classified here: it is a
       // finalization candidate (finalizeStaleWorkers) and disappears from

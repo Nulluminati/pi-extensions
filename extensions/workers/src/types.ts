@@ -25,6 +25,11 @@ export interface WorkerRecord {
   /** Optional for compatibility with worker records created before thinking was configurable. */
   thinkingLevel?: ThinkingLevel;
   pid?: number;
+  /** The worker process's start-time stamp (see lib/process-identity), read
+   *  beside the pid once the child exists. With the pid it forms a durable
+   *  identity: an alive pid whose start time differs is a recycled pid, not
+   *  the worker. Legacy records without it keep pid-only classification. */
+  processStartedAt?: string;
   /** Owning session's process pid and session id: artifact files carry them
    *  so a later session can classify leftovers (live owner vs orphan). The
    *  transcript, not these fields, is the ownership authority. */

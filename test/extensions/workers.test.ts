@@ -86,6 +86,7 @@ import { withFileLock } from "../../lib/file-lock.ts";
 import { cleanGitEnv, runGit } from "../../lib/git.ts";
 import { projectStateRelative } from "../../lib/paths.ts";
 import { isProcessAlive } from "../../lib/presence-shards.ts";
+import { processStartTime } from "../../lib/process-identity.ts";
 import { contentText, sessionEntries } from "../mocks/test-helpers.ts";
 
 // Call-through spy: real cross-process locking behavior stays active for
@@ -4191,6 +4192,35 @@ describe("worker store (session-scoped)", () => {
     expect(sweep.terminalOrphans.map((r) => r.id)).toEqual(["w-recycled"]);
   });
 
+  it("sweepWorkerArtifacts treats a recycled worker pid as dead, not a live orphan", async () => {
+    // The worker pid answers kill(0) — an unrelated process owns it now —
+    // but the record's start-time stamp proves the original worker is gone.
+    // The record must not classify as a live orphan: watching it would end
+    // in a signal to the pid's new owner.
+    const bystander = execFile("sleep", ["30"]);
+    await seedRecord(
+      cwd,
+      makeWorkerRecord({
+        id: "w-recycled-worker",
+        name: "recycled-worker",
+        parentPid: 999_999_999,
+        pid: bystander.pid ?? 0,
+        processStartedAt: "Mon Jan  2 03:04:05 2001",
+        status: "running",
+      }),
+    );
+
+    try {
+      const sweep = await sweepWorkerArtifacts(cwd, new Set());
+      expect(sweep.liveOrphans).toHaveLength(0);
+      expect(sweep.foreignLive).toHaveLength(0);
+      expect(sweep.terminalOrphans).toHaveLength(0);
+      expect(isProcessAlive(bystander.pid ?? 0)).toBe(true);
+    } finally {
+      if (bystander.pid !== undefined) await killPidTree(bystander.pid);
+    }
+  });
+
   it("migrateLegacyRegistry imports registry records as parentless artifacts", async () => {
     const dir = join(cwd, CONFIG_DIR_NAME, "workers");
     await mkdir(dir, { recursive: true });
@@ -5320,6 +5350,25 @@ describe("worker session scoping", () => {
     }
   });
 
+  it("a spawn stamps the worker child's process start time on the record", async () => {
+    const fixture = await writeFixture(fixtureDir, "slow-worker.sh", SLOW_WORKER);
+    setEnv("PI_WORKER_COMMAND", fixture);
+
+    const started = await executeTool("spawn_worker", { task: "long", isolate: false });
+    const id = started.details.workerId as string;
+
+    try {
+      const stored = await loadWorker(cwd, id);
+      // The stamp completes the pid's durable identity: it must equal the
+      // child's actual start time so a later session can detect a recycled
+      // pid instead of watching and killing an unrelated process.
+      expect(stored?.processStartedAt).toBeDefined();
+      expect(stored?.processStartedAt).toEqual(await processStartTime(stored?.pid ?? 0));
+    } finally {
+      await executeTool("workers", { action: "cancel", id });
+    }
+  });
+
   it("a spawn records the owning session on the worker", async () => {
     const fixture = await writeFixture(fixtureDir, "ok-worker.sh", SUCCESS_WORKER);
     setEnv("PI_WORKER_COMMAND", fixture);
@@ -5475,6 +5524,35 @@ describe("worker session scoping", () => {
     }
   });
 
+  it("workers cancel of an orphan with a recycled pid skips the kill", async () => {
+    // The orphan's worker pid now names an unrelated process; the start-time
+    // stamp proves the original worker is gone. Cancel terminalizes the
+    // record but must not signal the pid's new owner.
+    const bystander = execFile("sleep", ["30"]);
+    await seedRecord(
+      cwd,
+      makeWorkerRecord({
+        id: "w-runaway-recycled",
+        name: "runaway-recycled",
+        parentPid: 999_999_999,
+        pid: bystander.pid ?? 0,
+        processStartedAt: "Mon Jan  2 03:04:05 2001",
+        status: "running",
+        streamFormat: "raw",
+        startedAt: Date.now(),
+      }),
+    );
+
+    try {
+      const result = await executeTool("workers", { action: "cancel", id: "w-runaway-recycled" });
+      expect(contentText(result)).toContain("orphaned worker");
+      expect((await loadWorker(cwd, "w-runaway-recycled"))?.status).toBe("cancelled");
+      expect(isProcessAlive(bystander.pid ?? 0)).toBe(true);
+    } finally {
+      if (bystander.pid !== undefined) await killPidTree(bystander.pid);
+    }
+  });
+
   it("an adopted worker is finalized and wakes the resumed session when it exits", async () => {
     // pi -c restored a running worker whose child exits on its own shortly
     // after the session starts: the adopter must finalize and wake.
@@ -5561,6 +5639,48 @@ describe("worker session scoping", () => {
       disarm();
     } finally {
       if (sleeper.pid !== undefined) await killPidTree(sleeper.pid);
+    }
+  });
+
+  it("an adopted worker with a recycled pid is terminalized without a signal", async () => {
+    // Defense in depth: the deadline fires on a record whose pid now names
+    // an unrelated process (the worker died earlier; the OS reused the pid).
+    // Enforcement terminalizes the record either way, but the kill must be
+    // skipped — the start-time stamp no longer matches the pid's owner.
+    const bystander = execFile("sleep", ["30"]);
+    const now = Date.now();
+    const record = makeWorkerRecord({
+      id: "w-recycled-deadline",
+      name: "recycled-deadline",
+      pid: bystander.pid ?? 0,
+      parentPid: 999_999_999,
+      processStartedAt: "Mon Jan  2 03:04:05 2001",
+      status: "running",
+      streamFormat: "raw",
+      startedAt: now - 61_000,
+      deadlineAt: now - 1_000,
+    });
+    await seedRecord(cwd, record);
+
+    try {
+      const disarm = armAdoptedTimeout(record, {
+        cwd,
+        onRecord: (finalized) => writeRecordFile(cwd, finalized),
+      });
+
+      await vi.waitFor(
+        async () => {
+          const stored = await loadWorker(cwd, "w-recycled-deadline");
+          expect(stored?.status).toBe("timeout");
+        },
+        { timeout: 8_000 },
+      );
+      // The deadline kill never reached the pid's new owner.
+      await waitPastDeadline(record.deadlineAt ?? now);
+      expect(isProcessAlive(bystander.pid ?? 0)).toBe(true);
+      disarm();
+    } finally {
+      if (bystander.pid !== undefined) await killPidTree(bystander.pid);
     }
   });
 
@@ -5737,6 +5857,100 @@ describe("worker session scoping", () => {
     }
   });
 
+  it("session_start does not adopt or kill a running record whose pid was recycled", async () => {
+    // The record stayed running while the session was away; the OS handed
+    // the dead worker's pid to an unrelated process, and the persisted
+    // deadline already elapsed. Adoption must refuse the record (a mismatched
+    // start time proves the worker is gone) and salvage-finalize it from its
+    // spool — never watch it or signal the pid's new owner.
+    const bystander = execFile("sleep", ["30"]);
+    const now = Date.now();
+    const record = makeWorkerRecord({
+      id: "w-adopt-recycled",
+      name: "recycled",
+      pid: bystander.pid ?? 0,
+      parentPid: 999_999_999,
+      processStartedAt: "Mon Jan  2 03:04:05 2001",
+      status: "running",
+      streamFormat: "raw",
+      startedAt: now - 61_000,
+      deadlineAt: now - 1_000,
+    });
+    const spoolDir = join(cwd, CONFIG_DIR_NAME, "workers", "streams");
+    await mkdir(spoolDir, { recursive: true });
+    await writeFile(
+      join(spoolDir, "w-adopt-recycled.jsonl"),
+      '{"type":"workers_start","at":1}\n{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"recycled report"}]}}\n',
+      "utf8",
+    );
+
+    try {
+      mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries([branchEntry(record)]));
+      await getEventHandlerFrom(mockPi, "session_start")(
+        { type: "session_start", reason: "startup" },
+        mockCtx,
+      );
+
+      // Salvage-finalized from the spool, not killed at the deadline: the
+      // worker is already gone, and its report still belongs in the record.
+      const stored = await waitForRecord(cwd, "w-adopt-recycled", "completed", 10_000);
+      expect(stored.outputText).toContain("recycled report");
+      expect(stored.error).toBeUndefined();
+      // Well past the deadline: the unrelated process must still live.
+      await waitPastDeadline(record.deadlineAt ?? now);
+      expect(isProcessAlive(bystander.pid ?? 0)).toBe(true);
+    } finally {
+      if (bystander.pid !== undefined) await killPidTree(bystander.pid);
+    }
+  });
+
+  it("session_start sweeps a recycled-pid orphan as dead without warning or killing", async () => {
+    // Janitor path: the record belongs to an ended session. A live pid with
+    // a mismatched stamp is not a live orphan — no adoption, no still-running
+    // warning — and finalizeStaleWorkers terminalizes it from its spool.
+    const bystander = execFile("sleep", ["30"]);
+    const now = Date.now();
+    await seedRecord(
+      cwd,
+      makeWorkerRecord({
+        id: "w-orphan-recycled",
+        name: "orphan-recycled",
+        parentPid: 999_999_999,
+        pid: bystander.pid ?? 0,
+        processStartedAt: "Mon Jan  2 03:04:05 2001",
+        status: "running",
+        streamFormat: "raw",
+        startedAt: now - 61_000,
+        deadlineAt: now - 1_000,
+      }),
+    );
+    const spoolDir = join(cwd, CONFIG_DIR_NAME, "workers", "streams");
+    await mkdir(spoolDir, { recursive: true });
+    await writeFile(
+      join(spoolDir, "w-orphan-recycled.jsonl"),
+      '{"type":"workers_start","at":1}\n{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"orphan report"}]}}\n',
+      "utf8",
+    );
+
+    try {
+      mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries([]));
+      await getEventHandlerFrom(mockPi, "session_start")(
+        { type: "session_start", reason: "startup" },
+        mockCtx,
+      );
+
+      const stored = await waitForRecord(cwd, "w-orphan-recycled", "completed", 10_000);
+      expect(stored.outputText).toContain("orphan report");
+      await waitPastDeadline(now - 1_000);
+      expect(isProcessAlive(bystander.pid ?? 0)).toBe(true);
+      // No live-orphan warning for a worker the stamp proves dead.
+      const notified = mockCtx.ui.notify.mock.calls.map(([message]) => String(message));
+      expect(notified.some((message) => message.includes("still running"))).toBe(false);
+    } finally {
+      if (bystander.pid !== undefined) await killPidTree(bystander.pid);
+    }
+  });
+
   it("session_start arms only the remaining deadline for an adopted worker", async () => {
     // Original bound: 120s with ~119s already spent. Re-arming the full
     // timeout would push the kill two minutes out and fail this test.
@@ -5891,6 +6105,51 @@ describe("worker session scoping", () => {
       expect((await loadWorker(cwd, "w-adopt-shutdown"))?.status).toBe("cancelled");
     } finally {
       if (sleeper.pid !== undefined) await killPidTree(sleeper.pid);
+    }
+  });
+
+  it("session_shutdown does not kill a recycled pid when cancelling an adopted worker", async () => {
+    // Adopted live (start time verified), then the worker died and the OS
+    // reused its pid before shutdown. The rewrite below simulates that
+    // recycle from the kill site's point of view: the record's stamp no
+    // longer matches the pid's live start time. Shutdown still cancels the
+    // record, but the signal must be skipped.
+    const bystander = execFile("sleep", ["30"]);
+    const stamp = await processStartTime(bystander.pid ?? 0);
+    const record = makeWorkerRecord({
+      id: "w-adopt-recycled-shutdown",
+      name: "adopt-recycled-shutdown",
+      pid: bystander.pid ?? 0,
+      parentPid: 999_999_999,
+      status: "running",
+      streamFormat: "raw",
+      startedAt: Date.now(),
+      ...(stamp !== undefined ? { processStartedAt: stamp } : {}),
+    });
+    await seedRecord(cwd, record);
+
+    try {
+      mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries([branchEntry(record)]));
+      await getEventHandlerFrom(mockPi, "session_start")(
+        { type: "session_start", reason: "startup" },
+        mockCtx,
+      );
+      // The pid's live start time diverges from the record's stamp: the
+      // shutdown reload now sees the recycled-pid signature.
+      await updateRecordFile(cwd, "w-adopt-recycled-shutdown", (current) => ({
+        ...current,
+        processStartedAt: "Mon Jan  2 03:04:05 2001",
+      }));
+      await getEventHandlerFrom(mockPi, "session_shutdown")(
+        { type: "session_shutdown", reason: "quit" },
+        mockCtx,
+      );
+      expect(await waitForRecord(cwd, "w-adopt-recycled-shutdown", "cancelled")).toMatchObject({
+        error: "cancelled by user",
+      });
+      expect(isProcessAlive(bystander.pid ?? 0)).toBe(true);
+    } finally {
+      if (bystander.pid !== undefined) await killPidTree(bystander.pid);
     }
   });
 

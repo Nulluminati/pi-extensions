@@ -23,6 +23,7 @@ import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { cleanGitEnv } from "../../../lib/git.ts";
 import { projectStateRelative } from "../../../lib/paths.ts";
 import { isProcessAlive } from "../../../lib/presence-shards.ts";
+import { isRecycledPid, processStartTime } from "../../../lib/process-identity.ts";
 import {
   attachParentApprovalChannel,
   WORKER_APPROVAL_FD_ENV_VAR,
@@ -654,7 +655,12 @@ export function armAdoptedTimeout(
     options.beforeKill?.();
     void (async () => {
       if (record.status !== "running") return;
-      if (record.pid !== undefined) await killPidTree(record.pid);
+      // Only the stamped process may be signalled: a pid whose start time
+      // differs from the record's stamp was recycled to an unrelated
+      // process, and the worker is already gone.
+      if (record.pid !== undefined && !(await isRecycledPid(record.pid, record.processStartedAt))) {
+        await killPidTree(record.pid);
+      }
       await finalizeWorker({
         cwd: options.cwd,
         record,
@@ -1047,7 +1053,14 @@ export async function startWorker(options: StartWorkerOptions): Promise<RunningW
     throw spawnError;
   }
   if (child === undefined) void finish("failed", spawnError?.message).then(settle);
-  if (child !== undefined && child.pid !== undefined) record.pid = child.pid;
+  if (child !== undefined && child.pid !== undefined) {
+    record.pid = child.pid;
+    // The child's start time completes its durable identity (pid + stamp):
+    // an adopter that treats an alive pid with a different stamp as dead can
+    // never signal the pid's later, unrelated owner.
+    const stamp = await processStartTime(child.pid);
+    if (stamp !== undefined) record.processStartedAt = stamp;
+  }
   return {
     record,
     child,
