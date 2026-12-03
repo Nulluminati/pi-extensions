@@ -5,6 +5,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { createToolStatus, wrapToolText } from "../../../lib/tool-renderer.ts";
 import { FETCH_PREVIEW_LINE_LIMIT, SEARCH_PREVIEW_RESULT_LIMIT } from "./constants.ts";
+import { stripControlCharacters } from "./sanitize.ts";
 import type { SearchResult } from "./types.ts";
 
 export function formatSearchResults(query: string, results: SearchResult[]): string {
@@ -31,7 +32,7 @@ export function renderSearchResult(
   const isError = Boolean(details?.isError);
   const errorText = isError
     ? result.content[0]?.type === "text"
-      ? result.content[0].text
+      ? stripControlCharacters(result.content[0].text)
       : ""
     : "";
   if (isError) {
@@ -47,7 +48,7 @@ export function renderSearchResult(
       const visible = results.slice(0, limit);
       let text = "";
       for (const r of visible) {
-        text += `${theme.fg("dim", `• ${r.title}`)}\n`;
+        text += `${theme.fg("dim", `• ${stripControlCharacters(r.title)}`)}\n`;
       }
       if (results.length > limit) {
         text += theme.fg("muted", `... and ${results.length - limit} more results`);
@@ -59,7 +60,7 @@ export function renderSearchResult(
     }
     const text = result.content[0]?.type === "text" ? result.content[0].text : "";
     return {
-      render: (width: number) => wrapToolText(text, width),
+      render: (width: number) => wrapToolText(stripControlCharacters(text), width),
       invalidate: () => {},
     };
   }
@@ -77,7 +78,7 @@ export function renderFetchResult(
   const isError = Boolean(details?.isError);
   const errorText = isError
     ? result.content[0]?.type === "text"
-      ? result.content[0].text
+      ? stripControlCharacters(result.content[0].text)
       : ""
     : "";
   if (isError) {
@@ -89,7 +90,7 @@ export function renderFetchResult(
   if (options.expanded) {
     const text = result.content[0]?.type === "text" ? result.content[0].text : "";
     const fullOutputPath = details?.fullOutputPath as string | undefined;
-    const lines = text.split("\n");
+    const lines = stripControlCharacters(text).split("\n");
     const visible = lines.slice(0, FETCH_PREVIEW_LINE_LIMIT);
     let preview = "";
     for (const line of visible) {
@@ -108,7 +109,7 @@ export function renderFetchResult(
       invalidate: () => {},
     };
   }
-  const title = details?.title ? ` — ${details.title}` : "";
+  const title = details?.title ? ` — ${stripControlCharacters(String(details.title))}` : "";
   const contentLength = details?.contentLength as number | undefined;
   const size = contentLength != null ? ` (${formatBytes(contentLength)})` : "";
   return createToolStatus(theme, "success", `📄 Fetch: ${url}${title}${size}`);

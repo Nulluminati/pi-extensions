@@ -1,6 +1,7 @@
 // --- HTML-to-text extraction ---
 
 import { BINARY_CONTENT_TYPE_PREFIXES } from "./constants.ts";
+import { stripControlCharacters } from "./sanitize.ts";
 
 export const SCRIPT_BLOCK_REGEX = /<script[\s\S]*?<\/script>/gi;
 
@@ -71,6 +72,8 @@ export const HORIZONTAL_WHITESPACE_RUN = /[ \t]+/g;
 
 export const BLANK_LINE_RUN = /\n{3,}/g;
 
+export const WHITESPACE_RUN = /\s+/g;
+
 export function stripNonContentBlocks(html: string): string {
   return html
     .replace(SCRIPT_BLOCK_REGEX, "")
@@ -108,13 +111,16 @@ export function htmlToText(html: string): string {
   text = stripRemainingTags(text);
   text = decodeHtmlEntities(text);
   text = collapseWhitespace(text);
-  return text.trim();
+  return stripControlCharacters(text).trim();
 }
 
 export function extractTitle(html: string): string | undefined {
   const match = html.match(TITLE_TAG_REGEX);
   if (!match || match[1] === undefined) return undefined;
-  const title = decodeHtmlEntities(match[1].replace(ANY_REMAINING_TAG_REGEX, "")).trim();
+  // The title is shown on one line in the collapsed status line, so control
+  // characters and whitespace runs collapse to a single space, as HTML does.
+  const decoded = decodeHtmlEntities(match[1].replace(ANY_REMAINING_TAG_REGEX, ""));
+  const title = stripControlCharacters(decoded).replace(WHITESPACE_RUN, " ").trim();
   return title || undefined;
 }
 

@@ -42,6 +42,7 @@ import {
   renderFetchResult,
   renderSearchResult,
 } from "./src/rendering.ts";
+import { stripControlCharacters } from "./src/sanitize.ts";
 import { WEB_FETCH_PARAMS, WEB_SEARCH_OUTPUT, WEB_SEARCH_PARAMS } from "./src/schemas.ts";
 import { truncateWithSpill } from "./src/truncation.ts";
 import type { SearchProvider, SearchResult } from "./src/types.ts";
@@ -214,7 +215,12 @@ export default async function webSearchExtension(pi: ExtensionAPI) {
           structuredContent: data(results),
         };
       } catch (error: unknown) {
-        const message = error instanceof Error ? error.message : String(error);
+        // Provider errors carry remote text: an API body, a status line, or a
+        // Content-Type header. Strip control characters before it reaches the
+        // model and the renderer.
+        const message = stripControlCharacters(
+          error instanceof Error ? error.message : String(error),
+        );
         return {
           content: [{ type: "text", text: `Error: ${message}` }],
           isError: true,
@@ -275,7 +281,9 @@ export default async function webSearchExtension(pi: ExtensionAPI) {
       });
       try {
         const res = await fetchUrlOrThrow(url, timeoutSignal);
-        const contentType = res.headers.get("content-type") ?? "";
+        // The Content-Type header comes from the server and lands in the tool
+        // result, the error text, and the render header line.
+        const contentType = stripControlCharacters(res.headers.get("content-type") ?? "");
         assertTextContentType(contentType);
 
         // Pre-check content length to avoid loading huge responses into memory
@@ -329,7 +337,11 @@ export default async function webSearchExtension(pi: ExtensionAPI) {
           details,
         };
       } catch (error: unknown) {
-        const message = error instanceof Error ? error.message : String(error);
+        // Fetch errors carry remote text too: the HTTP status line and the
+        // Content-Type header come from the server.
+        const message = stripControlCharacters(
+          error instanceof Error ? error.message : String(error),
+        );
         return {
           content: [{ type: "text", text: `Error: ${message}` }],
           isError: true,

@@ -12,6 +12,7 @@ import {
   SYNTHETIC_SNIPPET_MAX_CHARS,
 } from "./constants.ts";
 import { decodeHtmlEntities, stripRemainingTags } from "./html.ts";
+import { stripControlCharacters } from "./sanitize.ts";
 import type {
   BraveRawResponse,
   SearchProvider,
@@ -43,13 +44,12 @@ function normalizeBraveResults(raw: BraveRawResponse, maxResults: number): Searc
 
 /** Strip stray markup, collapse whitespace, and decode HTML entities in a raw
  * result text field. Shared by providers whose snippets may carry markup
- * (Brave wraps query terms in <strong>; SearXNG aggregates many engines). */
+ * (Brave wraps query terms in <strong>; SearXNG aggregates many engines).
+ * Control characters the payload carries, raw or entity-encoded, are dropped
+ * last so a decoded &#27; cannot reach the terminal. */
 function cleanSearchTextField(text: string | undefined): string {
-  return decodeHtmlEntities(
-    stripRemainingTags(text ?? "")
-      .replace(/\s+/g, " ")
-      .trim(),
-  );
+  const decoded = decodeHtmlEntities(stripRemainingTags(text ?? ""));
+  return stripControlCharacters(decoded).replace(/\s+/g, " ").trim();
 }
 
 async function braveSearch(
@@ -103,7 +103,9 @@ async function getSyntheticApiKey(ctx: ExtensionContext): Promise<string | undef
 
 /** Trim a Synthetic text excerpt and prefix its publish date when available. */
 function formatSyntheticSnippet(text: string | undefined, published: string | undefined): string {
-  let snippet = (text ?? "").replace(/\s+/g, " ").trim();
+  let snippet = stripControlCharacters(text ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
   if (snippet.length > SYNTHETIC_SNIPPET_MAX_CHARS) {
     snippet = `${snippet.slice(0, SYNTHETIC_SNIPPET_MAX_CHARS).trimEnd()}…`;
   }
@@ -118,7 +120,7 @@ function formatSyntheticSnippet(text: string | undefined, published: string | un
 
 function normalizeSyntheticResults(raw: SyntheticRawResponse, maxResults: number): SearchResult[] {
   return (raw.results ?? []).slice(0, maxResults).map((r) => ({
-    title: r.title ?? "",
+    title: cleanSearchTextField(r.title),
     url: r.url ?? "",
     snippet: formatSyntheticSnippet(r.text, r.published),
   }));

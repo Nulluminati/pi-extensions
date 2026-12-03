@@ -1,5 +1,6 @@
 import { FETCH_ACCEPT_HEADER, USER_AGENT } from "./constants.ts";
 import { extractTitle, htmlToText, isHtmlContentType } from "./html.ts";
+import { stripControlCharacters } from "./sanitize.ts";
 
 // --- HTTP fetch helpers ---
 
@@ -29,5 +30,7 @@ export async function extractBodyAsText(
     const title = extractTitle(body);
     return title !== undefined ? { text: htmlToText(body), title } : { text: htmlToText(body) };
   }
-  return { text: body };
+  // Raw HTML and plain text skip the HTML pipeline, so drop the control
+  // characters here; a text/plain page can carry them as-is.
+  return { text: stripControlCharacters(body) };
 }

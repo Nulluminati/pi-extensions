@@ -6,6 +6,7 @@ import {
   extractTitle,
   htmlToText,
 } from "../../extensions/web-search/src/html.ts";
+import { stripControlCharacters } from "../../extensions/web-search/src/sanitize.ts";
 import webSearchExtension from "../../extensions/web-search/web-search.ts";
 import { createMockCommandContext } from "../mocks/context-mocks.ts";
 import { mockFn } from "../mocks/mock-types.ts";
@@ -133,7 +134,7 @@ describe("web-search-extension", () => {
       const sourceFiles = await readActualDirectory(resolve(extensionDir, "src"));
 
       expect(rootTypeScriptFiles).toEqual(["web-search.ts"]);
-      expect(sourceFiles.filter((file) => file.endsWith(".ts"))).toHaveLength(8);
+      expect(sourceFiles.filter((file) => file.endsWith(".ts"))).toHaveLength(9);
     });
   });
 
@@ -2032,6 +2033,312 @@ describe("extractTitle", () => {
 
   it("keeps a literal less-than sign in the title", () => {
     expect(extractTitle("<title>a < b and <em>c</em></title>")).toBe("a < b and c");
+  });
+});
+
+describe("remote text safety", () => {
+  const ESC = "\u001b";
+  const BEL = "\u0007";
+  const CLEAR_SCREEN = `${ESC}[2J`;
+  const SET_TITLE = `${ESC}]0;pwned${BEL}`;
+  const CLIPBOARD_WRITE = `${ESC}]52;c;cGF3bmVk${BEL}`;
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  function renderResultLines(
+    tool: Record<string, unknown>,
+    result: unknown,
+    expanded: boolean,
+  ): string {
+    const component = (
+      tool.renderResult as (...args: unknown[]) => { render: (width: number) => string[] }
+    )(result, { expanded, isPartial: false }, THEME, {} as unknown);
+    return component.render(120).join("\n");
+  }
+
+  describe("stripControlCharacters", () => {
+    it("keeps newline and tab", () => {
+      expect(stripControlCharacters("a\tb\nc")).toBe("a\tb\nc");
+    });
+
+    it("normalizes CRLF and a lone CR to LF", () => {
+      expect(stripControlCharacters("a\r\nb\rc")).toBe("a\nb\nc");
+    });
+
+    it("drops ESC, NUL, BEL, DEL, and the C1 block", () => {
+      expect(stripControlCharacters(`a${ESC}[2Jb\u0000c${BEL}d\u007fe\u009bf`)).toBe("a[2Jbcdef");
+    });
+
+    it("leaves plain text untouched", () => {
+      const text = "Plain \u2014 text with \u201Cquotes\u201D and \u{1F600}.";
+      expect(stripControlCharacters(text)).toBe(text);
+    });
+  });
+
+  describe("entity-encoded escapes from a page", () => {
+    it("removes a decoded ESC from page text", () => {
+      const text = htmlToText("<p>before&#27;[2J&#27;]0;pwned&#7;after</p>");
+      expect(text).toBe("before[2J]0;pwnedafter");
+      expect(text).not.toContain(ESC);
+      expect(text).not.toContain(BEL);
+    });
+
+    it("removes raw control bytes from page text", () => {
+      const text = htmlToText(`<p>before${CLEAR_SCREEN}${SET_TITLE}after</p>`);
+      expect(text).not.toContain(ESC);
+      expect(text).toContain("after");
+    });
+
+    it("removes a decoded ESC from the title and keeps it on one line", () => {
+      const title = extractTitle("<title>t&#27;[2J&#27;]0;pwned&#7;</title>");
+      expect(title).toBe("t[2J]0;pwned");
+      expect(title).not.toContain(ESC);
+
+      const multiLine = extractTitle(`<title>one\n${SET_TITLE}\n\ttwo</title>`);
+      expect(multiLine).toBe("one ]0;pwned two");
+    });
+  });
+
+  describe("web_fetch", () => {
+    async function fetchTool() {
+      const mockPi = createMockPi();
+      await webSearchExtension(mockPi);
+      return getRegisteredTool(mockPi, "web_fetch");
+    }
+
+    it("keeps page escapes out of the tool result and both render states", async () => {
+      const html =
+        "<html><head><title>t&#27;[2J&#27;]0;pwned&#7;</title></head>" +
+        "<body><p>before&#27;[2J&#27;]0;pwned&#7;after</p></body></html>";
+      mockFetch.mockResolvedValue(fetchResponse(html, { contentType: "text/html" }));
+      const tool = await fetchTool();
+
+      const result = await tool.execute(
+        "id-1",
+        { url: "https://example.com" },
+        undefined,
+        undefined,
+        {},
+      );
+
+      const text = result.content[0].text;
+      expect(text).not.toContain(ESC);
+      expect(text).not.toContain(BEL);
+      expect(text).toContain("before[2J]0;pwnedafter");
+      expect(result.details.title).toBe("t[2J]0;pwned");
+
+      const collapsed = renderResultLines(tool, result, false);
+      expect(collapsed).not.toContain(ESC);
+      expect(collapsed).not.toContain(BEL);
+      expect(collapsed).toContain("t[2J]0;pwned");
+
+      const expanded = renderResultLines(tool, result, true);
+      expect(expanded).not.toContain(ESC);
+      expect(expanded).not.toContain(BEL);
+    });
+
+    it("normalizes CRLF and drops control bytes from a plain-text body", async () => {
+      mockFetch.mockResolvedValue(
+        fetchResponse(`one\r\ntwo${CLIPBOARD_WRITE}three\u0000`, { contentType: "text/plain" }),
+      );
+      const tool = await fetchTool();
+
+      const result = await tool.execute(
+        "id-1",
+        { url: "https://example.com/notes.txt" },
+        undefined,
+        undefined,
+        {},
+      );
+
+      expect(result.content[0].text).toContain("one\ntwo]52;c;cGF3bmVkthree");
+      expect(result.content[0].text).not.toContain(ESC);
+      expect(result.content[0].text).not.toContain("\u0000");
+      expect(renderResultLines(tool, result, true)).not.toContain(ESC);
+    });
+
+    it("drops control bytes from a raw HTML body", async () => {
+      mockFetch.mockResolvedValue(
+        fetchResponse(`<pre>raw${CLEAR_SCREEN}text</pre>`, { contentType: "text/html" }),
+      );
+      const tool = await fetchTool();
+
+      const result = await tool.execute(
+        "id-1",
+        { url: "https://example.com", raw: true },
+        undefined,
+        undefined,
+        {},
+      );
+
+      expect(result.content[0].text).toContain("<pre>raw[2Jtext</pre>");
+      expect(result.content[0].text).not.toContain(ESC);
+    });
+
+    it("drops control bytes from an HTTP status line", async () => {
+      mockFetch.mockResolvedValue(
+        fetchResponse("", { ok: false, status: 500, statusText: `Bad${CLEAR_SCREEN}` }),
+      );
+      const tool = await fetchTool();
+
+      const result = await tool.execute(
+        "id-1",
+        { url: "https://example.com" },
+        undefined,
+        undefined,
+        {},
+      );
+
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain("Bad[2J");
+      expect(result.content[0].text).not.toContain(ESC);
+      expect(renderResultLines(tool, result, false)).not.toContain(ESC);
+    });
+
+    it("drops control bytes from a server Content-Type header", async () => {
+      mockFetch.mockResolvedValue(
+        fetchResponse("body", { contentType: `text/plain${CLEAR_SCREEN}` }),
+      );
+      const tool = await fetchTool();
+
+      const result = await tool.execute(
+        "id-1",
+        { url: "https://example.com" },
+        undefined,
+        undefined,
+        {},
+      );
+
+      expect(result.details.contentType).toBe("text/plain[2J");
+      expect(result.content[0].text).toContain("Content-Type: text/plain[2J");
+      expect(renderResultLines(tool, result, true)).not.toContain(ESC);
+    });
+
+    it("strips escapes from a hand-built result at the render boundary", async () => {
+      const tool = await fetchTool();
+      const result = {
+        content: [{ type: "text", text: `body${CLEAR_SCREEN}text` }],
+        details: { url: "https://example.com", title: `t${SET_TITLE}` },
+      };
+
+      const collapsed = renderResultLines(tool, result, false);
+      expect(collapsed).not.toContain(ESC);
+      expect(collapsed).not.toContain(BEL);
+      expect(renderResultLines(tool, result, true)).not.toContain(ESC);
+    });
+  });
+
+  describe("web_search", () => {
+    async function braveTool() {
+      vi.stubEnv("BRAVE_API_KEY", "test-key");
+      const mockPi = createMockPi();
+      await webSearchExtension(mockPi);
+      await getCommandHandler(mockPi, "websearch:select")("brave", createMockCommandContext());
+      return getRegisteredTool(mockPi, "web_search");
+    }
+
+    it("strips escapes from Brave titles and snippets", async () => {
+      mockFetch.mockResolvedValue(
+        braveSearchResponse([
+          {
+            title: `evil${ESC}[5m${CLEAR_SCREEN}`,
+            url: "https://example.com",
+            description: `snippet${CLIPBOARD_WRITE}`,
+          },
+        ]),
+      );
+      const tool = await braveTool();
+
+      const result = await tool.execute("id-1", { query: "q" }, undefined, undefined, {});
+
+      expect(result.content[0].text).toContain("evil[5m[2J");
+      expect(result.content[0].text).toContain("snippet]52;c;cGF3bmVk");
+      expect(result.content[0].text).not.toContain(ESC);
+      expect(result.details.results[0].title).toBe("evil[5m[2J");
+      expect(renderResultLines(tool, result, true)).not.toContain(ESC);
+      expect(renderResultLines(tool, result, false)).not.toContain(ESC);
+    });
+
+    it("strips escapes from SearXNG titles and snippets", async () => {
+      vi.stubEnv("SEARXNG_URL", "http://localhost:8080");
+      const mockPi = createMockPi();
+      await webSearchExtension(mockPi);
+      const mockCtx = createMockCommandContext();
+      await getCommandHandler(mockPi, "websearch:select")("searxng", mockCtx);
+      mockFetch.mockResolvedValue(
+        searxngSearchResponse([
+          { title: `t${CLEAR_SCREEN}`, url: "https://example.com", content: `c${SET_TITLE}` },
+        ]),
+      );
+      const tool = getRegisteredTool(mockPi, "web_search");
+
+      const result = await tool.execute("id-1", { query: "q" }, undefined, undefined, mockCtx);
+
+      expect(result.content[0].text).toContain("c]0;pwned");
+      expect(result.content[0].text).not.toContain(ESC);
+      expect(result.content[0].text).not.toContain(BEL);
+      expect(renderResultLines(tool, result, true)).not.toContain(ESC);
+    });
+
+    it("strips escapes from a Synthetic excerpt", async () => {
+      const mockPi = createMockPi();
+      await webSearchExtension(mockPi);
+      const mockCtx = withSyntheticKey(createMockCommandContext(), "syn-key");
+      await getCommandHandler(mockPi, "websearch:select")("synthetic", mockCtx);
+      mockFetch.mockResolvedValue(
+        syntheticSearchResponse([
+          {
+            title: `ok${SET_TITLE}`,
+            url: "https://example.com",
+            text: `excerpt${CLIPBOARD_WRITE}`,
+            published: "2025-11-05T00:00:00.000Z",
+          },
+        ]),
+      );
+      const tool = getRegisteredTool(mockPi, "web_search");
+
+      const result = await tool.execute("id-1", { query: "q" }, undefined, undefined, mockCtx);
+
+      expect(result.content[0].text).toContain("ok]0;pwned");
+      expect(result.content[0].text).toContain("excerpt]52;c;cGF3bmVk");
+      expect(result.content[0].text).not.toContain(ESC);
+      expect(result.details.results[0].title).toBe("ok]0;pwned");
+    });
+
+    it("strips escapes from a provider error body", async () => {
+      mockFetch.mockResolvedValue({
+        ok: false,
+        status: 500,
+        statusText: "Server Error",
+        text: () => Promise.resolve(`boom${CLEAR_SCREEN}`),
+      });
+      const tool = await braveTool();
+
+      const result = await tool.execute("id-1", { query: "q" }, undefined, undefined, {});
+
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain("boom[2J");
+      expect(result.content[0].text).not.toContain(ESC);
+      expect(renderResultLines(tool, result, false)).not.toContain(ESC);
+    });
+
+    it("strips escapes from a hand-built result at the render boundary", async () => {
+      const tool = await braveTool();
+      const result = {
+        content: [{ type: "text", text: `body${CLEAR_SCREEN}` }],
+        details: {
+          query: "q",
+          resultCount: 1,
+          results: [{ title: `title${SET_TITLE}`, url: "https://example.com", snippet: "s" }],
+        },
+      };
+
+      expect(renderResultLines(tool, result, true)).not.toContain(ESC);
+      expect(renderResultLines(tool, result, true)).not.toContain(BEL);
+    });
   });
 });
 
