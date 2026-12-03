@@ -122,6 +122,7 @@ export function validateFile(filePath: string): { passed: boolean; messages: str
       "typebox",
       "@earendil-works/pi-ai",
       "@earendil-works/pi-ai/compat",
+      "@earendil-works/pi-ai/models",
       "@earendil-works/pi-agent-core",
       "@earendil-works/pi-tui",
       "@earendil-works/pi-coding-agent",

@@ -29,5 +29,8 @@ export type EditorFactory = NonNullable<ReturnType<ExtensionUIContext["getEditor
 /** Chat model entry in a provider's `models` list. */
 export type ProviderChatModelConfig = Extract<ProviderModelConfig, { reasoning: boolean }>;
 
+/** Decision (classifier) model entry in a provider's `models` list. */
+export type ProviderClassifierModelConfig = Extract<ProviderModelConfig, { type: "classifier" }>;
+
 /** Result of `Container.handleMouse`, which pi-tui's index does not export. */
 export type TuiMouseDispatchResult = NonNullable<ReturnType<Container["handleMouse"]>>;
