@@ -53,9 +53,12 @@ The model calls `monitor` with:
 | `label` | no | Short label for the monitor |
 
 The first poll runs immediately. Polls are scheduled only after the previous
-poll finishes, so they never overlap. Three consecutive broken polls (a
-not-found marker such as "command not found" in stderr) abort the monitor
-early with a diagnostic instead of running to the deadline.
+poll finishes, so they never overlap. Three consecutive broken polls abort
+the monitor early with a diagnostic instead of running to the deadline. A
+poll is broken when the shell itself fails to run the command: exit code
+127 together with a not-found marker such as "command not found" in stderr.
+A poll that runs but reports a missing path ("No such file or directory")
+is a pending poll and keeps polling until the deadline.
 
 ### Manage jobs
 

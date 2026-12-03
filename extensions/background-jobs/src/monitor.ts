@@ -103,17 +103,20 @@ export function startMonitor(options: StartMonitorOptions): Job {
 
     // A structurally-broken poll can never satisfy — abort with a diagnostic
     // instead of running to the deadline. Broken means the shell itself could
-    // not run the command: POSIX exit code 127 or a "command not found" stderr
-    // marker. A poll that runs but fails on a missing path (e.g. grep -q on a
-    // file that does not exist yet, "No such file or directory") is a normal
-    // pending poll and must keep polling until the deadline.
-    const commandMissing = result.code === 127 || /command not found/i.test(result.stderr ?? "");
+    // not run the command, which the shell reports as exit code 127 plus a
+    // not-found marker in stderr ("command not found" on bash; dash prints
+    // "not found"). Exit 127 alone is not enough: bash also exits 127 with
+    // "No such file or directory" when the command is a path that does not
+    // exist yet, and that is a normal pending poll (waiting on a file that
+    // appears later) which must keep polling until the deadline.
+    const commandMissing =
+      result.code === 127 && /(?:command )?not found/i.test(result.stderr ?? "");
     job.pollFailures = commandMissing ? (job.pollFailures ?? 0) + 1 : 0;
     if ((job.pollFailures ?? 0) >= MONITOR_POLL_FAIL_THRESHOLD) {
       job.exitCode = result.code ?? undefined;
       job.status = "timeout";
       const hint =
-        "every poll failed to run its command (command not found in stderr). The poll command likely references a missing or mistyped binary";
+        "every poll exited 127 and reported a not-found marker in stderr. The poll command likely references a missing or mistyped binary";
       events.notify("error", `monitor #${job.id} "${label}" aborting: ${hint}.`);
       events.wake(
         `[monitor #${job.id} "${label}" aborted after ${job.pollFailures} consecutive broken polls: ${hint}. Read the last poll with the jobs tool (action=tail, jobId=${job.id}).`,

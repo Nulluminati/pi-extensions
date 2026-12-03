@@ -642,7 +642,8 @@ describe("background-jobs-extension", () => {
 
       const wakes = wakeTexts(mockPi);
       expect(wakes).toHaveLength(1);
-      expect(wakes[0]).toContain("command not found");
+      expect(wakes[0]).toContain("aborted");
+      expect(wakes[0]).toContain("not-found marker");
     });
 
     it("keeps polling while the polled file does not exist yet", async () => {
@@ -652,7 +653,9 @@ describe("background-jobs-extension", () => {
       const pendingPoll = {
         stdout: "",
         stderr: "grep: /tmp/work/build.log: No such file or directory",
-        code: 2,
+        // bash exits 127 for a missing script path too; the stderr marker is
+        // what keeps this a pending poll instead of a broken one.
+        code: 127,
         killed: false,
         truncated: false,
       };
@@ -689,7 +692,7 @@ describe("background-jobs-extension", () => {
       mockPi.exec.mockResolvedValue({
         stdout: "",
         stderr: "grep: /tmp/work/build.log: No such file or directory",
-        code: 2,
+        code: 127,
         killed: false,
         truncated: false,
       });
@@ -708,13 +711,13 @@ describe("background-jobs-extension", () => {
       expect(wakes[0]).not.toContain("aborted");
     });
 
-    it("aborts on exit code 127 polls even without a stderr marker", async () => {
+    it("aborts on exit 127 polls that report a not-found marker", async () => {
       const mockPi = createMockPi();
       const mockCtx = createMockCommandContext();
       await backgroundJobsExtension(mockPi);
       mockPi.exec.mockResolvedValue({
         stdout: "",
-        stderr: "",
+        stderr: "sh: line 1: check: command not found",
         code: 127,
         killed: false,
         truncated: false,
@@ -731,9 +734,14 @@ describe("background-jobs-extension", () => {
       const wakes = wakeTexts(mockPi);
       expect(wakes).toHaveLength(1);
       expect(wakes[0]).toContain("aborted");
+      expect(wakes[0]).toContain("exited 127");
+      expect(mockCtx.ui.notify).toHaveBeenCalledWith(
+        expect.stringContaining("exited 127"),
+        "error",
+      );
     });
 
-    it("aborts when stderr reports command not found with a non-127 exit", async () => {
+    it("keeps polling when stderr reports a not-found marker with a non-127 exit", async () => {
       const mockPi = createMockPi();
       const mockCtx = createMockCommandContext();
       await backgroundJobsExtension(mockPi);
@@ -749,13 +757,112 @@ describe("background-jobs-extension", () => {
         command: "make all",
         satisfy_on: "exit_zero",
         interval_seconds: 1,
-        timeout_seconds: 600,
+        timeout_seconds: 5,
+      });
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      const wakes = wakeTexts(mockPi);
+      expect(wakes).toHaveLength(1);
+      expect(wakes[0]).toContain("timed out");
+      expect(wakes[0]).not.toContain("aborted");
+    });
+
+    it("resets the broken-poll counter after a pending poll", async () => {
+      const mockPi = createMockPi();
+      const mockCtx = createMockCommandContext();
+      await backgroundJobsExtension(mockPi);
+      const brokenPoll = {
+        stdout: "",
+        stderr: "sh: line 1: check: command not found",
+        code: 127,
+        killed: false,
+        truncated: false,
+      };
+      const pendingPoll = {
+        stdout: "",
+        stderr: "grep: /tmp/work/build.log: No such file or directory",
+        code: 127,
+        killed: false,
+        truncated: false,
+      };
+      mockPi.exec
+        .mockResolvedValueOnce(brokenPoll)
+        .mockResolvedValueOnce(brokenPoll)
+        .mockResolvedValueOnce(pendingPoll)
+        .mockResolvedValueOnce(brokenPoll)
+        .mockResolvedValueOnce(brokenPoll)
+        .mockResolvedValue(brokenPoll);
+
+      await startMonitor(mockPi, mockCtx, {
+        command: "check",
+        satisfy_on: "exit_zero",
+        interval_seconds: 1,
+        timeout_seconds: 4,
       });
       await vi.advanceTimersByTimeAsync(5_000);
 
       const wakes = wakeTexts(mockPi);
       expect(wakes).toHaveLength(1);
-      expect(wakes[0]).toContain("aborted");
+      expect(wakes[0]).toContain("timed out");
+      expect(wakes[0]).not.toContain("aborted");
+      expect(mockPi.exec).toHaveBeenCalledTimes(5);
+    });
+
+    it("keeps polling a real /bin/sh while the polled file does not exist yet", async () => {
+      // Real timers: the polls run a real /bin/sh, so the scheduling must be
+      // real too and the test waits for the wake instead of counting ticks.
+      vi.useRealTimers();
+      const mockPi = createMockPi();
+      const mockCtx = createMockCommandContext();
+      await backgroundJobsExtension(mockPi);
+      const root = await mkdtemp(join(tmpdir(), "background-jobs-real-sh-"));
+      const file = join(root, "build.log");
+      // The real spawn needs an existing working directory; the mock default
+      // (/home/test) makes every poll fail with spawn ENOENT.
+      mockCtx.cwd = root;
+      const { spawn } =
+        await vi.importActual<typeof import("node:child_process")>("node:child_process");
+      mockPi.exec.mockImplementation(
+        (command: string, args: string[], opts?: { cwd?: string }) =>
+          new Promise<{
+            stdout: string;
+            stderr: string;
+            code: number;
+            killed: boolean;
+            truncated: boolean;
+          }>((resolve) => {
+            const child = spawn(command, args, {
+              cwd: opts?.cwd,
+              stdio: ["ignore", "pipe", "pipe"],
+            });
+            let stdout = "";
+            let stderr = "";
+            child.stdout?.on("data", (chunk) => (stdout += chunk.toString()));
+            child.stderr?.on("data", (chunk) => (stderr += chunk.toString()));
+            child.on("close", (code) =>
+              // The mock exec type narrows code to number; -1 marks a signal kill.
+              resolve({ stdout, stderr, code: code ?? -1, killed: false, truncated: false }),
+            );
+          }),
+      );
+
+      try {
+        await startMonitor(mockPi, mockCtx, {
+          command: `grep -q DONE ${file}`,
+          satisfy_on: "exit_zero",
+          interval_seconds: 1,
+          timeout_seconds: 600,
+        });
+        // The polled file appears after a few polls on a missing path.
+        setTimeout(() => void writeFile(file, "step1 ok\nstep2 DONE\n"), 2_500);
+        await vi.waitUntil(() => wakeTexts(mockPi).length === 1, { timeout: 15_000 });
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+
+      const wakes = wakeTexts(mockPi);
+      expect(wakes).toHaveLength(1);
+      expect(wakes[0]).toContain("satisfied");
     });
   });
 
