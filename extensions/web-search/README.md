@@ -103,7 +103,7 @@ The active provider is held in closure scope (per Pi instance) and is chosen on 
 2. **HTTP fetch** — follows redirects, sends a `User-Agent` header, applies a 30-second timeout.
 3. **Content-type check** — rejects binary content (`image/`, `video/`, `audio/`).
 4. **Size guard** — rejects `Content-Length` over 1 MB before reading the body.
-5. **Charset decode** — reads the body as bytes and decodes them with the `charset=` of the `Content-Type` header, else the `<meta charset>` in the first 1024 bytes of an HTML page, else UTF-8. An unknown label falls back to UTF-8 instead of failing the fetch.
+5. **Charset decode** — reads the body as bytes. A byte-order mark wins; else the `charset=` of the `Content-Type` header (the last parameter wins); else a `<meta charset>` or `http-equiv="content-type"` declaration in the first 1024 bytes of an HTML page; else UTF-8. An unknown label falls through to the next source instead of failing the fetch.
 6. **HTML extraction** — strips `<script>`/`<style>`/`<noscript>`, converts block tags to newlines, decodes entities, collapses whitespace; extracts `<title>`. Control characters other than newline and tab are removed from the page text and the title.
 7. **Truncation** — same 50,000-character limit with temp-file spillover.
 
@@ -123,7 +123,7 @@ Both tools use a shared `truncateWithSpill()` helper: output within the 50,000-c
 - **First-configured default** — When nothing is persisted, the first provider with credentials wins, so a fresh session just works without extra setup.
 - **Provider resolves its own auth** — Brave reads `$BRAVE_API_KEY`; Synthetic reuses the same resolution as the synthetic model provider (`modelRegistry.getApiKeyForProvider("synthetic")` then `$SYNTHETIC_API_KEY`), so a single configured key covers both models and search; SearXNG needs only `$SEARXNG_URL` (plus optional `$SEARXNG_API_KEY` for token-protected instances).
 - **Remote text cannot drive the terminal** — Every remote string is stripped of control characters at the source. Every render line is stripped again, including the model-supplied tool parameters, so a hostile page or search payload cannot clear the screen, rewrite the title, or use OSC 52 to write the clipboard.
-- **Charset-aware body decode** — `Response.text()` decodes UTF-8 only, which turns a latin-1, windows-1252, or shift_jis page into U+FFFD. `web_fetch` reads the bytes and builds a `TextDecoder` from the declared charset.
+- **Charset-aware body decode** — `Response.text()` decodes UTF-8 only, which turns a latin-1, windows-1252, or shift_jis page into U+FFFD. `web_fetch` reads the bytes and builds a `TextDecoder` from the byte-order mark, the header charset, or the page declaration, in that order. The meta prescan reads attribute names, not any `charset=` text, so a refresh URL cannot change the decode.
 - **No external npm dependencies** — Uses Node built-ins (`fetch`, `fs/promises`, `os`, `path`) and Pi's TUI components only. Pi transpiles extensions directly.
 - **AbortSignal propagation** — The caller's signal is wired into a shared timeout controller across all network call sites (fetch, Brave, Synthetic, SearXNG) so requests cancel promptly.
 - **No proxy support** — Requests use the platform `fetch`, which ignores `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`. Proxied environments (common on managed corporate machines) are unsupported; use a transparent proxy or a VPN.

@@ -8,24 +8,62 @@ const DEFAULT_CHARSET = "utf-8";
 // declaration further down the page does not apply here either.
 const META_PRESCAN_BYTES = 1024;
 
-const CHARSET_PARAMETER_REGEX = /;\s*charset\s*=\s*(?:"([^"]*)"|'([^']*)'|([^;\s]*))/i;
+// A header carries parameters after the media type, so `charset` needs a `;`.
+// The `g` flag lets one pass read every parameter: MIME parsing keeps the last.
+const HEADER_CHARSET_REGEX = /;\s*charset\s*=\s*(?:"([^"]*)"|'([^']*)'|([^;\s]*))/gi;
+
+// A meta content attribute may name the charset with or without a media type,
+// so `charset=` alone is enough.
+const CONTENT_CHARSET_REGEX = /charset\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"';]+))/i;
 
 const META_TAG_REGEX = /<meta\b[^>]*>/gi;
 
-// `<meta charset="x">` and
-// `<meta http-equiv="content-type" content="text/html; charset=x">` both carry
-// the label after `charset=`, so one pattern reads either form.
-const META_CHARSET_REGEX = /charset\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>;]+))/i;
+// One attribute of a meta tag, with an optional value in any of the three
+// quoting forms. The name cannot contain a quote, `=`, `<`, or `>`, so a value
+// such as `content="0; url=/next?charset=utf-8"` is one match, not a charset.
+const META_ATTRIBUTE_REGEX = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>`]+)))?/g;
 
 // The alternation order is double-quoted, single-quoted, bare.
 function matchLabel(match: RegExpExecArray | null): string | undefined {
   if (match === null) return undefined;
-  const label = (match[1] ?? match[2] ?? match[3] ?? "").trim();
+  return labelFrom(match[1] ?? match[2] ?? match[3]);
+}
+
+function labelFrom(value: string | undefined): string | undefined {
+  const label = value?.trim() ?? "";
   return label === "" ? undefined : label;
 }
 
+// WHATWG MIME parsing keeps the last charset parameter, so one pass over every
+// parameter replaces an earlier label with a later one.
 export function charsetFromContentType(contentType: string): string | undefined {
-  return matchLabel(CHARSET_PARAMETER_REGEX.exec(contentType));
+  let label: string | undefined;
+  for (const match of contentType.matchAll(HEADER_CHARSET_REGEX)) {
+    const candidate = matchLabel(match);
+    if (candidate !== undefined) label = candidate;
+  }
+  return label;
+}
+
+// The declaration inside one <meta> tag. WHATWG reads the value of a `charset`
+// attribute, or else the `content` attribute of an `http-equiv=content-type`
+// meta. A `charset=` that only appears inside another attribute value, such as
+// a refresh URL, declares nothing.
+function metaTagCharset(tag: string): string | undefined {
+  let charsetAttribute: string | undefined;
+  let httpEquiv: string | undefined;
+  let content: string | undefined;
+  for (const match of tag.matchAll(META_ATTRIBUTE_REGEX)) {
+    const name = (match[1] ?? "").toLowerCase();
+    const value = match[2] ?? match[3] ?? match[4];
+    if (value === undefined) continue;
+    if (name === "charset") charsetAttribute ??= value;
+    else if (name === "http-equiv") httpEquiv ??= value;
+    else if (name === "content") content ??= value;
+  }
+  if (charsetAttribute !== undefined) return labelFrom(charsetAttribute);
+  if (httpEquiv?.trim().toLowerCase() !== "content-type" || content === undefined) return undefined;
+  return matchLabel(CONTENT_CHARSET_REGEX.exec(content));
 }
 
 export function charsetFromMeta(bytes: Uint8Array, contentType: string): string | undefined {
@@ -35,9 +73,18 @@ export function charsetFromMeta(bytes: Uint8Array, contentType: string): string 
   // The prescan reads as single-byte so every label candidate stays ASCII.
   const head = new TextDecoder("latin1").decode(bytes.subarray(0, META_PRESCAN_BYTES));
   for (const [tag] of head.matchAll(META_TAG_REGEX)) {
-    const label = matchLabel(META_CHARSET_REGEX.exec(tag));
+    const label = metaTagCharset(tag);
     if (label !== undefined) return label;
   }
+  return undefined;
+}
+
+// A byte-order mark names the encoding itself and wins over every declaration,
+// as it does in a browser.
+function bomCharset(bytes: Uint8Array): string | undefined {
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return "utf-8";
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return "utf-16be";
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return "utf-16le";
   return undefined;
 }
 
@@ -55,6 +102,7 @@ function decoderFor(label: string | undefined): TextDecoder | undefined {
 
 export function decodeBody(bytes: Uint8Array, contentType: string): string {
   const decoder =
+    decoderFor(bomCharset(bytes)) ??
     decoderFor(charsetFromContentType(contentType)) ??
     decoderFor(charsetFromMeta(bytes, contentType)) ??
     new TextDecoder(DEFAULT_CHARSET);

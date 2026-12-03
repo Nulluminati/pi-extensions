@@ -119,6 +119,24 @@ function latin1Bytes(text: string): Uint8Array {
   return bytes;
 }
 
+/** UTF-8 bytes with a leading byte-order mark. */
+function utf8BomBytes(text: string): Uint8Array {
+  return new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode(text)]);
+}
+
+/** UTF-16LE bytes with a leading byte-order mark, as such a page sends them. */
+function utf16leBytes(text: string): Uint8Array {
+  const bytes = new Uint8Array(2 + text.length * 2);
+  bytes[0] = 0xff;
+  bytes[1] = 0xfe;
+  for (let index = 0; index < text.length; index++) {
+    const code = text.charCodeAt(index);
+    bytes[2 + index * 2] = code & 0xff;
+    bytes[3 + index * 2] = code >> 8;
+  }
+  return bytes;
+}
+
 /** Configure a ctx whose synthetic key resolves through modelRegistry. */
 function withSyntheticKey(
   mockCtx: ReturnType<typeof createMockCommandContext>,
@@ -1482,6 +1500,180 @@ describe("web-search-extension", () => {
           fetchResponseFromBytes(latin1Bytes(html), {
             contentType: "text/html; charset=iso-8859-1",
           }),
+        );
+
+        const mockPi = createMockPi();
+        await webSearchExtension(mockPi);
+        const tool = getRegisteredTool(mockPi, "web_fetch");
+        const result = await tool.execute(
+          "id-1",
+          { url: "https://example.com" },
+          undefined,
+          undefined,
+          {},
+        );
+
+        expect(result.content[0].text).toContain("naïve");
+      });
+
+      it("decodes a multi-byte legacy encoding such as shift_jis", async () => {
+        // 0x83 0x5C is ソ in shift_jis and reads as a backslash in latin-1, so
+        // a wrong decode shows up immediately.
+        const prefix = new TextEncoder().encode("<html><body><p>");
+        const suffix = new TextEncoder().encode("</p></body></html>");
+        const bytes = new Uint8Array([...prefix, 0x83, 0x5c, ...suffix]);
+        mockFetch.mockResolvedValue(
+          fetchResponseFromBytes(bytes, { contentType: "text/html; charset=shift_jis" }),
+        );
+
+        const mockPi = createMockPi();
+        await webSearchExtension(mockPi);
+        const tool = getRegisteredTool(mockPi, "web_fetch");
+        const result = await tool.execute(
+          "id-1",
+          { url: "https://example.com" },
+          undefined,
+          undefined,
+          {},
+        );
+
+        expect(result.content[0].text).toContain("ソ");
+        expect(result.content[0].text).not.toContain("\uFFFD");
+      });
+
+      it("does not read a charset that a meta attribute value only mentions", async () => {
+        // A refresh URL is not a declaration: the body stays on UTF-8.
+        const html =
+          '<html><head><meta http-equiv="refresh" content="0; url=/next?charset=iso-8859-1">' +
+          "</head><body><p>naïve</p></body></html>";
+        mockFetch.mockResolvedValue(fetchResponse(html, { contentType: "text/html" }));
+
+        const mockPi = createMockPi();
+        await webSearchExtension(mockPi);
+        const tool = getRegisteredTool(mockPi, "web_fetch");
+        const result = await tool.execute(
+          "id-1",
+          { url: "https://example.com" },
+          undefined,
+          undefined,
+          {},
+        );
+
+        expect(result.content[0].text).toContain("naïve");
+        expect(result.content[0].text).not.toContain("naÃ¯ve");
+      });
+
+      it("does not read a meta attribute whose name ends in charset", async () => {
+        const html =
+          '<html><head><meta data-charset="iso-8859-1"></head><body><p>naïve</p></body></html>';
+        mockFetch.mockResolvedValue(
+          fetchResponseFromBytes(latin1Bytes(html), { contentType: "text/html" }),
+        );
+
+        const mockPi = createMockPi();
+        await webSearchExtension(mockPi);
+        const tool = getRegisteredTool(mockPi, "web_fetch");
+        const result = await tool.execute(
+          "id-1",
+          { url: "https://example.com" },
+          undefined,
+          undefined,
+          {},
+        );
+
+        expect(result.content[0].text).toContain("na\uFFFDve");
+      });
+
+      it("reads a meta content attribute that names the charset alone", async () => {
+        const html =
+          '<html><head><meta http-equiv="Content-Type" content="charset=iso-8859-1">' +
+          "</head><body><p>naïve</p></body></html>";
+        mockFetch.mockResolvedValue(
+          fetchResponseFromBytes(latin1Bytes(html), { contentType: "text/html" }),
+        );
+
+        const mockPi = createMockPi();
+        await webSearchExtension(mockPi);
+        const tool = getRegisteredTool(mockPi, "web_fetch");
+        const result = await tool.execute(
+          "id-1",
+          { url: "https://example.com" },
+          undefined,
+          undefined,
+          {},
+        );
+
+        expect(result.content[0].text).toContain("naïve");
+      });
+
+      it("prefers a meta charset attribute over an http-equiv content value", async () => {
+        const html =
+          '<html><head><meta http-equiv="content-type" content="text/html; charset=utf-8" ' +
+          'charset="iso-8859-1"></head><body><p>naïve</p></body></html>';
+        mockFetch.mockResolvedValue(
+          fetchResponseFromBytes(latin1Bytes(html), { contentType: "text/html" }),
+        );
+
+        const mockPi = createMockPi();
+        await webSearchExtension(mockPi);
+        const tool = getRegisteredTool(mockPi, "web_fetch");
+        const result = await tool.execute(
+          "id-1",
+          { url: "https://example.com" },
+          undefined,
+          undefined,
+          {},
+        );
+
+        expect(result.content[0].text).toContain("naïve");
+      });
+
+      it("uses the last charset parameter when the header repeats it", async () => {
+        mockFetch.mockResolvedValue(
+          fetchResponse("naïve", { contentType: "text/html; charset=iso-8859-1; charset=utf-8" }),
+        );
+
+        const mockPi = createMockPi();
+        await webSearchExtension(mockPi);
+        const tool = getRegisteredTool(mockPi, "web_fetch");
+        const result = await tool.execute(
+          "id-1",
+          { url: "https://example.com" },
+          undefined,
+          undefined,
+          {},
+        );
+
+        expect(result.content[0].text).toContain("naïve");
+      });
+
+      it("lets a byte-order mark override the declared charset", async () => {
+        const html = "<html><body><p>naïve</p></body></html>";
+        mockFetch.mockResolvedValue(
+          fetchResponseFromBytes(utf8BomBytes(html), {
+            contentType: "text/html; charset=iso-8859-1",
+          }),
+        );
+
+        const mockPi = createMockPi();
+        await webSearchExtension(mockPi);
+        const tool = getRegisteredTool(mockPi, "web_fetch");
+        const result = await tool.execute(
+          "id-1",
+          { url: "https://example.com" },
+          undefined,
+          undefined,
+          {},
+        );
+
+        expect(result.content[0].text).toContain("naïve");
+        expect(result.content[0].text).not.toContain("\uFEFF");
+      });
+
+      it("decodes a UTF-16 page from its byte-order mark alone", async () => {
+        const html = "<html><body><p>naïve</p></body></html>";
+        mockFetch.mockResolvedValue(
+          fetchResponseFromBytes(utf16leBytes(html), { contentType: "text/html" }),
         );
 
         const mockPi = createMockPi();
