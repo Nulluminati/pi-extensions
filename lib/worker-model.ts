@@ -116,12 +116,18 @@ export function loadWorkerModelConfig(options: ConfigOptions = {}): {
     );
   }
 
+  // Validate the saved level even when an environment override wins, like loadSmallModelConfig.
+  const saved: WorkerModelConfig = {
+    provider: value.provider.trim(),
+    model: value.model.trim(),
+    thinkingLevel: parseThinkingLevel(value.thinkingLevel, "thinkingLevel"),
+  };
+
   return {
     config: {
-      provider: environmentModel?.provider ?? value.provider.trim(),
-      model: environmentModel?.model ?? value.model.trim(),
-      thinkingLevel:
-        environmentThinking ?? parseThinkingLevel(value.thinkingLevel, "thinkingLevel"),
+      provider: environmentModel?.provider ?? saved.provider,
+      model: environmentModel?.model ?? saved.model,
+      thinkingLevel: environmentThinking ?? saved.thinkingLevel,
     },
     source: environmentModel ? "environment" : "config",
   };

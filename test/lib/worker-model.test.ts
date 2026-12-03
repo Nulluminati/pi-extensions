@@ -210,6 +210,20 @@ describe("worker-model", () => {
     expect(() => loadWorkerModelConfig({ configPath, env: {} })).toThrow(/Invalid thinkingLevel/);
   });
 
+  it("rejects an invalid saved thinking level even when the environment overrides it", async () => {
+    await writeFile(
+      configPath,
+      JSON.stringify({ provider: "synthetic", model: "worker", thinkingLevel: "extreme" }),
+    );
+
+    expect(() =>
+      loadWorkerModelConfig({ configPath, env: { PI_WORKER_MODEL_THINKING: "low" } }),
+    ).toThrow(/Invalid thinkingLevel/);
+    expect(() =>
+      loadWorkerModelConfig({ configPath, env: { PI_WORKER_MODEL: "override/model" } }),
+    ).toThrow(/Invalid thinkingLevel/);
+  });
+
   it("config path honors the override env var", () => {
     setEnv("PI_WORKER_MODEL_CONFIG", "/custom/path.json");
     expect(resolveWorkerModelConfigPath()).toBe("/custom/path.json");
