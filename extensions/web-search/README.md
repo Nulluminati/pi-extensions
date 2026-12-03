@@ -102,7 +102,7 @@ The active provider is held in closure scope (per Pi instance) and is chosen on 
 1. **URL validation** — `http://`/`https://` only.
 2. **HTTP fetch** — follows redirects, sends a `User-Agent` header, applies a 30-second timeout.
 3. **Content-type check** — allow-list of text media types: `text/*`, JSON (`application/json`, `+json`), XML (`application/xml`, `+xml`), and JavaScript. Anything else (PDF, zip, fonts, wasm, `application/octet-stream`) is rejected as binary before the body is read. One image type passes: `image/svg+xml` is textual XML and matches the `+xml` suffix.
-4. **Size guard** — rejects `Content-Length` over 1 MB before reading the body.
+4. **Size guard** — rejects `Content-Length` over 1 MB before reading the body, and stops a read mid-body once 1 MB of bytes accumulate, so chunked responses with no `Content-Length` are capped too. The connection is released in both cases.
 5. **Charset decode** — reads the body as bytes. A byte-order mark wins; else the `charset=` of the `Content-Type` header (the last parameter wins); else a `<meta charset>` or `http-equiv="content-type"` declaration in the first 1024 bytes of an HTML page; else UTF-8. An unknown label falls through to the next source instead of failing the fetch.
 6. **HTML extraction** — strips `<script>`/`<style>`/`<noscript>`, converts block tags to newlines, decodes entities, collapses whitespace; extracts `<title>`. Control characters other than newline and tab are removed from the page text and the title.
 7. **Truncation** — same 50,000-character limit with temp-file spillover.

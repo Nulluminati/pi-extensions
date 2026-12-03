@@ -34,7 +34,7 @@ import {
   PROVIDER_STATE_TYPE,
 } from "./src/constants.ts";
 import { assertTextContentType, isTextContentType } from "./src/html.ts";
-import { extractBodyAsText, fetchUrlOrThrow } from "./src/http.ts";
+import { BodyTooLargeError, extractBodyAsText, fetchUrlOrThrow } from "./src/http.ts";
 import { getProvider, PROVIDERS, reconstructProviderId } from "./src/providers.ts";
 import {
   formatBytes,
@@ -291,7 +291,9 @@ export default async function webSearchExtension(pi: ExtensionAPI) {
         }
         assertTextContentType(contentType);
 
-        // Pre-check content length to avoid loading huge responses into memory
+        // Fast path: reject a declared size over the cap before reading. The
+        // streamed read below enforces the same cap when the header is missing
+        // (chunked transfer encoding) or wrong.
         const contentLengthHeader = res.headers.get("content-length");
         const contentLength = contentLengthHeader ? Number(contentLengthHeader) : undefined;
         if (contentLength !== undefined && contentLength > MAX_FETCH_CONTENT_LENGTH) {
@@ -309,7 +311,12 @@ export default async function webSearchExtension(pi: ExtensionAPI) {
           };
         }
 
-        const { text, title } = await extractBodyAsText(res, contentType, raw);
+        const { text, title } = await extractBodyAsText(
+          res,
+          contentType,
+          raw,
+          MAX_FETCH_CONTENT_LENGTH,
+        );
 
         const {
           text: displayText,
@@ -344,6 +351,15 @@ export default async function webSearchExtension(pi: ExtensionAPI) {
           details,
         };
       } catch (error: unknown) {
+        if (error instanceof BodyTooLargeError) {
+          // The stream reader already cancelled the body, so the connection
+          // is released. Same shape as the Content-Length pre-check above.
+          return {
+            content: [{ type: "text", text: `Error: ${error.message}` }],
+            isError: true,
+            details: { url, contentLength: error.contentLength, isError: true },
+          };
+        }
         // Fetch errors carry remote text too: the HTTP status line and the
         // Content-Type header come from the server.
         const message = stripControlCharacters(

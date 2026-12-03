@@ -112,6 +112,55 @@ function fetchResponseFromBytes(bytes: Uint8Array, options: FetchResponseOptions
   };
 }
 
+/**
+ * A response delivered as a chunked byte stream. Chunked transfer encoding
+ * carries no content-length header, so the only size guard is the read itself.
+ * The fake body hands out queued chunks one read() at a time; cancel() marks
+ * the connection released, which is what a mid-body abort must do.
+ */
+function chunkedResponse(chunks: Uint8Array[], options: FetchResponseOptions = {}) {
+  let cancelled = false;
+  const queue = [...chunks];
+  const headers = new Map<string, string>();
+  if (options.contentType) headers.set("content-type", options.contentType);
+  if (options.contentLength !== undefined)
+    headers.set("content-length", String(options.contentLength));
+
+  return {
+    response: {
+      ok: options.ok ?? true,
+      status: options.status ?? 200,
+      statusText: options.statusText ?? "OK",
+      headers: {
+        get: (name: string) => headers.get(name.toLowerCase()) ?? null,
+      },
+      body: {
+        getReader: () => ({
+          read: async () => {
+            const chunk = queue.shift();
+            return chunk ? { done: false, value: chunk } : { done: true, value: undefined };
+          },
+          cancel: async () => {
+            cancelled = true;
+          },
+        }),
+      },
+      // Present because every real Response has one, so the buffering behavior
+      // this guard replaces stays reproducible in this suite.
+      arrayBuffer: async () => {
+        const merged = new Uint8Array(chunks.reduce((sum, c) => sum + c.byteLength, 0));
+        let offset = 0;
+        for (const chunk of chunks) {
+          merged.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+        return merged.buffer;
+      },
+    },
+    wasCancelled: () => cancelled,
+  };
+}
+
 /** Encode text as single-byte characters, as a latin-1 server sends it. */
 function latin1Bytes(text: string): Uint8Array {
   const bytes = new Uint8Array(text.length);
@@ -1175,10 +1224,14 @@ describe("web-search-extension", () => {
               const response = new Response(stream, {
                 headers: { "content-type": "text/html" },
               });
-              const readBody = response.arrayBuffer.bind(response);
-              vi.spyOn(response, "arrayBuffer").mockImplementation(() => {
+              // The body is read through the stream reader, so "body read
+              // started" means the first getReader() call.
+              const body = response.body;
+              if (!body) throw new Error("Response has no body stream");
+              const realGetReader = body.getReader.bind(body);
+              vi.spyOn(body, "getReader").mockImplementation(() => {
                 resolveBodyStarted();
-                return readBody();
+                return realGetReader();
               });
               return Promise.resolve(response);
             });
@@ -2270,6 +2323,118 @@ describe("web-search-extension", () => {
 
       expect(result.content[0].text).toContain("small");
       expect(result.details.isError).toBeUndefined();
+    });
+
+    describe("chunked bodies without content-length", () => {
+      it("aborts a stream past the limit when no content-length header exists", async () => {
+        const half = new Uint8Array(600_000).fill(0x61); // 'a'
+        const { response, wasCancelled } = chunkedResponse([half, half], {
+          contentType: "text/plain",
+        });
+        mockFetch.mockResolvedValue(response);
+
+        const mockPi = createMockPi();
+        await webSearchExtension(mockPi);
+        const tool = getRegisteredTool(mockPi, "web_fetch");
+        const result = await tool.execute(
+          "id-1",
+          { url: "https://example.com/big" },
+          undefined,
+          undefined,
+          {},
+        );
+
+        expect(result.isError).toBe(true);
+        expect(result.content[0].text).toContain("too large");
+        expect(result.details).toEqual({
+          url: "https://example.com/big",
+          contentLength: 1_200_000,
+          isError: true,
+        });
+        expect(wasCancelled()).toBe(true);
+      });
+
+      it("caps a stream whose content-length header understates the body", async () => {
+        const half = new Uint8Array(600_000).fill(0x61); // 'a'
+        const { response, wasCancelled } = chunkedResponse([half, half], {
+          contentType: "text/plain",
+          contentLength: 100,
+        });
+        mockFetch.mockResolvedValue(response);
+
+        const mockPi = createMockPi();
+        await webSearchExtension(mockPi);
+        const tool = getRegisteredTool(mockPi, "web_fetch");
+        const result = await tool.execute(
+          "id-1",
+          { url: "https://example.com/big" },
+          undefined,
+          undefined,
+          {},
+        );
+
+        expect(result.isError).toBe(true);
+        expect(result.content[0].text).toContain("too large");
+        expect(result.details).toEqual({
+          url: "https://example.com/big",
+          contentLength: 1_200_000,
+          isError: true,
+        });
+        expect(wasCancelled()).toBe(true);
+      });
+
+      it("reads a small stream with no content-length header to completion", async () => {
+        const encoder = new TextEncoder();
+        const { response } = chunkedResponse(
+          [encoder.encode("chunk one "), encoder.encode("chunk two")],
+          { contentType: "text/plain" },
+        );
+        mockFetch.mockResolvedValue(response);
+
+        const mockPi = createMockPi();
+        await webSearchExtension(mockPi);
+        const tool = getRegisteredTool(mockPi, "web_fetch");
+        const result = await tool.execute(
+          "id-1",
+          { url: "https://example.com" },
+          undefined,
+          undefined,
+          {},
+        );
+
+        expect(result.isError).toBeUndefined();
+        expect(result.content[0].text).toBe(
+          "URL: https://example.com\nContent-Type: text/plain\n\nchunk one chunk two",
+        );
+        expect(result.details).toEqual({
+          url: "https://example.com",
+          contentType: "text/plain",
+          contentLength: undefined,
+        });
+      });
+
+      it("decodes utf-8 characters split across chunk boundaries", async () => {
+        const bytes = new TextEncoder().encode("héllo wörld");
+        // Byte 1 is the first byte of the two-byte é, so the split cuts it in half.
+        const { response } = chunkedResponse([bytes.slice(0, 2), bytes.slice(2)], {
+          contentType: "text/plain",
+        });
+        mockFetch.mockResolvedValue(response);
+
+        const mockPi = createMockPi();
+        await webSearchExtension(mockPi);
+        const tool = getRegisteredTool(mockPi, "web_fetch");
+        const result = await tool.execute(
+          "id-1",
+          { url: "https://example.com" },
+          undefined,
+          undefined,
+          {},
+        );
+
+        expect(result.isError).toBeUndefined();
+        expect(result.content[0].text).toContain("héllo wörld");
+      });
     });
   });
 
