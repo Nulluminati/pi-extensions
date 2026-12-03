@@ -349,10 +349,10 @@ export class JobPanel {
     if (!job) return ["No job selected.", "", hints];
     const header = this.themedJobLine(job);
     const outputLines = tailLines(truncate(job.buffer, 4_000), 60).split("\n");
-    if (bodyBudget === undefined || outputLines.length + 3 <= bodyBudget) {
+    if (bodyBudget === undefined || outputLines.length + 4 <= bodyBudget) {
       return [header, "", ...outputLines, "", hints];
     }
-    const windowSize = Math.max(1, bodyBudget - 3); // header + blank + blank + hints
+    const windowSize = Math.max(1, bodyBudget - 4); // header + blank + blank + hints
     const tail = outputLines.slice(-windowSize);
     const hidden = outputLines.length - tail.length;
     return [

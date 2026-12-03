@@ -1453,6 +1453,43 @@ describe("background-jobs-extension", () => {
       // an indicator ("↑ N more lines") above it.
       expect(text).toContain("line 99");
       expect(text).toContain("more line");
+      // The body must fit the budget exactly, so the frame keeps the key hints
+      // row and does not append its own "↓ N more lines" below the tail (the
+      // view already shows the tail — nothing more below).
+      expect(text).toContain("esc: back · q: close");
+      expect(text).not.toContain("↓");
+    });
+
+    it("keeps the key hints visible when paged output is one row past the exact-fit boundary", async () => {
+      const mockPi = createMockPi();
+      const mockCtx = createMockCommandContext();
+      await backgroundJobsExtension(mockPi);
+      const { child } = await startBackgroundJob(mockPi, mockCtx, { command: "npm test" });
+      // 9 output lines on a 20-row terminal (body budget 12) used to pass the
+      // exact-fit check (9 + 3 = 12) even though the body really is output plus
+      // 4 fixed rows (header, blank, blank, hints) = 13 — one row over, so the
+      // frame trimmed the hints and appended a misleading "↓ 2 more lines".
+      child.stdout.emit(
+        "data",
+        Buffer.from(Array.from({ length: 9 }, (_, i) => `line ${i}\n`).join("")),
+      );
+      child.emit("exit", 0);
+
+      const factory = await openPanel(mockPi, mockCtx);
+      const component = factory(
+        fakeTui({ terminal: { rows: 20 } }),
+        mockCtx.ui.theme,
+        null,
+        vi.fn(),
+      );
+      component.handleInput("\r"); // page into the output view
+
+      const lines = component.render(80);
+      const text = lines.join("\n");
+      expect(lines.length).toBeLessThanOrEqual(16);
+      expect(text).toContain("esc: back · q: close");
+      expect(text).toContain("line 8"); // tail end is visible
+      expect(text).not.toContain("↓");
     });
 
     it("fits paged output without truncation when the terminal is tall enough", async () => {
