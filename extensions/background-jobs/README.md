@@ -114,6 +114,15 @@ live under the agent state directory:
 `<agentDir>` follows `PI_CODING_AGENT_DIR` (default `~/.pi/agent`). The
 label is lowercased in the filename, and path separators in it become `-`.
 
+### Start failures
+
+A job never enters the registry while its spool directory cannot be created.
+If it cannot (a read-only agent dir, a full disk, or a regular file at that
+path), `background` returns a tool error with `details.error` =
+`spool_unavailable` and starts nothing. A synchronous `spawn` failure returns
+`details.error` = `spawn_failed` and records the job as `failed`. Neither case
+leaves a childless job reported as `running`.
+
 ### Retention
 
 On `session_start`, the spool directory is pruned: logs older than 7 days are

@@ -46,14 +46,14 @@ import {
   formatStatusText,
   type JobRegistry,
 } from "./src/registry.ts";
-import { cancelJob, pruneSpoolDir, startBackgroundJob } from "./src/runner.ts";
+import { cancelJob, JobStartError, pruneSpoolDir, startBackgroundJob } from "./src/runner.ts";
 import {
   BACKGROUND_PARAMETERS,
   JOBS_OUTPUT,
   JOBS_PARAMETERS,
   MONITOR_PARAMETERS,
 } from "./src/schemas.ts";
-import type { JobEvents } from "./src/types.ts";
+import type { Job, JobEvents } from "./src/types.ts";
 import { createJobsWidget } from "./src/widget.ts";
 
 // --- Constants ---
@@ -254,17 +254,25 @@ export default async function backgroundJobsExtension(pi: ExtensionAPI) {
         }
       }
 
-      const job = await startBackgroundJob({
-        registry,
-        command,
-        cwd: params.cwd ? String(params.cwd) : ctx.cwd,
-        label: params.label ? String(params.label) : undefined,
-        env: (params.env as Record<string, string> | undefined) ?? undefined,
-        wakeOnPattern,
-        patternSource: patternRaw,
-        spoolDir: agentStateDir("background-jobs"),
-        events,
-      });
+      let job: Job;
+      try {
+        job = await startBackgroundJob({
+          registry,
+          command,
+          cwd: params.cwd ? String(params.cwd) : ctx.cwd,
+          label: params.label ? String(params.label) : undefined,
+          env: (params.env as Record<string, string> | undefined) ?? undefined,
+          wakeOnPattern,
+          patternSource: patternRaw,
+          spoolDir: agentStateDir("background-jobs"),
+          events,
+        });
+      } catch (error) {
+        // A start failure is reported as a coded tool error. The runner
+        // guarantees that no job is left running behind it.
+        if (error instanceof JobStartError) return err(error.code, error.message);
+        throw error;
+      }
 
       const patternNote = patternRaw
         ? `, or earlier the first time output matches /${patternRaw}/`

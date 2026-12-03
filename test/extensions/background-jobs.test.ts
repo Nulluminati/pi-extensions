@@ -168,6 +168,76 @@ describe("background-jobs-extension", () => {
       expect(contentText(result)).toContain("Invalid wake_on_pattern");
     });
 
+    it("returns a spool_unavailable error and registers no job when the spool path is a file", async () => {
+      const mockPi = createMockPi();
+      const mockCtx = createMockCommandContext();
+      await backgroundJobsExtension(mockPi);
+      // A regular file where the spool directory belongs makes mkdir throw,
+      // as a read-only agent dir or a full disk does.
+      await writeFile(join(spoolRoot, "background-jobs"), "not a directory");
+      const tool = getTool(mockPi, "background");
+
+      const result = await tool.execute(
+        "call-1",
+        { command: "sleep 5", label: "probe" },
+        undefined,
+        undefined,
+        mockCtx,
+      );
+
+      expect(result.terminate).toBe(true);
+      expect(result.details).toEqual({ error: "spool_unavailable" });
+      expect(contentText(result)).toContain("spool directory");
+      expect(spawnMock).not.toHaveBeenCalled();
+      expect(mockCtx.ui.setWidget).not.toHaveBeenCalledWith(STRIP_KEY_ABOVE, expect.any(Function));
+
+      const list = await getTool(mockPi, "jobs").execute(
+        "call-2",
+        { action: "list" },
+        undefined,
+        undefined,
+        mockCtx,
+      );
+      expect(contentText(list)).toBe("No background jobs or monitors registered.");
+    });
+
+    it("records the job as failed when spawn throws instead of leaving it running", async () => {
+      const mockPi = createMockPi();
+      const mockCtx = createMockCommandContext();
+      await backgroundJobsExtension(mockPi);
+      spawnMock.mockImplementation(() => {
+        throw new Error("spawn EINVAL");
+      });
+      const tool = getTool(mockPi, "background");
+
+      const result = await tool.execute(
+        "call-1",
+        { command: "npm test", label: "tests" },
+        undefined,
+        undefined,
+        mockCtx,
+      );
+
+      expect(result.terminate).toBe(true);
+      expect(result.details).toEqual({ error: "spawn_failed" });
+      expect(contentText(result)).toContain("spawn EINVAL");
+
+      const list = await getTool(mockPi, "jobs").execute(
+        "call-2",
+        { action: "list" },
+        undefined,
+        undefined,
+        mockCtx,
+      );
+      expect(contentText(list)).toContain("[failed]");
+      expect(contentText(list)).not.toContain("[running]");
+
+      const snapshotCalls = mockPi.appendEntry.mock.calls.filter(
+        (call) => call[0] === "background-jobs",
+      );
+      expect(snapshotCalls.at(-1)?.[1]).toMatchObject({ jobs: [{ status: "failed" }] });
+    });
+
     it("spawns detached under /bin/sh and returns a job id", async () => {
       const mockPi = createMockPi();
       const mockCtx = createMockCommandContext();

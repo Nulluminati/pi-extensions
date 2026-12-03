@@ -93,6 +93,21 @@ export async function pruneSpoolDir(
   return deleted;
 }
 
+/** Reasons a job can fail before it starts running. The tool maps these to
+ *  its error details so a raw fs or spawn exception never reaches pi. */
+export type JobStartErrorCode = "spool_unavailable" | "spawn_failed";
+
+/** A start failure the tool can report as a coded error. */
+export class JobStartError extends Error {
+  readonly code: JobStartErrorCode;
+
+  constructor(code: JobStartErrorCode, message: string) {
+    super(message);
+    this.name = "JobStartError";
+    this.code = code;
+  }
+}
+
 export interface StartBackgroundOptions {
   registry: JobRegistry;
   command: string;
@@ -110,9 +125,20 @@ export interface StartBackgroundOptions {
 export async function startBackgroundJob(options: StartBackgroundOptions): Promise<Job> {
   const { registry, command, cwd, events } = options;
   const label = options.label ?? slugify(command);
-  const job = createJob(registry, { kind: "background", label, command });
 
-  await mkdir(options.spoolDir, { recursive: true });
+  // Create the spool directory before the job enters the registry. A job with
+  // no spool and no child process can never reach a terminal state: it would
+  // report running forever. A start failure must leave no such job behind.
+  try {
+    await mkdir(options.spoolDir, { recursive: true });
+  } catch (error) {
+    throw new JobStartError(
+      "spool_unavailable",
+      `Failed to create the background job spool directory ${options.spoolDir}: ${(error as Error).message}. Fix its permissions or free disk space, then retry.`,
+    );
+  }
+
+  const job = createJob(registry, { kind: "background", label, command });
   // The owning pid in the name lets any session's prune recognize another
   // live session's active log and never delete it (see pruneSpoolDir).
   // The label is lowercased in the filename (display keeps its case): the
@@ -128,13 +154,27 @@ export async function startBackgroundJob(options: StartBackgroundOptions): Promi
   job.wakeOnPattern = options.wakeOnPattern;
   job.patternSource = options.patternSource;
 
-  const child: ChildProcess = spawn(command, {
-    shell: "/bin/sh",
-    cwd,
-    env: options.env ? { ...process.env, ...options.env } : process.env,
-    detached: true,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  let child: ChildProcess;
+  try {
+    child = spawn(command, {
+      shell: "/bin/sh",
+      cwd,
+      env: options.env ? { ...process.env, ...options.env } : process.env,
+      detached: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (error) {
+    // spawn can throw synchronously on invalid options (a bad cwd or env), so
+    // the async "error" handler below is not the only failure path. Record the
+    // job as failed instead of leaving a childless job marked running.
+    job.status = "failed";
+    finalizeJob(registry, job);
+    events.onChange();
+    throw new JobStartError(
+      "spawn_failed",
+      `Failed to start the background command: ${(error as Error).message}`,
+    );
+  }
   job.child = child;
   job.pid = child.pid;
 
