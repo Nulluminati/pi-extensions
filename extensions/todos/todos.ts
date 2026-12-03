@@ -161,15 +161,29 @@ export default async function todosExtension(pi: ExtensionAPI) {
         }
         const result = markTodoItems(pi, ids, action === "check");
         const stateWord = action === "check" ? "complete" : "open";
-        const notes: string[] = [];
-        if (result.alreadyInState > 0) notes.push(`${result.alreadyInState} already ${stateWord}`);
-        if (result.unknownIds.length > 0) notes.push(`no item at ${result.unknownIds.join(", ")}`);
-        const text =
-          result.changed > 0
-            ? `Marked ${result.changed} item(s)${notes.length > 0 ? ` (${notes.join(", ")})` : ""}:\n${listText()}`
-            : result.alreadyInState > 0
-              ? `No change: ${result.alreadyInState} item(s) already ${stateWord}:\n${listText()}`
-              : `No items matched the given numbers:\n${listText()}`;
+        // One clause per outcome group, joined with semicolons, so an id that
+        // was not marked never reads as part of the marked count.
+        let head: string;
+        let unknownClause = "";
+        if (result.changed > 0) {
+          const clauses = [`Marked ${result.changed} item(s)`];
+          if (result.alreadyInState > 0) {
+            const verb = result.alreadyInState === 1 ? "was" : "were";
+            clauses.push(`${result.alreadyInState} ${verb} already ${stateWord}`);
+          }
+          if (result.unknownIds.length > 0) {
+            clauses.push(`no item at ${result.unknownIds.join(", ")}`);
+          }
+          head = clauses.join("; ");
+        } else if (result.alreadyInState > 0) {
+          if (result.unknownIds.length > 0) {
+            unknownClause = `; no item at ${result.unknownIds.join(", ")}`;
+          }
+          head = `No change: ${result.alreadyInState} item(s) already ${stateWord}`;
+        } else {
+          head = "No items matched the given numbers";
+        }
+        const text = `${head}${unknownClause}:\n${listText()}`;
         return {
           content: [{ type: "text", text }],
           details: { items: snapshotTodoItems(getTodoItems(pi)) },

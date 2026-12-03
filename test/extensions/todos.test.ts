@@ -361,7 +361,34 @@ describe("todos-extension", () => {
       );
 
       expect(result.content[0].text).toBe(
-        "Marked 1 item(s) (1 already complete, no item at 99):\n1. ☑ a\n2. ☑ b\n3. ☐ c",
+        "Marked 1 item(s); 1 was already complete; no item at 99:\n1. ☑ a\n2. ☑ b\n3. ☐ c",
+      );
+    });
+
+    it("check with no change and an unknown id mentions the unknown id", async () => {
+      const mockPi = createMockPi();
+      const mockCtx = createMockCommandContext();
+      await todosExtension(mockPi);
+      const tool = getTool(mockPi);
+      await tool.execute(
+        "call-1",
+        { action: "add", items: ["a", "b"] },
+        undefined,
+        undefined,
+        mockCtx,
+      );
+      await tool.execute("call-2", { action: "check", ids: [1] }, undefined, undefined, mockCtx);
+
+      const result = await tool.execute(
+        "call-3",
+        { action: "check", ids: [1, 99] },
+        undefined,
+        undefined,
+        mockCtx,
+      );
+
+      expect(result.content[0].text).toBe(
+        "No change: 1 item(s) already complete; no item at 99:\n1. ☑ a\n2. ☐ b",
       );
     });
 

@@ -99,6 +99,13 @@ describe("todos store", () => {
       unknownIds: [],
     });
 
+    // Duplicate ids count once, including for already-in-state
+    expect(markTodoItems(mockPi, [2, 2], true)).toEqual({
+      changed: 0,
+      alreadyInState: 1,
+      unknownIds: [],
+    });
+
     // Out-of-range ids are reported
     expect(markTodoItems(mockPi, [99], true)).toEqual({
       changed: 0,
