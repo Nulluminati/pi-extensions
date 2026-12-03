@@ -1,6 +1,15 @@
 import { exec, execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -997,6 +1006,33 @@ describe("autoresearch-extension", () => {
     mockPi.sendUserMessage.mockClear();
     await agentEnd({ type: "agent_end", messages: [] }, mockCtx);
     expect(mockPi.sendUserMessage).not.toHaveBeenCalled();
+  });
+
+  it("agent_end stops on cap-reaching checks_failed entries already in the log", async () => {
+    // The log can hold cap-reaching checks_failed entries while the config is
+    // still active: a crash between log append and the in-run cap stop, or a
+    // legacy log from a build without the in-run stop. The continuation
+    // handler must stop the loop on the count alone.
+    await initSession({ maxIterations: 2, checks: "! grep -q BROKEN code.txt" });
+    const logPath = join(cwd, CONFIG_DIR_NAME, "autoresearch", "log.jsonl");
+    const failed = (run: number): RunEntry => ({
+      run,
+      at: Date.now(),
+      status: "checks_failed",
+      description: `hand-written attempt ${run}`,
+      checksFailed: true,
+    });
+    await appendFile(logPath, `${JSON.stringify(failed(2))}\n`);
+    await appendFile(logPath, `${JSON.stringify(failed(3))}\n`);
+
+    const agentEnd = getEventHandler("agent_end");
+    await agentEnd({ type: "agent_end", messages: [] }, mockCtx);
+    expect(mockPi.sendUserMessage).not.toHaveBeenCalled();
+    expect(mockCtx.ui.notify).toHaveBeenCalledWith(
+      expect.stringContaining("iteration cap (2) reached"),
+      "info",
+    );
+    expect((await loadConfig(cwd))?.stopped).toBe(true);
   });
 
   it("agent_end continues the loop while active", async () => {

@@ -59,7 +59,9 @@ export interface AutoConfig {
   measure: string;
   /** Optional correctness gate run before measuring; failure blocks keep. */
   checks?: string;
-  /** Stop after this many logged experiments (0 or absent = unlimited). */
+  /** Stop after this many logged experiments; absent = unlimited. Values
+   *  above 0 only: init drops 0, and a hand-written 0 in config.json trips
+   *  the cap at once. */
   maxIterations?: number;
   /** Set when the loop is deactivated; config kept for the record. */
   stopped?: boolean;
