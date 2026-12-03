@@ -42,7 +42,7 @@ async function directory() {
   cleanups.push(() => rm(path, { recursive: true, force: true }));
   return path;
 }
-async function offlineSession(retry = true) {
+async function offlineSession(retry = true, compaction = false) {
   const dir = await directory();
   vi.stubEnv("PI_CODING_AGENT_DIR", dir);
   const sdk = await import(import.meta.resolve("@earendil-works/pi-coding-agent"));
@@ -69,7 +69,11 @@ async function offlineSession(retry = true) {
   for (const provider of providers) runtime.registerNativeProvider(provider.provider);
   await runtime.refresh({ allowNetwork: false });
   const settings = sdk.SettingsManager.inMemory({
-    compaction: { enabled: false },
+    compaction: {
+      enabled: compaction,
+      // The offline session is small; keep-recent 0 gives the recovery compaction work to do.
+      keepRecentTokens: compaction ? 0 : undefined,
+    },
     retry: { enabled: retry, maxRetries: 8, baseDelayMs: 1, maxAgentDelayMs: 1 },
   });
   const loader = new sdk.DefaultResourceLoader({
@@ -240,6 +244,27 @@ describe("real SDK worker recovery with offline providers", () => {
     await session.prompt("Find configuration");
     expect(providers.map((provider) => provider.state.callCount)).toEqual([2, 1, 0]);
     expect(session.getLastAssistantText()).toBe("recovered");
+  });
+
+  it("finishes Pi's compact-and-retry after a context overflow on the worker model", async () => {
+    const { ai, session, manager, providers, executions } = await offlineSession(false, true);
+    providers[0].setResponses([
+      ai.fauxAssistantMessage(ai.fauxToolCall("complete_once", {})),
+      ai.fauxAssistantMessage("", {
+        stopReason: "error",
+        errorMessage: "maximum context length is 100 tokens",
+      }),
+      ...Array.from({ length: 8 }, () => ai.fauxAssistantMessage("recovered")),
+    ]);
+    await session.prompt("Find configuration. Complete the operation once, then finish.");
+    // Pi compacts and retries; the recorded failed endpoint keeps the assignment for the
+    // recovery summary and the retried request, and no other provider is contacted.
+    expect(executions()).toBe(1);
+    expect(providers.map((provider) => provider.state.callCount)).toEqual([4, 0, 0]);
+    expect(session.getLastAssistantText()).toBe("recovered");
+    expect(session.model.id).toBe("worker-auto-v1");
+    const raw = manager.getBranch();
+    expect(raw.some((entry: { type: string }) => entry.type === "compaction")).toBe(true);
   });
 
   it("recovers quota errors when SDK retries are disabled", async () => {

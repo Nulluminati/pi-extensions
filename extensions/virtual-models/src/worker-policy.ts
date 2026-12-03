@@ -96,7 +96,10 @@ export function workerHistory(entries: readonly unknown[]): WorkerHistory {
       history.failures.set(modelSpec, failures);
       if (failures >= MAX_CONSECUTIVE_FAILURES) history.blockedModels.add(modelSpec);
     } else {
-      history.failures.delete(modelSpec);
+      // A context overflow is a context-size failure, not an endpoint failure: Pi compacts and
+      // retries it. Keep the consecutive-failure count so the documented request bound holds.
+      if (!(assistant.stopReason === "error" && isContextOverflow(assistant)))
+        history.failures.delete(modelSpec);
       if (
         message.stopReason === "stop" ||
         message.stopReason === "toolUse" ||

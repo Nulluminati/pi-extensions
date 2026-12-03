@@ -319,6 +319,18 @@ describe("fixed-family fallback virtual models", () => {
       });
       expect(`${result.model.provider}/${result.model.id}`).toBe(alternate);
     });
+
+    it("does not retry a failed attempt that stopped normally", async () => {
+      const stopped = assistant("completed", primary);
+      const { route } = await boot(profile, false, [stopped]);
+      await expect(
+        route({
+          reason: "retry",
+          state: state(primary),
+          failed: { model: model(primary), message: stopped.message },
+        }),
+      ).rejects.toThrow(/does not retry this failure category/);
+    });
   });
 
   describe("with an unwritable trace path", () => {

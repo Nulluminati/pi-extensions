@@ -644,6 +644,38 @@ describe("opt-in automatic worker model policy", () => {
     },
   );
 
+  it("keeps the temporary-failure count across a context overflow", async () => {
+    const first = assistant("first", MODEL_POOL.glm, "503 service unavailable");
+    const overflow = assistant("overflow", MODEL_POOL.glm, "maximum context length is 100 tokens");
+    const entries = [assignment, first, overflow];
+    const { ctx, router } = await boot(entries);
+    const sticky = await router.route(
+      request({
+        reason: "retry",
+        failed: {
+          model: model(MODEL_POOL.glm),
+          message: overflow.message as ReturnType<typeof fauxAssistantMessage>,
+        },
+      }),
+      ctx,
+    );
+    expect(`${sticky.model.provider}/${sticky.model.id}`).toBe(MODEL_POOL.glm);
+    const second = assistant("second", MODEL_POOL.glm, "503 service unavailable");
+    entries.push(second);
+    const route = await router.route(
+      request({
+        reason: "retry",
+        state: sticky.state,
+        failed: {
+          model: model(MODEL_POOL.glm),
+          message: second.message as ReturnType<typeof fauxAssistantMessage>,
+        },
+      }),
+      ctx,
+    );
+    expect(`${route.model.provider}/${route.model.id}`).toBe(MODEL_POOL.deepseek);
+  });
+
   it("retries one transient failure, then changes model after the second", async () => {
     const failed = assistant("first", MODEL_POOL.glm, "503 service unavailable");
     const entries = [assignment, failed];

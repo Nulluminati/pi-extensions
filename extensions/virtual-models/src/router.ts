@@ -116,8 +116,10 @@ function createRouter(
           history.latest?.modelSpec !== spec(request.failed.model)
         )
           throw new Error("Retry has no recorded failed physical dispatch");
-        // Pi's compact-and-retry recovers a context overflow or a truncated response; workerFailure
-        // excludes both categories, so the availability gate only applies to provider failures.
+        // Pi contract: reason "retry" follows only a retryable provider error or Pi's
+        // compact-and-retry recovery of a context overflow / recoverable length stop.
+        // workerFailure classifies provider errors and excludes both recovery categories,
+        // so those two bypass the availability gate.
         const failedMessage = request.failed.message;
         const compactedRetry =
           failedMessage.stopReason === "length" || isContextOverflow(failedMessage);

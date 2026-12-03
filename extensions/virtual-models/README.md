@@ -77,6 +77,8 @@ Sol has no replacement: Codex quota exhaustion or its second consecutive tempora
 Pi controls its configured automatic retry delays.
 The recovery boundary also works when Pi's automatic retries are disabled or exhausted; it adds no delay itself.
 This policy does not change saved retry settings.
+Pi's own compact-and-retry after a context overflow or a truncated response returns to the recorded failed endpoint while it stays eligible, or to the next provider in its chain.
+An overflow leaves the endpoint's consecutive-failure count unchanged, so the request bound below still holds.
 
 For an uninterrupted failure sequence, each physical endpoint receives at most two failed agent requests.
 The six `worker-auto-v1` endpoints permit at most twelve such requests; selecting Codex can stop the sequence earlier.
