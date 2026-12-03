@@ -82,7 +82,7 @@ export async function entriesAndPending(state: InstanceState, cwd: string): Prom
     entries.push({
       run: state.pending.run,
       at: Date.now(),
-      status: "discard", // provisional; replaced at log time
+      status: "pending", // in flight: replaced by keep or discard at log time
       description: `[pending] ${state.pending.description}`,
       ...(state.pending.hypothesis !== undefined ? { hypothesis: state.pending.hypothesis } : {}),
       ...(state.pending.metric !== undefined ? { metric: state.pending.metric } : {}),

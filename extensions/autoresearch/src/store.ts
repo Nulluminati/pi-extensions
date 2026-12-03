@@ -177,6 +177,8 @@ function isRunEntry(value: unknown): value is RunEntry {
     (entry.run as number) > 0 &&
     typeof entry.at === "number" &&
     Number.isFinite(entry.at) &&
+    // A `pending` run is in flight and never written to the log: the log holds
+    // resolved runs only, so an entry claiming `pending` is corrupt.
     ["baseline", "keep", "discard", "checks_failed", "invalid"].includes(entry.status ?? "") &&
     typeof entry.description === "string" &&
     (entry.hypothesis === undefined || typeof entry.hypothesis === "string") &&

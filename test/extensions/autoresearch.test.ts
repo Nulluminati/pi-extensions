@@ -16,6 +16,7 @@ import { promisify } from "node:util";
 import { CONFIG_DIR_NAME } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import autoresearchExtension from "../../extensions/autoresearch/autoresearch.ts";
+import { buildSummary } from "../../extensions/autoresearch/src/format.ts";
 import {
   CHECKS_TIMEOUT_MS,
   changedFiles,
@@ -1418,6 +1419,37 @@ describe("autoresearch-extension", () => {
     expect(await readFile(join(cwd, "code.txt"), "utf8")).toBe("v1\n");
   });
 
+  it("status reports a pending run as pending without counting it as an iteration", async () => {
+    await initSession({ maxIterations: 3 });
+    await writeFile(join(cwd, "code.txt"), "uncommitted experiment\n");
+    await executeTool({ action: "run", description: "pending experiment" });
+
+    const status = await executeTool({ action: "status" });
+    const text = contentText(status);
+    // The log holds the baseline only: one in-flight run is not a logged attempt.
+    expect(status.details.summary.iterations).toBe(0);
+    expect(status.details.summary.lastStatus).toBe("baseline");
+    expect(text).toContain("Iterations: 0/3");
+    expect(text).toContain("#2 pending metric=100: [pending] pending experiment");
+    expect(text).not.toContain("#2 discard");
+    // The in-flight run must not displace the baseline as the best known state.
+    expect(status.details.summary.best).toBe(100);
+    expect(status.details.summary.bestRun).toBe(1);
+  });
+
+  it("a pending run does not reach the iteration cap display", async () => {
+    await initSession({ maxIterations: 1 });
+    await writeFile(join(cwd, "code.txt"), "uncommitted experiment\n");
+    await executeTool({ action: "run", description: "pending experiment" });
+
+    const status = await executeTool({ action: "status" });
+    expect(contentText(status)).toContain("Iterations: 0/1");
+    expect(mockCtx.ui.setStatus).toHaveBeenLastCalledWith(
+      "autoresearch",
+      expect.stringContaining("it 0/1"),
+    );
+  });
+
   describe("widget", () => {
     function renderLastWidget(width = 160): string[] {
       const lastCall = mockCtx.ui.setWidget.mock.calls.at(-1) as unknown[];
@@ -1453,6 +1485,19 @@ describe("autoresearch-extension", () => {
       expect(text).toContain("it 1");
       expect(text).toContain("best 90");
       expect(text).toContain("run 2 keep: faster algorithm");
+    });
+
+    it("shows an in-flight run as pending under the logged iteration count", async () => {
+      await initSession({ maxIterations: 2 });
+      await writeFile(join(cwd, "code.txt"), "uncommitted experiment\n");
+      await executeTool({ action: "run", description: "pending experiment" });
+      await executeTool({ action: "status" });
+
+      const text = renderLastWidget().join("\n");
+      expect(text).toContain("it 0/2");
+      expect(text).toContain("best 100");
+      expect(text).toContain("run 2 pending: [pending] pending experiment");
+      expect(text).not.toContain("run 2 discard");
     });
 
     it("clears the widget when the campaign stops but keeps the footer fallback", async () => {
@@ -1602,6 +1647,36 @@ describe("autoresearch-units", () => {
     expect(spread ?? 0).toBeGreaterThan(0);
   });
 
+  it("buildSummary keeps a pending run out of iterations, best, spread, and lastStatus", () => {
+    const config = {
+      objective: "Make the code faster",
+      metric: "time",
+      direction: "lower" as const,
+      measure: "cat metric.txt",
+      createdAt: 1,
+    };
+    const logged: RunEntry[] = [
+      { run: 1, at: 1, status: "baseline", description: "b", metric: 100 },
+      { run: 2, at: 2, status: "keep", description: "k", metric: 90 },
+      { run: 3, at: 3, status: "keep", description: "k2", metric: 95 },
+    ];
+    const pending: RunEntry = {
+      run: 4,
+      at: 4,
+      status: "pending",
+      description: "[pending] pending experiment",
+      metric: 10,
+    };
+
+    const summary = buildSummary(config, [...logged, pending]);
+
+    expect(summary.iterations).toBe(2);
+    expect(summary.best).toBe(90);
+    expect(summary.bestRun).toBe(2);
+    expect(summary.lastStatus).toBe("keep");
+    expect(summary.spread).toBe(spreadScore(logged, "lower"));
+  });
+
   it("iterationCount counts attempts: keep, discard, checks_failed", () => {
     const entries: RunEntry[] = [
       { run: 1, at: 1, status: "baseline", description: "b" },
@@ -1616,6 +1691,15 @@ describe("autoresearch-units", () => {
   it("iterationCount is zero before the first attempt", () => {
     expect(iterationCount([])).toBe(0);
     expect(iterationCount([{ run: 1, at: 1, status: "baseline", description: "b" }])).toBe(0);
+  });
+
+  it("iterationCount does not count an in-flight run", () => {
+    expect(
+      iterationCount([
+        { run: 1, at: 1, status: "baseline", description: "b", metric: 100 },
+        { run: 2, at: 2, status: "pending", description: "[pending] p", metric: 90 },
+      ]),
+    ).toBe(0);
   });
 
   it("spread score uses baseline plus kept runs only", () => {

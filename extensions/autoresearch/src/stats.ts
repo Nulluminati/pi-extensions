@@ -10,7 +10,9 @@ import type { RunEntry } from "./types.ts";
 /**
  * Logged experiment attempts that the `maxIterations` cap bounds: keeps,
  * discards, and checks-failed runs. The baseline starts the campaign and
- * `invalid` records a failed baseline parse; neither is an attempt.
+ * `invalid` records a failed baseline parse; neither is an attempt. A
+ * `pending` run is still in flight and has no result yet, so it is not an
+ * attempt either.
  */
 export function iterationCount(entries: RunEntry[]): number {
   return entries.filter(
@@ -22,7 +24,9 @@ export function bestEntry(
   entries: RunEntry[],
   direction: "lower" | "higher",
 ): RunEntry | undefined {
-  const measured = entries.filter((e) => e.metric !== undefined && e.status !== "invalid");
+  const measured = entries.filter(
+    (e) => e.metric !== undefined && e.status !== "invalid" && e.status !== "pending",
+  );
   if (measured.length === 0) return undefined;
   return measured.reduce((best, e) => {
     if (best.metric === undefined || e.metric === undefined) return best;
@@ -56,9 +60,14 @@ export function spreadScore(
   direction: "lower" | "higher",
 ): number | undefined {
   // Kept runs and the baseline only: discarded runs were reverted and are not
-  // in the working tree, so they would skew both the best and the spread.
+  // in the working tree, and a pending run has no result yet, so both would
+  // skew the best and the spread.
   const kept = entries.filter(
-    (e) => e.metric !== undefined && e.status !== "invalid" && e.status !== "discard",
+    (e) =>
+      e.metric !== undefined &&
+      e.status !== "invalid" &&
+      e.status !== "discard" &&
+      e.status !== "pending",
   );
   const measured = kept.map((e) => e.metric as number);
   if (measured.length < 3) return undefined;

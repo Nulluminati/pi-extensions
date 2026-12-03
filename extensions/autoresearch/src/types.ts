@@ -75,7 +75,10 @@ export interface AutoConfig {
   createdAt: number;
 }
 
-export type RunStatus = "baseline" | "keep" | "discard" | "checks_failed" | "invalid";
+/** Status of a run shown in the UI. `pending` marks an in-flight measurement
+ *  between `run` and `log`: it is never written to log.jsonl, so statistics
+ *  and the iteration cap ignore it. */
+export type RunStatus = "baseline" | "keep" | "discard" | "checks_failed" | "invalid" | "pending";
 
 export interface RunEntry {
   run: number;
@@ -100,6 +103,8 @@ export interface AutoSummary {
   baseline?: number;
   best?: number;
   bestRun?: number;
+  /** Status of the last logged run. An in-flight (`pending`) run is not a
+   *  logged run and never appears here. */
   lastStatus?: RunStatus;
   /** Descriptive spread score (see stats.ts): |best - baseline| relative to
    *  observed run-to-run variation. Not a confidence measure. */

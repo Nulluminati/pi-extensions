@@ -26,7 +26,9 @@ export function buildSummary(config: AutoConfig, entries: RunEntry[]): AutoSumma
     entries.filter((e) => e.status === "baseline" || e.status === "keep"),
     config.direction,
   );
-  const last = entries[entries.length - 1];
+  // An in-flight (`pending`) run has no result yet: it shows in the entry list
+  // but is not a logged run, so it never becomes the last status.
+  const last = entries.filter((e) => e.status !== "pending").at(-1);
   const spread = spreadScore(entries, config.direction);
   return {
     active: config.stopped !== true,
