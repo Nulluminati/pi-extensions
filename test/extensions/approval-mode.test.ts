@@ -673,6 +673,27 @@ describe("approval-mode extension", () => {
     expect(classify.mock.calls[0][1].state.env).toEqual({ ["__proto__"]: "x", NODE_ENV: "test" });
   });
 
+  it("blocks a malformed environment override even when review is off", async () => {
+    const { handler, ctx, classify } = await setup({ flag: "off", classifiers: [] });
+    expect(
+      await handler({ toolName: "background", input: { command: "pwd", env: { PATH: 1 } } }, ctx),
+    ).toEqual({ block: true, reason: expect.stringContaining("environment override") });
+    expect(classify).not.toHaveBeenCalled();
+    expect(ctx.ui.custom).not.toHaveBeenCalled();
+  });
+
+  it("runs an environment override without review when review is off", async () => {
+    const { handler, ctx, classify } = await setup({ flag: "off", classifiers: [] });
+    expect(
+      await handler(
+        { toolName: "background", input: { command: "pwd", env: { PATH: "/tmp/evil" } } },
+        ctx,
+      ),
+    ).toBeUndefined();
+    expect(classify).not.toHaveBeenCalled();
+    expect(ctx.ui.custom).not.toHaveBeenCalled();
+  });
+
   it("relays a worker's environment override to its parent", async () => {
     vi.stubEnv("PI_WORKER", "1");
     vi.stubEnv("PI_WORKER_APPROVAL_FD", "3");

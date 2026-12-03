@@ -275,7 +275,7 @@ function isKnownSafeHerdboard(command: string, home: string): boolean {
  * helper paths, herdboard configuration, and dynamic loaders.
  */
 const EXECUTION_ENV_KEY =
-  /^(?:PATH|HOME|XDG_CONFIG_HOME|BASH_ENV|BASHOPTS|SHELLOPTS|PS4|PROMPT_COMMAND|IFS|ENV|NODE_OPTIONS|PYTHONPATH|PYTHONHOME|PYTHONSTARTUP|PERL5OPT|PERL5LIB|RUBYOPT|BASH_FUNC_[^=]*|HERDBOARD_[A-Z0-9_]*|GIT_[A-Z0-9_]*|LD_[A-Z0-9_]*|DYLD_[A-Z0-9_]*)$/;
+  /^(?:PATH|NODE_PATH|HOME|XDG_CONFIG_HOME|BASH_ENV|BASHOPTS|SHELLOPTS|PS4|PROMPT_COMMAND|IFS|ENV|NODE_OPTIONS|JAVA_[A-Z0-9_]*|_JAVA_OPTIONS|JDK_JAVA_OPTIONS|PYTHONPATH|PYTHONHOME|PYTHONSTARTUP|PERL5OPT|PERL5LIB|RUBYOPT|BASH_FUNC_[^=]*|HERDBOARD_[A-Z0-9_]*|GIT_[A-Z0-9_]*|LD_[A-Z0-9_]*|DYLD_[A-Z0-9_]*)$/;
 
 /** True when the override can change what the command runs, not only what it prints. */
 export function envChangesExecution(env: Record<string, string>): boolean {

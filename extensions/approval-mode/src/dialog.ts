@@ -51,10 +51,15 @@ function visibleCommand(command: string): string {
   return visible;
 }
 
+/** Escape the characters that would end a `KEY=value` line or forge another pair line. */
+function escapeEnvironmentText(text: string): string {
+  return text.replace(/\r/g, "\\x0d").replace(/\n/g, "\\x0a").replace(/\t/g, "\\x09");
+}
+
 /** One line per variable. Control characters are escaped so a value cannot redraw the dialog. */
 function formatEnvironment(env: Record<string, string>): string {
   return Object.entries(env)
-    .map(([key, value]) => visibleCommand(`${key}=${value}`))
+    .map(([key, value]) => escapeEnvironmentText(visibleCommand(`${key}=${value}`)))
     .join("\n");
 }
 

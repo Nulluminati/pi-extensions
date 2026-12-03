@@ -10,13 +10,15 @@ Hard denies include raw-device writes and formatting, broad recursive deletion o
 
 ## Environment overrides
 
-The `background` tool accepts an `env` object. Approval Mode merges nothing itself, but it reviews the override, because the environment decides what the command runs. Jev receives the command, the directory, and the override. The dialog shows the override in a labelled **Environment override** block, and approval stays unavailable until the last line is visible.
+The `background` tool accepts an `env` object. Approval Mode merges nothing itself, but it reviews the override, because the environment decides what the command runs. Jev receives the command, the directory, and the override. The dialog shows the override in an `Environment override:` block, and approval stays unavailable until the last line is visible.
 
-Some keys change what runs even when the command text stays the same: `PATH`, `HOME`, `XDG_CONFIG_HOME`, `BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`, `PS4`, `PROMPT_COMMAND`, `IFS`, `NODE_OPTIONS`, `PYTHONPATH`, `PYTHONHOME`, `PYTHONSTARTUP`, `PERL5OPT`, `PERL5LIB`, `RUBYOPT`, and every `BASH_FUNC_*`, `HERDBOARD_*`, `GIT_*`, `LD_*`, and `DYLD_*` key. A call that sets one of them requires confirmation even when Jev reports low risk. Other keys reach Jev with the command, and a low-risk judgment can run them without a dialog.
+Some keys change what runs even when the command text stays the same: `PATH`, `NODE_PATH`, `HOME`, `XDG_CONFIG_HOME`, `BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`, `PS4`, `PROMPT_COMMAND`, `IFS`, `NODE_OPTIONS`, `_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS`, `PYTHONPATH`, `PYTHONHOME`, `PYTHONSTARTUP`, `PERL5OPT`, `PERL5LIB`, `RUBYOPT`, and every `JAVA_*`, `BASH_FUNC_*`, `HERDBOARD_*`, `GIT_*`, `LD_*`, and `DYLD_*` key. A call that sets one of them requires confirmation even when Jev reports low risk. Other keys reach Jev with the command, and a low-risk judgment can run them without a dialog.
 
-An override with a non-string value, an empty key, or a key that contains `=` or NUL blocks without review. The same happens to an override with a credential-shaped value such as `API_TOKEN=...`, because Jev cannot judge redacted text, and to an override larger than 4000 characters. Workers send the override to the parent dialog, so the parent approves the environment it will run.
+Line breaks and tabs in a key or value appear as `\x0a`, `\x0d`, and `\x09`, so a value can never pose as a second variable line.
 
-Use `/approval-mode off` to skip Jev review for this session and its workers. Changes affect running workers before their next reviewed command. Hard denies, read-only restrictions, and filesystem sandbox limits remain active. The input bar shows **Approval Mode off** while Jev review is disabled. `/approval-mode on` restores review for the parent and workers. Workers cannot change the mode themselves.
+An override with a non-string value, an empty key, or a key that contains `=` or NUL blocks, even while review is off. An override that is larger than 4000 characters, or that has a credential-shaped value such as `API_TOKEN=...`, blocks while review is on, because Jev cannot judge redacted text. Workers send the override to the parent dialog, so the parent approves the environment it will run.
+
+Use `/approval-mode off` to skip Jev review for this session and its workers. Changes affect running workers before their next reviewed command. Hard denies, read-only restrictions, and filesystem sandbox limits remain active. A malformed environment override also blocks, because the gate cannot read the environment the child would run. The input bar shows **Approval Mode off** while Jev review is disabled. `/approval-mode on` restores review for the parent and workers. Workers cannot change the mode themselves.
 
 ## Herdboard commands
 

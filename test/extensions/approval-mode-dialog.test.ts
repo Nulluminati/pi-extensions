@@ -80,6 +80,19 @@ describe("Approval Mode confirmation dialog", () => {
     expect(done).toHaveBeenCalledWith("Approve once");
   });
 
+  it("escapes line breaks and tabs so a value cannot forge another variable line", () => {
+    const { component } = setup("npm test", {
+      FOO: "evil\nPATH=/usr/bin",
+      BAR: "a\rb\tc",
+    });
+    const lines = component.render(100);
+    const text = lines.join("\n");
+    const forged = lines.filter((line) => line.includes("PATH="));
+    expect(forged).toHaveLength(1);
+    expect(forged[0]).toContain("FOO=evil\\x0aPATH=/usr/bin");
+    expect(text).toContain("BAR=a\\x0db\\x09c");
+  });
+
   it("blocks on escape without requiring command review", () => {
     const { component, done } = setup(Array.from({ length: 13 }, (_, i) => `step ${i}`).join("\n"));
     component.render(70);
