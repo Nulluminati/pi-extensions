@@ -734,6 +734,132 @@ describe("todos-extension", () => {
       await pending;
     });
 
+    it("/todos panel caps a long list to the overlay height on a short terminal", async () => {
+      const mockPi = createMockPi();
+      const mockCtx = createMockCommandContext();
+      await todosExtension(mockPi);
+      const tool = getTool(mockPi);
+      await tool.execute(
+        "call-1",
+        { action: "add", items: Array.from({ length: 40 }, (_, i) => `item ${i + 1}`) },
+        undefined,
+        undefined,
+        mockCtx,
+      );
+
+      // biome-ignore lint/suspicious/noExplicitAny: test mock
+      let component: any;
+      mockCtx.ui.custom = mockFn(
+        // biome-ignore lint/suspicious/noExplicitAny: test mock
+        (factory: any) =>
+          new Promise<void>((resolve) => {
+            component = factory(
+              fakeTui({ terminal: { rows: 24 } }),
+              mockCtx.ui.theme,
+              NULL_KEYBINDINGS,
+              resolve,
+            );
+          }),
+      );
+
+      const pending = getCommandHandler(mockPi, "todos")("", mockCtx);
+
+      const lines = component.render(80);
+      const text = lines.join("\n");
+      // 24-row terminal: the overlay keeps floor(24 * 0.8) = 19 lines, so the
+      // panel must fit inside that and keep the frame closed.
+      expect(lines.length).toBeLessThanOrEqual(19);
+      expect(lines[0]).toContain("╭");
+      expect(lines[lines.length - 1]).toContain("╰");
+      expect(text).toContain("0/40 done");
+      expect(text).toContain("1. ☐ item 1");
+      expect(text).toContain("↓ 28 more");
+      expect(text).not.toContain("13. ☐ item 13");
+      expect(text).not.toContain("item 40");
+      expect(text).toContain("c: clear done");
+
+      component.handleInput("\r");
+      await pending;
+    });
+
+    it("/todos panel keeps the full list visible while it fits the height budget", async () => {
+      const mockPi = createMockPi();
+      const mockCtx = createMockCommandContext();
+      await todosExtension(mockPi);
+      const tool = getTool(mockPi);
+      // 13 items + blank + hints = 15 body rows: exactly the budget that a
+      // 24-row terminal leaves under its 19-line overlay cap.
+      await tool.execute(
+        "call-1",
+        { action: "add", items: Array.from({ length: 13 }, (_, i) => `item ${i + 1}`) },
+        undefined,
+        undefined,
+        mockCtx,
+      );
+
+      // biome-ignore lint/suspicious/noExplicitAny: test mock
+      let component: any;
+      mockCtx.ui.custom = mockFn(
+        // biome-ignore lint/suspicious/noExplicitAny: test mock
+        (factory: any) =>
+          new Promise<void>((resolve) => {
+            component = factory(
+              fakeTui({ terminal: { rows: 24 } }),
+              mockCtx.ui.theme,
+              NULL_KEYBINDINGS,
+              resolve,
+            );
+          }),
+      );
+
+      const pending = getCommandHandler(mockPi, "todos")("", mockCtx);
+
+      const lines = component.render(80);
+      const text = lines.join("\n");
+      expect(lines.length).toBeLessThanOrEqual(19);
+      expect(lines[lines.length - 1]).toContain("╰");
+      expect(text).toContain("13. ☐ item 13");
+      expect(text).toContain("c: clear done");
+      expect(text).not.toContain("more");
+
+      component.handleInput("\r");
+      await pending;
+    });
+
+    it("/todos panel renders the full list when the terminal size is unknown", async () => {
+      const mockPi = createMockPi();
+      const mockCtx = createMockCommandContext();
+      await todosExtension(mockPi);
+      const tool = getTool(mockPi);
+      await tool.execute(
+        "call-1",
+        { action: "add", items: Array.from({ length: 40 }, (_, i) => `item ${i + 1}`) },
+        undefined,
+        undefined,
+        mockCtx,
+      );
+
+      // biome-ignore lint/suspicious/noExplicitAny: test mock
+      let component: any;
+      mockCtx.ui.custom = mockFn(
+        // biome-ignore lint/suspicious/noExplicitAny: test mock
+        (factory: any) =>
+          new Promise<void>((resolve) => {
+            component = factory(fakeTui(), mockCtx.ui.theme, NULL_KEYBINDINGS, resolve);
+          }),
+      );
+
+      const pending = getCommandHandler(mockPi, "todos")("", mockCtx);
+
+      const text = component.render(80).join("\n");
+      expect(text).toContain("40. ☐ item 40");
+      expect(text).toContain("c: clear done");
+      expect(text).not.toContain("more");
+
+      component.handleInput("\r");
+      await pending;
+    });
+
     it("/todos panel `c` removes completed items and re-renders live", async () => {
       const mockPi = createMockPi();
       const mockCtx = createMockCommandContext();

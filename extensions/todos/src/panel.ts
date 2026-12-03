@@ -14,18 +14,48 @@ import { buildProgressLabel, itemLine, type WidgetTheme } from "./widget.ts";
 const PANEL_TITLE = "Todos";
 const EMPTY_LINE = "No items yet.";
 
-function buildPanelLines(theme: WidgetTheme, items: TodoItem[]): string[] {
+/** The overlay caps the panel at this fraction of the terminal height. */
+const MAX_HEIGHT_FRACTION = 0.8;
+/**
+ * Frame rows outside the body: top border + bottom border.
+ */
+const FRAME_BORDER_ROWS = 2;
+/**
+ * Frame padding rows: 1 above the body + 1 below.
+ */
+const FRAME_PADDING_ROWS = 2;
+
+/**
+ * Body rows that fit the overlay's maxHeight (80% of terminal rows), minus
+ * the frame's border and padding rows, so the bottom border and key hints
+ * are never clipped. pi-tui slices overlays from the top when they exceed
+ * maxHeight, so the body must be budgeted here rather than trusted to fit.
+ */
+function bodyRowBudget(rows: number): number {
+  const budget = Math.max(6, Math.floor(rows * MAX_HEIGHT_FRACTION));
+  return Math.max(1, budget - (FRAME_BORDER_ROWS + FRAME_PADDING_ROWS));
+}
+
+function buildPanelLines(theme: WidgetTheme, items: TodoItem[], bodyBudget?: number): string[] {
   if (items.length === 0) return [theme.fg("dim", EMPTY_LINE)];
-  const lines = items.map((item, index) => itemLine(theme, item, `${index + 1}. `));
-  lines.push("");
-  lines.push(
-    formatStyledKeyHints(theme, [
-      ["esc", "close"],
-      ["enter", "close"],
-      ["c", "clear done"],
-    ]),
-  );
-  return lines;
+  const hints = formatStyledKeyHints(theme, [
+    ["esc", "close"],
+    ["enter", "close"],
+    ["c", "clear done"],
+  ]);
+  const itemLines = items.map((item, index) => itemLine(theme, item, `${index + 1}. `));
+  if (bodyBudget === undefined || itemLines.length + 2 <= bodyBudget) {
+    return [...itemLines, "", hints];
+  }
+  // Window that leaves room for the indicator, the blank row and the hints,
+  // so the list collapses instead of pushing the hints past the overlay cap.
+  const visibleCount = Math.max(1, bodyBudget - 3);
+  return [
+    ...itemLines.slice(0, visibleCount),
+    theme.fg("dim", `↓ ${items.length - visibleCount} more`),
+    "",
+    hints,
+  ];
 }
 
 /** Opens the todos panel overlay. Resolves when the user closes it. */
@@ -37,7 +67,9 @@ export function showTodosPanel(pi: ExtensionAPI, ctx: ExtensionCommandContext): 
           const items = getTodoItems(pi);
           const options: ModalFrameOptions = { title: PANEL_TITLE };
           if (items.length > 0) options.titleRight = buildProgressLabel(items);
-          return renderModalFrame(theme, width, buildPanelLines(theme, items), options);
+          const rows = tui?.terminal?.rows ?? 0;
+          const bodyBudget = rows > 0 ? bodyRowBudget(rows) : undefined;
+          return renderModalFrame(theme, width, buildPanelLines(theme, items, bodyBudget), options);
         },
         invalidate() {},
         handleInput(data: string) {
