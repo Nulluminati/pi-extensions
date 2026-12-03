@@ -43,8 +43,13 @@ function isValidItem(value: unknown): value is TodoItem {
   );
 }
 
+/**
+ * Appends a snapshot of the list as a session entry. The entry keeps the data
+ * object by reference, so persist a copy; a later change to the store must
+ * never rewrite a snapshot that is already in the session.
+ */
 function persist(pi: ExtensionAPI, items: TodoItem[]): void {
-  pi.appendEntry(TODOS_ENTRY_TYPE, { items });
+  pi.appendEntry(TODOS_ENTRY_TYPE, { items: items.map((item) => ({ ...item })) });
 }
 
 function publish(pi: ExtensionAPI, items: TodoItem[]): void {
@@ -88,19 +93,20 @@ export function addTodoItems(pi: ExtensionAPI, texts: string[]): number {
  */
 export function markTodoItems(pi: ExtensionAPI, indices: number[], completed: boolean): number {
   const store = getStore(pi);
-  let matched = 0;
+  const targets = new Set<number>();
   for (const index of indices) {
     const item = store.items[index - 1];
-    if (item && item.completed !== completed) {
-      item.completed = completed;
-      matched++;
-    }
+    if (item && item.completed !== completed) targets.add(index - 1);
   }
-  if (matched > 0) {
-    persist(pi, store.items);
-    publish(pi, store.items);
-  }
-  return matched;
+  if (targets.size === 0) return 0;
+  // Replace the changed items instead of editing them. A persisted snapshot
+  // shares item objects with the store, so in-place edits would rewrite it.
+  store.items = store.items.map((item, position) =>
+    targets.has(position) ? { ...item, completed } : item,
+  );
+  persist(pi, store.items);
+  publish(pi, store.items);
+  return targets.size;
 }
 
 /** Clears the list. */

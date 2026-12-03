@@ -1,4 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   addTodoItems,
   clearTodoItems,
@@ -7,6 +11,7 @@ import {
   reconstructTodos,
   removeCompletedTodoItems,
   setTodoItems,
+  TODOS_ENTRY_TYPE,
 } from "../../lib/todos.ts";
 import { createMockPi } from "../mocks/pi-mocks.ts";
 
@@ -162,5 +167,103 @@ describe("todos store", () => {
     setTodoItems(mockPi, ["one"]);
     reconstructTodos(mockPi, [{ type: "message", message: { role: "user", content: "hi" } }]);
     expect(getTodoItems(mockPi)).toEqual([]);
+  });
+});
+
+/**
+ * The store persists through pi.appendEntry, which hands the data to
+ * SessionManager.appendCustomEntry. That method keeps the data object by
+ * reference, so a snapshot stays correct only if the store never mutates an
+ * object graph that it has already persisted.
+ */
+describe("todos store persisted through the real SessionManager", () => {
+  let scratchDir: string;
+  let sessionManager: SessionManager;
+  let mockPi: ReturnType<typeof createMockPi>;
+
+  beforeEach(async () => {
+    vi.resetAllMocks();
+    scratchDir = await mkdtemp(join(tmpdir(), "pi-todos-snapshots-"));
+    sessionManager = SessionManager.create(scratchDir, scratchDir);
+    // A session file is written only after the first user message.
+    sessionManager.appendMessage({ role: "user", content: "plan the work", timestamp: 0 });
+    mockPi = createMockPi();
+    mockPi.appendEntry = vi.fn((customType: string, data?: unknown) => {
+      sessionManager.appendCustomEntry(customType, data);
+    });
+  });
+
+  afterEach(async () => {
+    await rm(scratchDir, { recursive: true, force: true });
+  });
+
+  function todoSnapshots(): unknown[] {
+    return sessionManager
+      .getEntries()
+      .filter((entry) => entry.type === "custom" && entry.customType === TODOS_ENTRY_TYPE)
+      .map((entry) => (entry as { data?: { items?: unknown } }).data?.items);
+  }
+
+  const openPair = [
+    { text: "a", completed: false },
+    { text: "b", completed: false },
+  ];
+
+  it("keeps an appended snapshot unchanged when later items are added", () => {
+    addTodoItems(mockPi, ["a"]);
+    addTodoItems(mockPi, ["b"]);
+
+    expect(todoSnapshots()).toEqual([[{ text: "a", completed: false }], openPair]);
+  });
+
+  it("keeps an appended snapshot unchanged when an item is marked complete", () => {
+    addTodoItems(mockPi, ["a", "b"]);
+    markTodoItems(mockPi, [1], true);
+
+    expect(todoSnapshots()).toEqual([openPair, [{ text: "a", completed: true }, openPair[1]]]);
+  });
+
+  it("restores the snapshot at the session-tree leaf, not the newest list", () => {
+    addTodoItems(mockPi, ["a", "b"]);
+    const afterAddId = sessionManager.getLeafId();
+    if (!afterAddId) throw new Error("add did not persist a snapshot");
+    markTodoItems(mockPi, [1], true);
+
+    // Tree navigation moves the leaf back to the snapshot taken right after add.
+    sessionManager.branch(afterAddId);
+
+    expect(reconstructTodos(mockPi, sessionManager.getBranch())).toEqual(openPair);
+    expect(getTodoItems(mockPi)).toEqual(openPair);
+  });
+
+  it("writes the snapshot of the fork point into the branched session file", async () => {
+    addTodoItems(mockPi, ["a", "b"]);
+    const afterAddId = sessionManager.getLeafId();
+    if (!afterAddId) throw new Error("add did not persist a snapshot");
+    markTodoItems(mockPi, [1], true);
+
+    const forkedPath = sessionManager.createBranchedSession(afterAddId);
+    if (!forkedPath) throw new Error("session did not create a branched file");
+
+    const forkedSnapshots = (await readFile(forkedPath, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { type?: string; customType?: string; data?: unknown })
+      .filter((entry) => entry.type === "custom" && entry.customType === TODOS_ENTRY_TYPE)
+      .map((entry) => (entry.data as { items?: unknown }).items);
+
+    expect(forkedSnapshots).toEqual([openPair]);
+  });
+
+  it("reconstructTodos returns a copy, so later edits do not rewrite branch entries", () => {
+    addTodoItems(mockPi, ["a"]);
+    const restored = reconstructTodos(mockPi, sessionManager.getBranch());
+    markTodoItems(mockPi, [1], true);
+
+    expect(restored).toEqual([{ text: "a", completed: false }]);
+    expect(todoSnapshots()).toEqual([
+      [{ text: "a", completed: false }],
+      [{ text: "a", completed: true }],
+    ]);
   });
 });
