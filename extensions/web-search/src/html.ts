@@ -1,6 +1,10 @@
 // --- HTML-to-text extraction ---
 
-import { BINARY_CONTENT_TYPE_PREFIXES } from "./constants.ts";
+import {
+  TEXT_CONTENT_TYPE_PREFIX,
+  TEXT_CONTENT_TYPE_SUFFIXES,
+  TEXT_CONTENT_TYPES,
+} from "./constants.ts";
 import { stripControlCharacters } from "./sanitize.ts";
 
 export const BLOCK_CLOSER_REGEX =
@@ -240,8 +244,21 @@ export function isHtmlContentType(contentType: string): boolean {
   return contentType.includes("text/html");
 }
 
+// Content-type parameters (charset and so on) do not change the media type. A
+// missing Content-Type header stays allowed: nothing declares the body binary,
+// and the charset helpers already treat "" as text.
+export function isTextContentType(contentType: string): boolean {
+  const mediaType = (contentType.split(";")[0] ?? "").trim().toLowerCase();
+  if (mediaType === "") return true;
+  return (
+    mediaType.startsWith(TEXT_CONTENT_TYPE_PREFIX) ||
+    TEXT_CONTENT_TYPES.includes(mediaType) ||
+    TEXT_CONTENT_TYPE_SUFFIXES.some((suffix) => mediaType.endsWith(suffix))
+  );
+}
+
 export function assertTextContentType(contentType: string): void {
-  if (BINARY_CONTENT_TYPE_PREFIXES.some((prefix) => contentType.includes(prefix))) {
+  if (!isTextContentType(contentType)) {
     throw new Error(
       `Unsupported content type: ${contentType}. web_fetch supports text pages only.`,
     );

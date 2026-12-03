@@ -25,7 +25,14 @@ export const USER_AGENT = "Mozilla/5.0 (compatible; pi-web-search/1.0)";
 export const FETCH_ACCEPT_HEADER =
   "text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.5";
 
-export const BINARY_CONTENT_TYPE_PREFIXES = ["image/", "video/", "audio/"];
+// web_fetch reads every body as text, so it accepts only text media types:
+// everything under text/, JSON, XML, and JavaScript. Everything else (PDF, zip,
+// fonts, wasm, octet-stream) is binary and rejected.
+export const TEXT_CONTENT_TYPE_PREFIX = "text/";
+
+export const TEXT_CONTENT_TYPES = ["application/json", "application/xml", "application/javascript"];
+
+export const TEXT_CONTENT_TYPE_SUFFIXES = ["+json", "+xml"];
 
 // Cap each Synthetic result's text excerpt so a single verbose page does not
 // dominate the formatted output. Brave descriptions are already short.

@@ -1851,6 +1851,78 @@ describe("web-search-extension", () => {
       expect(result.content[0].text).toContain("Unsupported content type");
     });
 
+    it("rejects a PDF payload served as application/pdf", async () => {
+      mockFetch.mockResolvedValue(
+        fetchResponseFromBytes(new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x00, 0xff, 0xfe, 0x00]), {
+          contentType: "application/pdf",
+        }),
+      );
+
+      const mockPi = createMockPi();
+      await webSearchExtension(mockPi);
+      const tool = getRegisteredTool(mockPi, "web_fetch");
+      const result = await tool.execute(
+        "id-1",
+        { url: "https://example.com/doc.pdf" },
+        undefined,
+        undefined,
+        {},
+      );
+
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toBe(
+        "Error: Unsupported content type: application/pdf. web_fetch supports text pages only.",
+      );
+    });
+
+    it.each(["application/pdf", "application/octet-stream", "application/zip", "font/woff2"])(
+      "rejects %s as a binary content type",
+      async (contentType) => {
+        mockFetch.mockResolvedValue(fetchResponse("binary data", { contentType }));
+
+        const mockPi = createMockPi();
+        await webSearchExtension(mockPi);
+        const tool = getRegisteredTool(mockPi, "web_fetch");
+        const result = await tool.execute(
+          "id-1",
+          { url: "https://example.com/blob" },
+          undefined,
+          undefined,
+          {},
+        );
+
+        expect(result.isError).toBe(true);
+        expect(result.content[0].text).toBe(
+          `Error: Unsupported content type: ${contentType}. web_fetch supports text pages only.`,
+        );
+      },
+    );
+
+    it.each([
+      "application/json",
+      "application/xml",
+      "application/xhtml+xml",
+      "application/ld+json",
+      "application/rss+xml",
+      "application/javascript",
+    ])("returns %s bodies as text", async (contentType) => {
+      mockFetch.mockResolvedValue(fetchResponse("page text", { contentType }));
+
+      const mockPi = createMockPi();
+      await webSearchExtension(mockPi);
+      const tool = getRegisteredTool(mockPi, "web_fetch");
+      const result = await tool.execute(
+        "id-1",
+        { url: "https://example.com/data" },
+        undefined,
+        undefined,
+        {},
+      );
+
+      expect(result.isError).toBeUndefined();
+      expect(result.content[0].text).toContain("page text");
+    });
+
     it("handles HTTP errors", async () => {
       mockFetch.mockResolvedValue(
         fetchResponse("Not Found", { ok: false, status: 404, statusText: "Not Found" }),
