@@ -280,6 +280,63 @@ describe("fixed-family fallback virtual models", () => {
     });
   });
 
+  describe("with an unwritable trace path", () => {
+    const unwritable = "/proc/does-not-exist/trace";
+    let reported: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(() => {
+      vi.stubEnv("PI_VIRTUAL_MODEL_TRACE", unwritable);
+      reported = vi.spyOn(console, "error").mockImplementation(() => {});
+    });
+    afterEach(() => reported.mockRestore());
+
+    it("still routes the fixed-family fallback", async () => {
+      const { route, pi } = await boot();
+      const result = await route();
+      expect(`${result.model.provider}/${result.model.id}`).toBe("zai/glm-5.3-flash");
+      expect(pi.appendEntry).toHaveBeenCalledWith(
+        "virtual-models-route",
+        expect.objectContaining({ dispatched: "zai/glm-5.3-flash", status: "routed" }),
+      );
+    });
+
+    it("still records the session loadout and provider usage", async () => {
+      const { pi, ctx } = await boot();
+      const usage = pi.on.mock.calls.find(([name]) => name === "provider_stream_event")?.[1];
+      const startup = pi.on.mock.calls.find(([name]) => name === "session_start")?.[1];
+      if (!usage || !startup) throw new Error("Missing measurement handler");
+      await startup({ type: "session_start", reason: "startup" }, ctx);
+      await usage(
+        {
+          type: "provider_stream_event",
+          provider: "zai",
+          api: "openai-completions",
+          model: "glm-5.3-flash",
+          data: { usage: { total_tokens: 10 } },
+        },
+        ctx,
+      );
+      expect(pi.appendEntry).toHaveBeenCalledWith(
+        "virtual-models-loadout",
+        expect.objectContaining({ role: "main" }),
+      );
+      expect(pi.appendEntry).toHaveBeenCalledWith(
+        "virtual-models-provider_usage",
+        expect.objectContaining({ model: "glm-5.3-flash", usage: { total_tokens: 10 } }),
+      );
+    });
+
+    it("reports the write failure once for the whole process", async () => {
+      const { route, pi, ctx } = await boot();
+      await route();
+      const startup = pi.on.mock.calls.find(([name]) => name === "session_start")?.[1];
+      if (!startup) throw new Error("Missing startup handler");
+      await startup({ type: "session_start", reason: "startup" }, ctx);
+      expect(reported).toHaveBeenCalledTimes(1);
+      expect(reported.mock.calls[0]?.[0]).toMatch(/^\[virtual-models] trace write failed/);
+    });
+  });
+
   it("does not collect provider usage or loadouts without tracing or a virtual selection", async () => {
     const { pi, ctx } = await boot();
     ctx.model = undefined;

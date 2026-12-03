@@ -16,19 +16,30 @@ export default async function (pi: ExtensionAPI) {
   const role = process.env.PI_WORKER === "1" ? "worker" : "main";
   const trace = process.env.PI_VIRTUAL_MODEL_TRACE;
   let sequence = 0;
+  let traceFailureReported = false;
   const measuredRegistries = new WeakSet<object>();
+  // Trace writes are best effort: a failed instrument write must not change a route or classifier result.
+  async function writeTrace(type: string, entry: object) {
+    if (!trace) return;
+    try {
+      await appendFile(
+        `${trace}.${process.pid}.jsonl`,
+        `${JSON.stringify({ type, pid: process.pid, at: new Date().toISOString(), ...entry })}\n`,
+        { mode: 0o600 },
+      );
+    } catch (error) {
+      if (traceFailureReported) return;
+      traceFailureReported = true;
+      console.error(`[virtual-models] trace write failed: ${(error as Error).message}`);
+    }
+  }
   async function record(
     type: "route" | "loadout" | "classifier_start" | "classifier_end" | "provider_usage",
     entry: object,
   ) {
     const decision = { routeId: `${process.pid}/${++sequence}`, ...entry };
     pi.appendEntry(`virtual-models-${type}`, decision);
-    if (trace)
-      await appendFile(
-        `${trace}.${process.pid}.jsonl`,
-        `${JSON.stringify({ type, pid: process.pid, at: new Date().toISOString(), ...decision })}\n`,
-        { mode: 0o600 },
-      );
+    await writeTrace(type, decision);
     return decision.routeId;
   }
   pi.on("provider_stream_event", async (event) => {

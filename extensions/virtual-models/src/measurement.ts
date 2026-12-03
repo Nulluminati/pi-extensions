@@ -1,4 +1,5 @@
 /** Evaluator-only observation of registry classifiers, including approval checks outside the router. */
+import type { ClassifierResult } from "@earendil-works/pi-ai";
 import type { ModelRegistry } from "@earendil-works/pi-coding-agent";
 
 function recordValue(value: unknown): Record<string, unknown> {
@@ -53,22 +54,25 @@ export function installClassifierMeasurement(
   if (installed.has(registry)) return;
   installed.add(registry);
   const classify = registry.classify.bind(registry);
+  // Observation is best effort: a failed record must not change the classifier result or error.
+  async function observe(
+    type: "classifier_start" | "classifier_end",
+    entry: object,
+  ): Promise<string | undefined> {
+    try {
+      return await record(type, entry);
+    } catch {
+      return undefined;
+    }
+  }
   registry.classify = async (model, context, options) => {
     const started = performance.now();
-    const callId = await record("classifier_start", { provider: model.provider, model: model.id });
+    const callId = await observe("classifier_start", { provider: model.provider, model: model.id });
+    let result: ClassifierResult;
     try {
-      const result = await classify(model, context, options);
-      await record("classifier_end", {
-        callId,
-        provider: result.provider,
-        model: result.model,
-        stopReason: result.stopReason,
-        usage: result.usage ?? null,
-        latencyMs: performance.now() - started,
-      });
-      return result;
+      result = await classify(model, context, options);
     } catch (error) {
-      await record("classifier_end", {
+      await observe("classifier_end", {
         callId,
         provider: model.provider,
         model: model.id,
@@ -78,5 +82,14 @@ export function installClassifierMeasurement(
       });
       throw error;
     }
+    await observe("classifier_end", {
+      callId,
+      provider: result.provider,
+      model: result.model,
+      stopReason: result.stopReason,
+      usage: result.usage ?? null,
+      latencyMs: performance.now() - started,
+    });
+    return result;
   };
 }

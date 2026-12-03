@@ -195,6 +195,8 @@ The evaluator sets `PI_VIRTUAL_MODEL_TRACE` to a private output prefix.
 This enables per-process route, effective-tool, and classifier-call records.
 Classifier records observe registry calls, including approval checks, without copying their inputs or credentials.
 They do not change classifier results or retry options.
+A trace write failure does not change a route or classifier result.
+The extension reports the first failed write on stderr and continues without the trace file.
 Normal sessions without that variable do not install classifier measurement.
 
 Do not use the trace variable as a general session setting. It is an experiment instrument, not production telemetry.
