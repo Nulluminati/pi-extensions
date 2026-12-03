@@ -193,6 +193,7 @@ export default async function backgroundJobsExtension(pi: ExtensionAPI) {
     // Fresh session state: clear stale timers and rebuild the registry.
     for (const job of activeJobs(registry)) {
       if (job.timer) clearTimeout(job.timer);
+      if (job.deadlineTimer) clearTimeout(job.deadlineTimer);
     }
     registry.jobs.clear();
     registry.nextId = 1;

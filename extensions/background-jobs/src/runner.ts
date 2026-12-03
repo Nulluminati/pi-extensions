@@ -254,6 +254,10 @@ export async function cancelJob(registry: JobRegistry, job: Job): Promise<void> 
     clearTimeout(job.timer);
     job.timer = undefined;
   }
+  if (job.deadlineTimer) {
+    clearTimeout(job.deadlineTimer);
+    job.deadlineTimer = undefined;
+  }
   if (!job.child || !job.pid) {
     // monitor (no child process) — terminal immediately.
     job.status = "cancelled";

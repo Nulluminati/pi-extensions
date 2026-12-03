@@ -3,6 +3,9 @@
  * (or a deadline / broken-poll threshold fires), then wakes the agent.
  * Polls are scheduled recursively AFTER each poll completes, with an
  * in-flight guard, so they never overlap regardless of how long exec takes.
+ * The deadline is enforced by a single timer armed at start, so the timeout
+ * fires on time even when a poll is in flight or the next tick would land
+ * past it; each next poll is clamped to the remaining time.
  */
 
 import { appendBuffer, slugify } from "./format.ts";
@@ -81,6 +84,40 @@ export function startMonitor(options: StartMonitorOptions): Job {
     }
   };
 
+  const clearTimers = (): void => {
+    if (job.timer) {
+      clearTimeout(job.timer);
+      job.timer = undefined;
+    }
+    if (job.deadlineTimer) {
+      clearTimeout(job.deadlineTimer);
+      job.deadlineTimer = undefined;
+    }
+  };
+
+  const finalizeTimeout = (): void => {
+    clearTimers();
+    job.status = "timeout";
+    events.notify("warning", `monitor #${job.id} "${label}" timed out after ${timeoutSeconds}s`);
+    events.wake(
+      `[monitor #${job.id} "${label}" timed out after ${timeoutSeconds}s without satisfying ${satisfyOn}. Read the last poll with the jobs tool (action=tail, jobId=${job.id}).`,
+    );
+    finalizeJob(registry, job);
+    events.onChange();
+  };
+
+  // One-shot timeout authority: armed at start so the deadline fires on time
+  // even when a poll is in flight or overdue. An in-flight poll finishes
+  // later; the status guard in tick drops its result.
+  job.deadlineTimer = setTimeout(
+    () => {
+      clearTimers();
+      if (job.status !== "running") return; // satisfied/aborted/cancelled earlier
+      finalizeTimeout();
+    },
+    Math.max(0, (job.deadline ?? 0) - Date.now()),
+  );
+
   const tick = async (): Promise<void> => {
     if (job.status !== "running" || job.polling) return;
     job.polling = true;
@@ -113,6 +150,7 @@ export function startMonitor(options: StartMonitorOptions): Job {
       result.code === 127 && /(?:command )?not found/i.test(result.stderr ?? "");
     job.pollFailures = commandMissing ? (job.pollFailures ?? 0) + 1 : 0;
     if ((job.pollFailures ?? 0) >= MONITOR_POLL_FAIL_THRESHOLD) {
+      clearTimers();
       job.exitCode = result.code ?? undefined;
       job.status = "timeout";
       const hint =
@@ -127,6 +165,7 @@ export function startMonitor(options: StartMonitorOptions): Job {
     }
 
     if (evaluate(result.stdout ?? "", result.code)) {
+      clearTimers();
       job.exitCode = result.code ?? undefined;
       job.status = "satisfied";
       events.notify("info", `monitor #${job.id} "${label}" satisfied (${satisfyOn})`);
@@ -141,18 +180,17 @@ export function startMonitor(options: StartMonitorOptions): Job {
 
     if (Date.now() >= (job.deadline ?? 0)) {
       job.exitCode = result.code ?? undefined;
-      job.status = "timeout";
-      events.notify("warning", `monitor #${job.id} "${label}" timed out after ${timeoutSeconds}s`);
-      events.wake(
-        `[monitor #${job.id} "${label}" timed out after ${timeoutSeconds}s without satisfying ${satisfyOn}. Read the last poll with the jobs tool (action=tail, jobId=${job.id}).`,
-      );
-      finalizeJob(registry, job);
-      events.onChange();
+      finalizeTimeout();
       return;
     }
 
     // Schedule the NEXT poll only after this one finished -> no overlap.
-    job.timer = setTimeout(() => void tick(), intervalSeconds * 1000);
+    // Clamp to the remaining time so a poll never lands past the deadline;
+    // the deadline timer stays the timeout authority.
+    job.timer = setTimeout(
+      () => void tick(),
+      Math.min(intervalSeconds * 1000, (job.deadline ?? 0) - Date.now()),
+    );
   };
 
   // First tick immediately so short conditions resolve fast.

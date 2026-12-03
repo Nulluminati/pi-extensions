@@ -51,6 +51,8 @@ export interface Job {
   polling?: boolean | undefined;
   pollFailures?: number | undefined;
   timer?: ReturnType<typeof setTimeout> | undefined;
+  /** One-shot timer enforcing the monitor deadline independent of polls. */
+  deadlineTimer?: ReturnType<typeof setTimeout> | undefined;
 }
 
 /** Persisted projection of the registry, written via `pi.appendEntry`. */

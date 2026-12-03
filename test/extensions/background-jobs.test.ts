@@ -805,7 +805,149 @@ describe("background-jobs-extension", () => {
       expect(wakes).toHaveLength(1);
       expect(wakes[0]).toContain("timed out");
       expect(wakes[0]).not.toContain("aborted");
-      expect(mockPi.exec).toHaveBeenCalledTimes(5);
+      // 4 polls fit inside the 4s deadline (0..3s). The 5th would land at the
+      // deadline instant; the deadline timer wins that race. The counter
+      // reset still shows here: poll 4 alone never reaches the abort
+      // threshold, so the wake is a timeout, not an abort.
+      expect(mockPi.exec).toHaveBeenCalledTimes(4);
+    });
+
+    it("wakes at the deadline instead of one interval late", async () => {
+      // Card repro: timeout 1s with interval 4s used to wake at ~4s because
+      // the deadline was checked only after the next full-interval poll.
+      const mockPi = createMockPi();
+      const mockCtx = createMockCommandContext();
+      await backgroundJobsExtension(mockPi);
+      mockPi.exec.mockResolvedValue({
+        stdout: "",
+        stderr: "",
+        code: 0,
+        killed: false,
+        truncated: false,
+      });
+
+      await startMonitor(mockPi, mockCtx, {
+        command: "true",
+        satisfy_on: "stdout_matches",
+        pattern: "never",
+        interval_seconds: 4,
+        timeout_seconds: 1,
+      });
+      await vi.advanceTimersByTimeAsync(0); // first poll completes
+
+      await vi.advanceTimersByTimeAsync(1_000);
+
+      const wakes = wakeTexts(mockPi);
+      expect(wakes).toHaveLength(1);
+      expect(wakes[0]).toContain("timed out after 1s");
+      // No poll may run past the deadline.
+      expect(mockPi.exec).toHaveBeenCalledTimes(1);
+    });
+
+    it("times out on the deadline while a poll is still in flight", async () => {
+      const mockPi = createMockPi();
+      const mockCtx = createMockCommandContext();
+      await backgroundJobsExtension(mockPi);
+      let releasePoll: (result: {
+        stdout: string;
+        stderr: string;
+        code: number;
+        killed: boolean;
+        truncated: boolean;
+      }) => void = () => {};
+      mockPi.exec.mockImplementation(
+        () =>
+          new Promise<{
+            stdout: string;
+            stderr: string;
+            code: number;
+            killed: boolean;
+            truncated: boolean;
+          }>((resolve) => {
+            releasePoll = resolve;
+          }),
+      );
+
+      await startMonitor(mockPi, mockCtx, {
+        command: "slow-check",
+        satisfy_on: "exit_zero",
+        interval_seconds: 10,
+        timeout_seconds: 1,
+      });
+
+      // The first poll never resolved before the deadline passed.
+      await vi.advanceTimersByTimeAsync(1_000);
+      const wakes = wakeTexts(mockPi);
+      expect(wakes).toHaveLength(1);
+      expect(wakes[0]).toContain("timed out after 1s");
+
+      // The late poll result must not produce a second wake.
+      releasePoll({ stdout: "DONE", stderr: "", code: 0, killed: false, truncated: false });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(wakeTexts(mockPi)).toHaveLength(1);
+    });
+
+    it("clears the deadline timer when a monitor is cancelled", async () => {
+      const mockPi = createMockPi();
+      const mockCtx = createMockCommandContext();
+      await backgroundJobsExtension(mockPi);
+      mockPi.exec.mockResolvedValue({
+        stdout: "",
+        stderr: "",
+        code: 1,
+        killed: false,
+        truncated: false,
+      });
+
+      await startMonitor(mockPi, mockCtx, {
+        command: "check",
+        satisfy_on: "exit_zero",
+        interval_seconds: 10,
+        timeout_seconds: 600,
+      });
+      await vi.advanceTimersByTimeAsync(0);
+
+      const jobsTool = getTool(mockPi, "jobs");
+      await jobsTool.execute(
+        "cancel-1",
+        { action: "cancel", jobId: 1 },
+        undefined,
+        undefined,
+        mockCtx,
+      );
+
+      // The deadline timer must be gone before it would fire.
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(wakeTexts(mockPi)).toHaveLength(0);
+    });
+
+    it("clears monitor timers on session_start", async () => {
+      const mockPi = createMockPi();
+      const mockCtx = createMockCommandContext();
+      await backgroundJobsExtension(mockPi);
+      mockPi.exec.mockResolvedValue({
+        stdout: "",
+        stderr: "",
+        code: 1,
+        killed: false,
+        truncated: false,
+      });
+
+      await startMonitor(mockPi, mockCtx, {
+        command: "check",
+        satisfy_on: "exit_zero",
+        interval_seconds: 10,
+        timeout_seconds: 600,
+      });
+      await vi.advanceTimersByTimeAsync(0);
+
+      const sessionStart = getEventHandler(mockPi, "session_start");
+      await sessionStart({ type: "session_start", reason: "new" }, mockCtx);
+
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(wakeTexts(mockPi)).toHaveLength(0);
     });
 
     it("keeps polling a real /bin/sh while the polled file does not exist yet", async () => {
