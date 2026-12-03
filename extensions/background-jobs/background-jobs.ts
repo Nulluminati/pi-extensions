@@ -38,7 +38,7 @@ import { agentStateDir } from "../../lib/paths.ts";
 import { formatStatusLine } from "../../lib/ui-format.ts";
 import { setStripWidget, WIDGET_PRIORITY_JOBS } from "../../lib/widget-strip.ts";
 import { executeJobsAction, openJobsPanel } from "./src/jobs.ts";
-import { startMonitor } from "./src/monitor.ts";
+import { MAX_MONITOR_TIMEOUT_S, startMonitor } from "./src/monitor.ts";
 import {
   activeJobs,
   buildSnapshot,
@@ -194,6 +194,7 @@ export default async function backgroundJobsExtension(pi: ExtensionAPI) {
     for (const job of activeJobs(registry)) {
       if (job.timer) clearTimeout(job.timer);
       if (job.deadlineTimer) clearTimeout(job.deadlineTimer);
+      job.abortController?.abort();
     }
     registry.jobs.clear();
     registry.nextId = 1;
@@ -326,6 +327,24 @@ export default async function backgroundJobsExtension(pi: ExtensionAPI) {
         }
       }
 
+      const rawTimeoutSeconds =
+        params.timeout_seconds !== undefined && params.timeout_seconds !== null
+          ? Number(params.timeout_seconds)
+          : undefined;
+      if (
+        rawTimeoutSeconds !== undefined &&
+        (!Number.isFinite(rawTimeoutSeconds) ||
+          rawTimeoutSeconds <= 0 ||
+          rawTimeoutSeconds > MAX_MONITOR_TIMEOUT_S)
+      ) {
+        // Node clamps setTimeout delays above 2147483647 ms to 1ms, so a
+        // larger timeout would fire instantly while claiming a huge value.
+        return err(
+          "invalid_timeout",
+          `timeout_seconds must be between 1 and ${MAX_MONITOR_TIMEOUT_S}.`,
+        );
+      }
+
       const job = startMonitor({
         registry,
         command,
@@ -334,7 +353,7 @@ export default async function backgroundJobsExtension(pi: ExtensionAPI) {
         pattern,
         patternSource: patternRaw,
         intervalSeconds: params.interval_seconds ? Number(params.interval_seconds) : undefined,
-        timeoutSeconds: params.timeout_seconds ? Number(params.timeout_seconds) : undefined,
+        timeoutSeconds: rawTimeoutSeconds,
         label: params.label ? String(params.label) : undefined,
         exec: (cmd, args, opts) => pi.exec(cmd, args, opts),
         events,

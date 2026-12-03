@@ -53,6 +53,8 @@ export interface Job {
   timer?: ReturnType<typeof setTimeout> | undefined;
   /** One-shot timer enforcing the monitor deadline independent of polls. */
   deadlineTimer?: ReturnType<typeof setTimeout> | undefined;
+  /** Aborts an in-flight monitor poll when the job goes terminal. */
+  abortController?: AbortController | undefined;
 }
 
 /** Persisted projection of the registry, written via `pi.appendEntry`. */

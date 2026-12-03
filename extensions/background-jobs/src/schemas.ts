@@ -1,6 +1,10 @@
 /** Tool parameter schemas for the background-jobs tools. */
 
-import { DEFAULT_MONITOR_INTERVAL_S, DEFAULT_MONITOR_TIMEOUT_S } from "./monitor.ts";
+import {
+  DEFAULT_MONITOR_INTERVAL_S,
+  DEFAULT_MONITOR_TIMEOUT_S,
+  MAX_MONITOR_TIMEOUT_S,
+} from "./monitor.ts";
 
 export const BACKGROUND_PARAMETERS = {
   type: "object",
@@ -57,7 +61,8 @@ export const MONITOR_PARAMETERS = {
     },
     timeout_seconds: {
       type: "number",
-      description: `Give up after this many seconds. Defaults to ${DEFAULT_MONITOR_TIMEOUT_S}.`,
+      maximum: MAX_MONITOR_TIMEOUT_S,
+      description: `Give up after this many seconds (maximum ${MAX_MONITOR_TIMEOUT_S}). Defaults to ${DEFAULT_MONITOR_TIMEOUT_S}.`,
     },
     label: {
       type: "string",
