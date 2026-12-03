@@ -37,6 +37,28 @@ describe("tool-style surface", () => {
     expect(toBackgroundAnsi("invalid")).toBeUndefined();
   });
 
+  it("clears the surface when the palette file is missing", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "tool-style-surface-"));
+    const path = join(directory, "colors.json");
+    const changes: (string | undefined)[] = [];
+    const errors: string[] = [];
+
+    const stop = startWalSurfaceMonitor({
+      path,
+      onChange: (surface) => changes.push(surface),
+      onError: (message) => errors.push(message),
+    });
+
+    try {
+      await vi.waitFor(() => expect(changes.length).toBeGreaterThan(0), { timeout: 3000 });
+      expect(changes.every((surface) => surface === undefined)).toBe(true);
+      expect(errors).toEqual([]);
+    } finally {
+      stop();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it("stays quiet while pywal rewrites the palette file without an atomic rename", async () => {
     const directory = await mkdtemp(join(tmpdir(), "tool-style-surface-"));
     const path = join(directory, "colors.json");

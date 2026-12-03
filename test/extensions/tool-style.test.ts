@@ -274,15 +274,18 @@ describe("tool-style-extension", () => {
     expect(ToolExecutionComponent.prototype.render).toBe(originalRenderer);
   });
 
-  it("reports invalid pywal data through the UI", async () => {
+  it("reports a pywal cache read error through the UI", async () => {
     surfaceMocks.start.mockImplementation((options: { onError(message: string): void }) => {
-      options.onError("invalid colors.json");
+      options.onError("EACCES: permission denied, open '/home/pi/.cache/wal/colors.json'");
       return surfaceMocks.stop;
     });
 
     const { ctx } = await startExtension();
 
-    expect(ctx.ui.notify).toHaveBeenCalledWith("Tool style: invalid colors.json", "error");
+    expect(ctx.ui.notify).toHaveBeenCalledWith(
+      "Tool style: EACCES: permission denied, open '/home/pi/.cache/wal/colors.json'",
+      "error",
+    );
   });
 
   it("restores every original renderer on session shutdown", async () => {
