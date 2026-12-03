@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { mkdtemp, readdir, readFile, utimes, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Check } from "typebox/value";
@@ -168,12 +168,23 @@ describe("background-jobs-extension", () => {
       expect(contentText(result)).toContain("Invalid wake_on_pattern");
     });
 
-    it("returns a spool_unavailable error and registers no job when the spool path is a file", async () => {
+    it("returns a spool_unavailable error and publishes no job when the spool path is a file", async () => {
       const mockPi = createMockPi();
       const mockCtx = createMockCommandContext();
       await backgroundJobsExtension(mockPi);
+      const publishedWidgets = () =>
+        mockCtx.ui.setWidget.mock.calls.filter(
+          (call) => call[0] === STRIP_KEY_ABOVE && typeof call[1] === "function",
+        ).length;
+      // Baseline: a started job publishes its widget. Without it the
+      // no-publish assertion below would pass trivially.
+      await startBackgroundJob(mockPi, mockCtx, { command: "npm test" });
+      const published = publishedWidgets();
+      expect(published).toBeGreaterThan(0);
+
       // A regular file where the spool directory belongs makes mkdir throw,
       // as a read-only agent dir or a full disk does.
+      await rm(join(spoolRoot, "background-jobs"), { recursive: true, force: true });
       await writeFile(join(spoolRoot, "background-jobs"), "not a directory");
       const tool = getTool(mockPi, "background");
 
@@ -188,8 +199,8 @@ describe("background-jobs-extension", () => {
       expect(result.terminate).toBe(true);
       expect(result.details).toEqual({ error: "spool_unavailable" });
       expect(contentText(result)).toContain("spool directory");
-      expect(spawnMock).not.toHaveBeenCalled();
-      expect(mockCtx.ui.setWidget).not.toHaveBeenCalledWith(STRIP_KEY_ABOVE, expect.any(Function));
+      expect(spawnMock).toHaveBeenCalledTimes(1); // the baseline job only
+      expect(publishedWidgets()).toBe(published);
 
       const list = await getTool(mockPi, "jobs").execute(
         "call-2",
@@ -198,7 +209,8 @@ describe("background-jobs-extension", () => {
         undefined,
         mockCtx,
       );
-      expect(contentText(list)).toBe("No background jobs or monitors registered.");
+      expect(contentText(list)).toContain("#1");
+      expect(contentText(list)).not.toContain("#2");
     });
 
     it("records the job as failed when spawn throws instead of leaving it running", async () => {
@@ -235,7 +247,10 @@ describe("background-jobs-extension", () => {
       const snapshotCalls = mockPi.appendEntry.mock.calls.filter(
         (call) => call[0] === "background-jobs",
       );
-      expect(snapshotCalls.at(-1)?.[1]).toMatchObject({ jobs: [{ status: "failed" }] });
+      const snapshot = snapshotCalls.at(-1)?.[1] as { jobs: Array<Record<string, unknown>> };
+      expect(snapshot.jobs[0]).toMatchObject({ status: "failed" });
+      // No spool file exists for a job that never started.
+      expect(snapshot.jobs[0]).not.toHaveProperty("spoolPath");
     });
 
     it("spawns detached under /bin/sh and returns a job id", async () => {

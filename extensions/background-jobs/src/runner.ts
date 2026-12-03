@@ -150,7 +150,6 @@ export async function startBackgroundJob(options: StartBackgroundOptions): Promi
     options.spoolDir,
     `job-${job.id}-p${process.pid}-${label.toLowerCase().replace(/[/\\\0]/g, "-")}.log`,
   );
-  job.spoolPath = spoolPath;
   job.wakeOnPattern = options.wakeOnPattern;
   job.patternSource = options.patternSource;
 
@@ -177,6 +176,9 @@ export async function startBackgroundJob(options: StartBackgroundOptions): Promi
   }
   job.child = child;
   job.pid = child.pid;
+  // Only a started job owns its spool file; a spawn failure must not report
+  // a log path that was never created.
+  job.spoolPath = spoolPath;
 
   const handleChunk = (data: Buffer | string): void => {
     const text = typeof data === "string" ? data : data.toString("utf8");
