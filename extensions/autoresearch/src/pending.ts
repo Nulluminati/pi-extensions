@@ -7,13 +7,24 @@ import { join } from "node:path";
 import { isNodeError } from "../../../lib/errors.ts";
 import { writeJsonAtomic } from "../../../lib/json-atomic.ts";
 import { autoDir, readLog } from "./store.ts";
-import type { InstanceState, PendingMeasurement, RunEntry } from "./types.ts";
+import type { InstanceState, PendingChanges, PendingMeasurement, RunEntry } from "./types.ts";
 
 // --- Constants ---
 
 const PENDING_FILE = "pending.json";
 
 // --- Pending measurement ---
+
+function isPendingChanges(value: unknown): value is PendingChanges {
+  if (!value || typeof value !== "object") return false;
+  const changes = value as Partial<PendingChanges>;
+  return (
+    Array.isArray(changes.tracked) &&
+    changes.tracked.every((path) => typeof path === "string") &&
+    Array.isArray(changes.untracked) &&
+    changes.untracked.every((path) => typeof path === "string")
+  );
+}
 
 function isPendingMeasurement(value: unknown): value is PendingMeasurement {
   if (!value || typeof value !== "object") return false;
@@ -27,7 +38,8 @@ function isPendingMeasurement(value: unknown): value is PendingMeasurement {
     pending.durationMs >= 0 &&
     (pending.metric === undefined ||
       (typeof pending.metric === "number" && Number.isFinite(pending.metric))) &&
-    (pending.hypothesis === undefined || typeof pending.hypothesis === "string")
+    (pending.hypothesis === undefined || typeof pending.hypothesis === "string") &&
+    (pending.changes === undefined || isPendingChanges(pending.changes))
   );
 }
 

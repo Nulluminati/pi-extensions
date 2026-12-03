@@ -31,7 +31,7 @@ import { initAction } from "./src/init.ts";
 import { handleAgentEnd, handleLoopInput } from "./src/loop.ts";
 import { entriesAndPending } from "./src/pending.ts";
 import { AUTORESEARCH_PARAMETERS } from "./src/schemas.ts";
-import { loadConfig, requireActiveConfig } from "./src/store.ts";
+import { isCampaignOwner, loadConfig, requireOwnedConfig } from "./src/store.ts";
 import type { AutoConfig, InstanceState, RunEntry } from "./src/types.ts";
 
 // --- Extension ---
@@ -98,10 +98,16 @@ export default async function autoresearchExtension(pi: ExtensionAPI) {
       // Status works without an active campaign, and reports a stopped one
       // rather than being blocked by the active-session precondition.
       if (action === "status") return statusAction(state, ctx, publish);
-      const config = await requireActiveConfig(ctx.cwd, ctx.sessionManager.getSessionId());
-      if (action === "run") return runAction(state, config, params, ctx, publish);
-      if (action === "log") return logAction(state, config, params, ctx, publish);
-      if (action === "stop") return stopAction(state, config, ctx, publish);
+      // Any session may stop a campaign. The owner may have ended without
+      // releasing it, so stop is the exit that keeps an abandoned campaign
+      // recoverable; run and log stay owner-only.
+      if (action === "stop") return stopAction(state, ctx, publish);
+      if (action === "run" || action === "log") {
+        const config = await requireOwnedConfig(ctx.cwd, ctx.sessionManager.getSessionId());
+        return action === "run"
+          ? runAction(state, config, params, ctx, publish)
+          : logAction(state, config, params, ctx, publish);
+      }
       throw new Error(`Unknown autoresearch action: ${String(action)}`);
     },
   });
@@ -133,11 +139,7 @@ export default async function autoresearchExtension(pi: ExtensionAPI) {
     // widget and footer status. Other sessions publish the cleared state so a
     // stale announcement from an earlier campaign cannot linger. Legacy
     // configs (no owner) keep the old visible-anywhere behavior.
-    const owned =
-      config === undefined ||
-      config.stopped === true ||
-      config.ownerSessionId === undefined ||
-      config.ownerSessionId === ctx.sessionManager.getSessionId();
+    const owned = isCampaignOwner(config, ctx.sessionManager.getSessionId());
     publish(ctx, owned ? config : undefined, owned ? entries : []);
   });
 

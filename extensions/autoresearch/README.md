@@ -34,7 +34,7 @@ The agent then loops: edit code → `action=run` → `action=log` with `status=k
 
 State lives in `<cwd>/.pi/autoresearch/` (locally git-excluded; keep it out of remotes).
 
-The state files are shared per project, but the orchestration UI is single-session: only the session that created the campaign shows the widget and footer status and drives the continuation loop. Other sessions see nothing (their turns are never hijacked into running someone else's experiment), and `status` is the only tool action they can use — `run`, `log`, and `stop` throw for non-owner sessions, so re-initialize to take ownership. Campaigns created before ownership stamping (no `ownerSessionId` in the config) remain visible in every session and accept actions from any session.
+The state files are shared per project, but the orchestration UI is single-session: only the session that created the campaign shows the widget and footer status and drives the continuation loop. Other sessions see nothing (their turns are never hijacked into running someone else's experiment), and `run` and `log` throw for non-owner sessions. `status` works from any session and names the owning session. `stop` also works from any session: an owner session can end without releasing the campaign, so stop is the exit that keeps an abandoned campaign recoverable. Stop releases it, and the next `init` takes ownership. Re-init archives the previous campaign log, so a takeover starts from a fresh baseline. Campaigns created before ownership stamping (no `ownerSessionId` in the config) remain visible in every session and accept actions from any session.
 
 ## Cost Control
 

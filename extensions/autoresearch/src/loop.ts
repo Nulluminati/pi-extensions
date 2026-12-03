@@ -4,7 +4,7 @@
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { projectStateRelative } from "../../../lib/paths.ts";
-import { loadConfig, readLog, stopConfig } from "./store.ts";
+import { isCampaignOwner, loadConfig, readLog, stopConfig } from "./store.ts";
 import type { InstanceState, PublishFn } from "./types.ts";
 
 function buildContinuationPrompt(): string {
@@ -22,13 +22,9 @@ export async function handleAgentEnd(
   // Ownership gate: the continuation loop is driven only by the session
   // that created the campaign. Project state is shared, so another
   // session's turn must never be hijacked into running this experiment
-  // loop (legacy configs without an owner keep the old behavior).
-  if (
-    config.ownerSessionId !== undefined &&
-    config.ownerSessionId !== ctx.sessionManager.getSessionId()
-  ) {
-    return;
-  }
+  // loop (legacy configs without an owner keep the old behavior). A
+  // different session can still stop the campaign: see stopAction.
+  if (!isCampaignOwner(config, ctx.sessionManager.getSessionId())) return;
   if (state.continuationQueued || ctx.hasPendingMessages()) return;
 
   const entries = await readLog(ctx.cwd);

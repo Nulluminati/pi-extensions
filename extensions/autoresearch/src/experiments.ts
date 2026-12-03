@@ -6,6 +6,7 @@ import type { AgentToolResult, ExtensionContext } from "@earendil-works/pi-codin
 import { buildSummary, formatSummary } from "./format.ts";
 import {
   CHECKS_TIMEOUT_MS,
+  changedFiles,
   commitExperiment,
   discardExperiment,
   listUntracked,
@@ -86,6 +87,9 @@ export async function runAction(
     durationMs: measured.durationMs,
     description,
     ...(typeof params.hypothesis === "string" ? { hypothesis: params.hypothesis } : {}),
+    // Record what this run changed so a discard (or a stop from another
+    // session) reverts the experiment's own work only.
+    changes: await changedFiles(cwd),
   };
   await savePending(state, cwd);
   if (metricValue === undefined) {

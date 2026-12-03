@@ -685,6 +685,8 @@ describe("autoresearch-extension", () => {
     "{}",
     '{"run":2,"description":"test","durationMs":null}',
     '{"run":2,"description":"test","durationMs":4,"metric":"not a number"}',
+    '{"run":2,"description":"test","durationMs":4,"changes":{"tracked":"nope"}}',
+    '{"run":2,"description":"test","durationMs":4,"changes":{"tracked":[],"untracked":[3]}}',
   ])("rejects wrong-shaped pending state: %s", async (content) => {
     await initSession();
     const path = join(cwd, CONFIG_DIR_NAME, "autoresearch", "pending.json");
@@ -967,7 +969,7 @@ describe("autoresearch-extension", () => {
     expect(mockPi2.sendUserMessage).not.toHaveBeenCalled();
   });
 
-  it("a non-owner cannot run, log, or stop an owned campaign", async () => {
+  it("a non-owner cannot run or log an owned campaign, but can stop it", async () => {
     mockCtx.sessionManager.getSessionId = vi.fn(() => "session-A");
     await initSession();
     await writeFile(join(cwd, "code.txt"), "owner experiment\n");
@@ -977,21 +979,131 @@ describe("autoresearch-extension", () => {
     (foreignCtx as { cwd: string }).cwd = cwd;
     foreignCtx.sessionManager.getSessionId = vi.fn(() => "session-B");
     const tool = mockPi.registerTool.mock.calls[0][0];
-    for (const action of ["run", "log", "stop"] as const) {
+    const foreignCall = (params: Record<string, unknown>) =>
+      tool.execute("foreign-call", params as never, undefined, undefined, foreignCtx);
+
+    // The ownership error must name the exit: stop is how an abandoned
+    // campaign is released.
+    for (const action of ["run", "log"] as const) {
       await expect(
-        tool.execute(
-          "foreign-call",
-          { action, description: "foreign run", status: "discard" } as never,
-          undefined,
-          undefined,
-          foreignCtx,
-        ),
-      ).rejects.toThrow(/owned by another session/i);
+        foreignCall({ action, description: "foreign run", status: "discard" }),
+      ).rejects.toThrow(/owned by another session[\s\S]*action=stop/);
     }
     expect(await readFile(join(cwd, "code.txt"), "utf8")).toBe("owner experiment\n");
     expect((await loadConfig(cwd))?.stopped).toBeUndefined();
     expect(await readLog(cwd)).toHaveLength(1);
-    await executeTool({ action: "log", status: "discard" });
+
+    // stop stays reachable from every session: it is the release exit for a
+    // campaign whose owner session ended.
+    const stopped = await foreignCall({ action: "stop" });
+    expect(contentText(stopped)).toContain(`kept in ${projectStateRelative("autoresearch")}/`);
+    expect(stopped.details.active).toBe(false);
+    // The pending run left by the dead owner is reverted, not stranded.
+    expect(await readFile(join(cwd, "code.txt"), "utf8")).toBe("v1\n");
+    expect(existsSync(join(cwd, CONFIG_DIR_NAME, "autoresearch", "pending.json"))).toBe(false);
+    expect((await loadConfig(cwd))?.stopped).toBe(true);
+
+    // A second stop reports the campaign state instead of an ownership error.
+    await expect(foreignCall({ action: "stop" })).rejects.toThrow(/is stopped/i);
+  });
+
+  it("a fresh session takes ownership by stopping the abandoned campaign and re-initializing", async () => {
+    mockCtx.sessionManager.getSessionId = vi.fn(() => "session-A");
+    await initSession();
+    await writeFile(join(cwd, "code.txt"), "owner experiment\n");
+    await executeTool({ action: "run", description: "owner run" });
+    // The owner session ends; nothing releases the campaign on disk.
+    await getEventHandler("session_shutdown")(
+      { type: "session_shutdown", reason: "quit" },
+      mockCtx,
+    );
+
+    const mockPi2 = createMockPi() as MockPi;
+    const mockCtx2 = createMockContext();
+    (mockCtx2 as { cwd: string }).cwd = cwd;
+    mockCtx2.sessionManager.getSessionId = vi.fn(() => "session-B");
+    await autoresearchExtension(mockPi2);
+    await getEventHandler("session_start", mockPi2)(
+      { type: "session_start", reason: "startup" },
+      mockCtx2,
+    );
+    const tool = mockPi2.registerTool.mock.calls[0][0];
+    const call = (params: Record<string, unknown>) =>
+      tool.execute("call", params as never, undefined, undefined, mockCtx2);
+
+    // Before the fix both calls threw and the project state stayed stuck.
+    await call({ action: "stop" });
+    const init = await call({
+      action: "init",
+      objective: "Take over the campaign",
+      metric: "time",
+      direction: "lower",
+      measure: "cat metric.txt",
+    });
+    expect(init.details.config.ownerSessionId).toBe("session-B");
+    expect((await loadConfig(cwd))?.objective).toBe("Take over the campaign");
+
+    // The new owner drives the loop from here on.
+    await getEventHandler("agent_end", mockPi2)({ type: "agent_end", messages: [] }, mockCtx2);
+    expect(mockPi2.sendUserMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("stop from another session reverts only the abandoned run's own paths", async () => {
+    mockCtx.sessionManager.getSessionId = vi.fn(() => "session-A");
+    await initSession();
+    await writeFile(join(cwd, "code.txt"), "owner experiment\n");
+    await executeTool({ action: "run", description: "owner run" });
+    const pending = JSON.parse(
+      await readFile(join(cwd, CONFIG_DIR_NAME, "autoresearch", "pending.json"), "utf8"),
+    );
+    expect(pending.changes).toEqual({ tracked: ["code.txt"], untracked: [] });
+
+    // The new session does other work before it stops the abandoned campaign.
+    await writeFile(join(cwd, "metric.txt"), "999\n");
+    await writeFile(join(cwd, "notes.txt"), "notes from the new session\n");
+
+    const foreignCtx = createMockContext();
+    (foreignCtx as { cwd: string }).cwd = cwd;
+    foreignCtx.sessionManager.getSessionId = vi.fn(() => "session-B");
+    const tool = mockPi.registerTool.mock.calls[0][0];
+    await tool.execute(
+      "foreign-stop",
+      { action: "stop" } as never,
+      undefined,
+      undefined,
+      foreignCtx,
+    );
+
+    // The experiment's own change is reverted; the new session's work stays.
+    expect(await readFile(join(cwd, "code.txt"), "utf8")).toBe("v1\n");
+    expect(await readFile(join(cwd, "metric.txt"), "utf8")).toBe("999\n");
+    expect(await readFile(join(cwd, "notes.txt"), "utf8")).toBe("notes from the new session\n");
+  });
+
+  it("status from another session names the owner and how to take over", async () => {
+    mockCtx.sessionManager.getSessionId = vi.fn(() => "session-A");
+    await initSession();
+
+    const foreignCtx = createMockContext();
+    (foreignCtx as { cwd: string }).cwd = cwd;
+    foreignCtx.sessionManager.getSessionId = vi.fn(() => "session-B");
+    const tool = mockPi.registerTool.mock.calls[0][0];
+    const status = await tool.execute(
+      "foreign-status",
+      { action: "status" } as never,
+      undefined,
+      undefined,
+      foreignCtx,
+    );
+
+    const text = contentText(status);
+    expect(text).toContain("ACTIVE");
+    expect(text).toContain("Owned by session session-A");
+    expect(text).toContain("action=stop");
+    // The single-session UI stays cleared in a session that does not drive
+    // the loop, so the panel never advertises work this session is not doing.
+    expect(foreignCtx.ui.setWidget).toHaveBeenLastCalledWith(STRIP_KEY_ABOVE, undefined);
+    expect(foreignCtx.ui.setStatus).toHaveBeenLastCalledWith("autoresearch", undefined);
   });
 
   it("the owning session keeps driving the continuation loop", async () => {

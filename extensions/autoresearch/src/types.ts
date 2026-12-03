@@ -6,6 +6,14 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 // --- Types ---
 
+/** Tracked and untracked changes present when `run` took the measurement: the
+ * paths a discard may restore or remove. Recorded so a stop from a session
+ * that did not run the experiment reverts only the experiment's own work. */
+export interface PendingChanges {
+  tracked: string[];
+  untracked: string[];
+}
+
 /** A measurement observed by `run` and awaiting keep/discard by `log`. */
 export interface PendingMeasurement {
   run: number;
@@ -13,6 +21,8 @@ export interface PendingMeasurement {
   durationMs: number;
   description: string;
   hypothesis?: string;
+  /** Absent on pending runs recorded before the field existed. */
+  changes?: PendingChanges;
 }
 
 /** Per-Pi-instance state, owned by the composition root and passed explicitly

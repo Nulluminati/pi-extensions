@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { execPlatformHint, runExec } from "../../../lib/exec.ts";
 import { cleanGitEnv, runGit } from "../../../lib/git.ts";
 import { isProjectStatePath } from "../../../lib/paths.ts";
+import type { PendingChanges } from "./types.ts";
 
 const execAsync = promisify(execCb);
 
@@ -208,15 +209,23 @@ export async function commitExperiment(
  * the baseline, or tracked files already dirty when the campaign started
  * (`dirtyAtInit`) — is never touched. A missing snapshot (legacy campaigns)
  * leaves untracked files alone for the same reason.
+ *
+ * `scope` narrows the revert to the paths the pending run recorded. A stop
+ * from a session that did not run the experiment passes it, so work that
+ * session started afterwards survives the revert.
  */
 export async function discardExperiment(
   cwd: string,
   baselineUntracked?: string[],
   dirtyAtInit?: string[],
+  scope?: PendingChanges,
 ): Promise<void> {
   const { tracked, untracked } = await changedFiles(cwd);
   const preExisting = new Set(dirtyAtInit ?? []);
-  const restore = tracked.filter((p) => !preExisting.has(p));
+  const scopedTracked = scope ? new Set(scope.tracked) : undefined;
+  const restore = tracked.filter(
+    (p) => !preExisting.has(p) && (scopedTracked === undefined || scopedTracked.has(p)),
+  );
   if (restore.length > 0) {
     // Restore both index and worktree so an experiment that staged a new file
     // is discarded just as safely as an unstaged edit or deletion.
@@ -224,7 +233,10 @@ export async function discardExperiment(
   }
   if (baselineUntracked === undefined) return;
   const baseline = new Set(baselineUntracked);
+  const scopedUntracked = scope ? new Set(scope.untracked) : undefined;
   for (const rel of untracked) {
-    if (!baseline.has(rel)) await rm(join(cwd, rel), { force: true });
+    if (baseline.has(rel)) continue;
+    if (scopedUntracked !== undefined && !scopedUntracked.has(rel)) continue;
+    await rm(join(cwd, rel), { force: true });
   }
 }

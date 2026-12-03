@@ -126,10 +126,19 @@ export async function loadConfig(cwd: string): Promise<AutoConfig | undefined> {
   return isActiveConfig(parsed) ? parsed : undefined;
 }
 
-export async function requireActiveConfig(
-  cwd: string,
+/** True when this session may drive the campaign's loop and orchestration
+ *  UI: its owner, or any session for a legacy config without an owner. */
+export function isCampaignOwner(
+  config: AutoConfig | undefined,
   sessionId: string | undefined,
-): Promise<AutoConfig> {
+): boolean {
+  if (config === undefined) return true;
+  return config.ownerSessionId === undefined || config.ownerSessionId === sessionId;
+}
+
+/** A campaign that exists and is not stopped. Ownership is checked
+ *  separately: stop works from any session. */
+export async function requireActiveConfig(cwd: string): Promise<AutoConfig> {
   const config = await loadConfig(cwd);
   if (!config) {
     throw new Error(
@@ -139,9 +148,20 @@ export async function requireActiveConfig(
   if (config.stopped) {
     throw new Error("This autoresearch session is stopped. Re-init to start a new one.");
   }
-  if (config.ownerSessionId !== undefined && config.ownerSessionId !== sessionId) {
+  return config;
+}
+
+/** A campaign this session may run or log: active, and driven by this
+ *  session. An owner session that ended leaves the campaign owned on disk, so
+ *  the error names the exit that any session can use — stop releases it. */
+export async function requireOwnedConfig(
+  cwd: string,
+  sessionId: string | undefined,
+): Promise<AutoConfig> {
+  const config = await requireActiveConfig(cwd);
+  if (!isCampaignOwner(config, sessionId)) {
     throw new Error(
-      "This autoresearch campaign is owned by another session. Only its owner can run, log, or stop it; recover an abandoned campaign manually.",
+      `This autoresearch campaign is owned by another session (${String(config.ownerSessionId)}). Only the owner session can run or log it. Any session can stop it (action=stop); re-init after that takes ownership.`,
     );
   }
   return config;
