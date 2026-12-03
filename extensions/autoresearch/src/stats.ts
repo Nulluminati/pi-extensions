@@ -7,6 +7,17 @@ import type { RunEntry } from "./types.ts";
 
 // --- Stats ---
 
+/**
+ * Logged experiment attempts that the `maxIterations` cap bounds: keeps,
+ * discards, and checks-failed runs. The baseline starts the campaign and
+ * `invalid` records a failed baseline parse; neither is an attempt.
+ */
+export function iterationCount(entries: RunEntry[]): number {
+  return entries.filter(
+    (e) => e.status === "keep" || e.status === "discard" || e.status === "checks_failed",
+  ).length;
+}
+
 export function bestEntry(
   entries: RunEntry[],
   direction: "lower" | "higher",

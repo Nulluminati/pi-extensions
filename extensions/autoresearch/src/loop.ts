@@ -4,6 +4,7 @@
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { projectStateRelative } from "../../../lib/paths.ts";
+import { iterationCount } from "./stats.ts";
 import { isCampaignOwner, loadConfig, readLog, stopConfig } from "./store.ts";
 import type { InstanceState, PublishFn } from "./types.ts";
 
@@ -28,7 +29,7 @@ export async function handleAgentEnd(
   if (state.continuationQueued || ctx.hasPendingMessages()) return;
 
   const entries = await readLog(ctx.cwd);
-  const iterations = entries.filter((e) => e.status === "keep" || e.status === "discard").length;
+  const iterations = iterationCount(entries);
   if (config.maxIterations !== undefined && iterations >= config.maxIterations) {
     const stopped = (await stopConfig(ctx.cwd)) ?? { ...config, stopped: true };
     publish(ctx, stopped, entries);

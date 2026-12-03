@@ -3,7 +3,7 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { createFramedWidget, type FramedWidgetFactory } from "../../../lib/framed-widget.ts";
 import { formatStatusLine } from "../../../lib/ui-format.ts";
-import { bestEntry, spreadScore } from "./stats.ts";
+import { bestEntry, iterationCount, spreadScore } from "./stats.ts";
 import type { AutoConfig, AutoSummary, RunEntry } from "./types.ts";
 
 // --- Constants ---
@@ -34,7 +34,7 @@ export function buildSummary(config: AutoConfig, entries: RunEntry[]): AutoSumma
     metric: config.metric,
     ...(config.unit !== undefined ? { unit: config.unit } : {}),
     direction: config.direction,
-    iterations: entries.filter((e) => e.status === "keep" || e.status === "discard").length,
+    iterations: iterationCount(entries),
     ...(config.maxIterations !== undefined ? { maxIterations: config.maxIterations } : {}),
     ...(baseline !== undefined ? { baseline } : {}),
     ...(best?.metric !== undefined ? { best: best.metric, bestRun: best.run } : {}),

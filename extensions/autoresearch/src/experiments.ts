@@ -15,6 +15,7 @@ import {
   runCommand,
 } from "./measure.ts";
 import { clearPending, loadPending, savePending } from "./pending.ts";
+import { iterationCount } from "./stats.ts";
 import {
   appendLog,
   loadUntrackedSnapshot,
@@ -64,16 +65,30 @@ export async function runAction(
         checksFailed: true,
       };
       await appendLog(cwd, entry);
+      entries.push(entry);
       await clearPending(state, cwd);
-      publish(ctx, config, [...entries, entry]);
+      // A checks-failed run is a logged experiment, so it counts toward the
+      // iteration cap exactly like a keep or discard. Stop the loop here;
+      // waiting for the continuation handler would leave the cap unbounded
+      // while every attempt keeps failing the gate.
+      let stopNote = "";
+      let stoppedNow = false;
+      if (config.maxIterations !== undefined && iterationCount(entries) >= config.maxIterations) {
+        const stopped = (await stopConfig(cwd)) ?? { ...config, stopped: true };
+        stoppedNow = stopped.stopped === true;
+        stopNote = ` Iteration cap (${config.maxIterations}) reached — the loop is now stopped.`;
+        publish(ctx, stopped, entries);
+      } else {
+        publish(ctx, config, entries);
+      }
       return {
         content: [
           {
             type: "text",
-            text: `CHECKS FAILED — changes were reverted automatically. Output:\n${checks.output.slice(-2000)}`,
+            text: `CHECKS FAILED — changes were reverted automatically. Output:\n${checks.output.slice(-2000)}${stopNote}`,
           },
         ],
-        details: { entry },
+        details: { entry, stopped: stoppedNow },
       };
     }
   }

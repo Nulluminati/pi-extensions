@@ -15,7 +15,7 @@ import {
 } from "../../extensions/autoresearch/src/measure.ts";
 import { clearPending } from "../../extensions/autoresearch/src/pending.ts";
 import { AUTORESEARCH_PARAMETERS } from "../../extensions/autoresearch/src/schemas.ts";
-import { bestEntry, spreadScore } from "../../extensions/autoresearch/src/stats.ts";
+import { bestEntry, iterationCount, spreadScore } from "../../extensions/autoresearch/src/stats.ts";
 import {
   autoDir,
   loadConfig,
@@ -969,6 +969,36 @@ describe("autoresearch-extension", () => {
     expect(mockPi.sendUserMessage).not.toHaveBeenCalled();
   });
 
+  it("checks_failed runs count toward the iteration cap", async () => {
+    // Every attempt fails the correctness gate, so nothing is ever kept or
+    // discarded: the cap must still trip on the logged checks_failed entries.
+    await initSession({ maxIterations: 2, checks: "! grep -q BROKEN code.txt" });
+    const agentEnd = getEventHandler("agent_end");
+    const input = getEventHandler("input");
+
+    // First failing attempt: one logged experiment, the loop stays active.
+    await writeFile(join(cwd, "code.txt"), "BROKEN\n");
+    const first = await executeTool({ action: "run", description: "cheat one" });
+    expect(contentText(first)).toContain("CHECKS FAILED");
+    expect(first.details.stopped).toBe(false);
+    expect((await loadConfig(cwd))?.stopped).toBeUndefined();
+    mockPi.sendUserMessage.mockClear();
+    await agentEnd({ type: "agent_end", messages: [] }, mockCtx);
+    expect(mockPi.sendUserMessage).toHaveBeenCalledTimes(1);
+    await input({ type: "input", text: "", source: "extension" }, mockCtx);
+
+    // Second failing attempt: two logged experiments, cap trips. The run
+    // stops the loop itself, and agent_end must not re-prompt.
+    await writeFile(join(cwd, "code.txt"), "BROKEN\n");
+    const second = await executeTool({ action: "run", description: "cheat two" });
+    expect(contentText(second)).toContain("Iteration cap (2) reached");
+    expect(second.details.stopped).toBe(true);
+    expect((await loadConfig(cwd))?.stopped).toBe(true);
+    mockPi.sendUserMessage.mockClear();
+    await agentEnd({ type: "agent_end", messages: [] }, mockCtx);
+    expect(mockPi.sendUserMessage).not.toHaveBeenCalled();
+  });
+
   it("agent_end continues the loop while active", async () => {
     await initSession();
     const agentEnd = getEventHandler("agent_end");
@@ -1534,6 +1564,22 @@ describe("autoresearch-units", () => {
     const spread = spreadScore(noisy, "lower");
     expect(spread).toBeDefined();
     expect(spread ?? 0).toBeGreaterThan(0);
+  });
+
+  it("iterationCount counts attempts: keep, discard, checks_failed", () => {
+    const entries: RunEntry[] = [
+      { run: 1, at: 1, status: "baseline", description: "b" },
+      { run: 2, at: 2, status: "checks_failed", description: "c" },
+      { run: 3, at: 3, status: "keep", description: "k" },
+      { run: 4, at: 4, status: "discard", description: "d" },
+      { run: 5, at: 5, status: "invalid", description: "i" },
+    ];
+    expect(iterationCount(entries)).toBe(3);
+  });
+
+  it("iterationCount is zero before the first attempt", () => {
+    expect(iterationCount([])).toBe(0);
+    expect(iterationCount([{ run: 1, at: 1, status: "baseline", description: "b" }])).toBe(0);
   });
 
   it("spread score uses baseline plus kept runs only", () => {
