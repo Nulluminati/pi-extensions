@@ -207,8 +207,12 @@ export async function commitExperiment(
  * untracked files created after the campaign's baseline snapshot are removed.
  * Pre-existing work — unrelated tracked edits, untracked files captured in
  * the baseline, or tracked files already dirty when the campaign started
- * (`dirtyAtInit`) — is never touched. A missing snapshot (legacy campaigns)
- * leaves untracked files alone for the same reason.
+ * (`dirtyAtInit`) — is never touched. Untracked project state under the
+ * config dir (`.pi/…`) written by other Pi extensions during the campaign is
+ * infrastructure, never an experiment change: init exempts it from the
+ * clean-tree check and a keep never stages it, so a discard never removes
+ * it. A missing snapshot (legacy campaigns) leaves untracked files alone for
+ * the same reason.
  *
  * `scope` narrows the revert to the paths the pending run recorded. A stop
  * from a session that did not run the experiment passes it, so work that
@@ -237,6 +241,9 @@ export async function discardExperiment(
   for (const rel of untracked) {
     if (baseline.has(rel)) continue;
     if (scopedUntracked !== undefined && !scopedUntracked.has(rel)) continue;
+    // Project state (.pi/...) is infrastructure, not an experiment change;
+    // the recorded scope can contain it, so the check runs even when scoped.
+    if (isProjectStatePath(rel)) continue;
     await rm(join(cwd, rel), { force: true });
   }
 }

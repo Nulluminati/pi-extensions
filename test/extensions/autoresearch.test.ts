@@ -427,6 +427,27 @@ describe("autoresearch-extension", () => {
     expect(status.stdout).toBe("");
   });
 
+  it("discard keeps project state created mid-campaign", async () => {
+    // A host global gitignore can hide .pi/<name>/ from git status; the
+    // scenario needs git to report the file so the removal loop sees it.
+    vi.stubEnv("GIT_CONFIG_GLOBAL", "/dev/null");
+    await initSession();
+    await mkdir(join(cwd, CONFIG_DIR_NAME, "missions"), { recursive: true });
+    await writeFile(join(cwd, CONFIG_DIR_NAME, "missions", "m1.json"), "{}");
+
+    await writeFile(join(cwd, "code.txt"), "experiment edit\n");
+    await executeTool({ action: "run", description: "experiment alongside other extensions" });
+    await executeTool({
+      action: "log",
+      status: "discard",
+      description: "experiment alongside other extensions",
+    });
+
+    expect(existsSync(join(cwd, CONFIG_DIR_NAME, "missions", "m1.json"))).toBe(true);
+    // The experiment's own tracked change is still reverted.
+    expect(await readFile(join(cwd, "code.txt"), "utf8")).toBe("v1\n");
+  });
+
   it("keep commits only the current experiment changes", async () => {
     // The baseline contains the measure command's side artifact; a keep must
     // not absorb it even though the experiment ran the same command again.
@@ -1078,6 +1099,40 @@ describe("autoresearch-extension", () => {
     expect(await readFile(join(cwd, "code.txt"), "utf8")).toBe("v1\n");
     expect(await readFile(join(cwd, "metric.txt"), "utf8")).toBe("999\n");
     expect(await readFile(join(cwd, "notes.txt"), "utf8")).toBe("notes from the new session\n");
+  });
+
+  it("a scoped stop keeps project state recorded by the pending run", async () => {
+    vi.stubEnv("GIT_CONFIG_GLOBAL", "/dev/null");
+    mockCtx.sessionManager.getSessionId = vi.fn(() => "session-A");
+    await initSession();
+    // Created before the run so the pending path set records it.
+    await mkdir(join(cwd, CONFIG_DIR_NAME, "missions"), { recursive: true });
+    await writeFile(join(cwd, CONFIG_DIR_NAME, "missions", "m1.json"), "{}");
+
+    await writeFile(join(cwd, "code.txt"), "owner experiment\n");
+    await executeTool({ action: "run", description: "owner run" });
+    const pending = JSON.parse(
+      await readFile(join(cwd, CONFIG_DIR_NAME, "autoresearch", "pending.json"), "utf8"),
+    );
+    expect(pending.changes).toEqual({
+      tracked: ["code.txt"],
+      untracked: [projectStateRelative("missions/m1.json")],
+    });
+
+    const foreignCtx = createMockContext();
+    (foreignCtx as { cwd: string }).cwd = cwd;
+    foreignCtx.sessionManager.getSessionId = vi.fn(() => "session-B");
+    const tool = mockPi.registerTool.mock.calls[0][0];
+    await tool.execute(
+      "foreign-stop",
+      { action: "stop" } as never,
+      undefined,
+      undefined,
+      foreignCtx,
+    );
+
+    expect(existsSync(join(cwd, CONFIG_DIR_NAME, "missions", "m1.json"))).toBe(true);
+    expect(await readFile(join(cwd, "code.txt"), "utf8")).toBe("v1\n");
   });
 
   it("a foreign stop of a legacy pending run falls back to the unscoped revert", async () => {
