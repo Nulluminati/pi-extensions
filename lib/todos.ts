@@ -101,26 +101,52 @@ export function addTodoItems(pi: ExtensionAPI, texts: string[]): number {
 }
 
 /**
- * Marks items complete or incomplete by 1-based index (matching the displayed
- * list). Returns how many items changed state.
+ * Outcome of a mark request, split by what happened to each requested id.
+ * `changed` counts items whose state flipped, `alreadyInState` counts ids that
+ * exist but were already in the requested state, and `unknownIds` lists ids
+ * with no item at that position (sorted ascending).
  */
-export function markTodoItems(pi: ExtensionAPI, indices: number[], completed: boolean): number {
+export interface MarkTodoItemsResult {
+  changed: number;
+  alreadyInState: number;
+  unknownIds: number[];
+}
+
+/**
+ * Marks items complete or incomplete by 1-based index (matching the displayed
+ * list). Each requested id is counted once and lands in exactly one outcome.
+ * Persists and publishes only when something changed.
+ */
+export function markTodoItems(
+  pi: ExtensionAPI,
+  indices: number[],
+  completed: boolean,
+): MarkTodoItemsResult {
   const store = getStore(pi);
   const targets = new Set<number>();
-  for (const index of indices) {
+  const unknown = new Set<number>();
+  let alreadyInState = 0;
+  for (const index of new Set(indices)) {
     const item = store.items[index - 1];
-    if (item && item.completed !== completed) targets.add(index - 1);
+    if (!item) {
+      unknown.add(index);
+    } else if (item.completed !== completed) {
+      targets.add(index - 1);
+    } else {
+      alreadyInState += 1;
+    }
   }
-  if (targets.size === 0) return 0;
-  // Replace the changed items instead of editing them. Never mutate an item
-  // after it leaves the store: event payloads and tool results may still
-  // reference it.
-  store.items = store.items.map((item, position) =>
-    targets.has(position) ? { ...item, completed } : item,
-  );
-  persist(pi, store.items);
-  publish(pi, store.items);
-  return targets.size;
+  if (targets.size > 0) {
+    // Replace the changed items instead of editing them. Never mutate an item
+    // after it leaves the store: event payloads and tool results may still
+    // reference it.
+    store.items = store.items.map((item, position) =>
+      targets.has(position) ? { ...item, completed } : item,
+    );
+    persist(pi, store.items);
+    publish(pi, store.items);
+  }
+  return { changed: targets.size, alreadyInState, unknownIds: [...unknown].sort((a, b) => a - b) };
 }
 
 /** Clears the list. */

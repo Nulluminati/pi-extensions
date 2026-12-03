@@ -159,17 +159,19 @@ export default async function todosExtension(pi: ExtensionAPI) {
             terminate: true,
           };
         }
-        const matched = markTodoItems(pi, ids, action === "check");
+        const result = markTodoItems(pi, ids, action === "check");
+        const stateWord = action === "check" ? "complete" : "open";
+        const notes: string[] = [];
+        if (result.alreadyInState > 0) notes.push(`${result.alreadyInState} already ${stateWord}`);
+        if (result.unknownIds.length > 0) notes.push(`no item at ${result.unknownIds.join(", ")}`);
+        const text =
+          result.changed > 0
+            ? `Marked ${result.changed} item(s)${notes.length > 0 ? ` (${notes.join(", ")})` : ""}:\n${listText()}`
+            : result.alreadyInState > 0
+              ? `No change: ${result.alreadyInState} item(s) already ${stateWord}:\n${listText()}`
+              : `No items matched the given numbers:\n${listText()}`;
         return {
-          content: [
-            {
-              type: "text",
-              text:
-                matched === 0
-                  ? `No items matched the given numbers:\n${listText()}`
-                  : `Marked ${matched} item(s):\n${listText()}`,
-            },
-          ],
+          content: [{ type: "text", text }],
           details: { items: snapshotTodoItems(getTodoItems(pi)) },
           structuredContent: data(),
         };

@@ -67,22 +67,61 @@ describe("todos store", () => {
     expect(mockPi.events.emit).not.toHaveBeenCalled();
   });
 
-  it("markTodoItems checks by 1-based index and reports matches", () => {
+  it("markTodoItems reports changed, already-in-state, and unknown ids separately", () => {
     const mockPi = createMockPi();
     setTodoItems(mockPi, ["one", "two", "three"]);
     mockPi.appendEntry.mockClear();
 
-    expect(markTodoItems(mockPi, [1, 3], true)).toBe(2);
+    expect(markTodoItems(mockPi, [1, 3], true)).toEqual({
+      changed: 2,
+      alreadyInState: 0,
+      unknownIds: [],
+    });
     expect(getTodoItems(mockPi).map((item) => item.completed)).toEqual([true, false, true]);
 
     // Unchecking
-    expect(markTodoItems(mockPi, [1], false)).toBe(1);
+    expect(markTodoItems(mockPi, [1], false)).toEqual({
+      changed: 1,
+      alreadyInState: 0,
+      unknownIds: [],
+    });
     expect(getTodoItems(mockPi)[0]?.completed).toBe(false);
 
-    // Out-of-range and no-op indices
-    expect(markTodoItems(mockPi, [99], true)).toBe(0);
-    expect(markTodoItems(mockPi, [2], true)).toBe(1);
-    expect(markTodoItems(mockPi, [2], true)).toBe(0);
+    // An id already in the requested state is matched, not unknown
+    expect(markTodoItems(mockPi, [2], true)).toEqual({
+      changed: 1,
+      alreadyInState: 0,
+      unknownIds: [],
+    });
+    expect(markTodoItems(mockPi, [2], true)).toEqual({
+      changed: 0,
+      alreadyInState: 1,
+      unknownIds: [],
+    });
+
+    // Out-of-range ids are reported
+    expect(markTodoItems(mockPi, [99], true)).toEqual({
+      changed: 0,
+      alreadyInState: 0,
+      unknownIds: [99],
+    });
+  });
+
+  it("markTodoItems splits mixed ids into changed, already-in-state, and unknown", () => {
+    const mockPi = createMockPi();
+    setTodoItems(mockPi, ["one", "two", "three"]);
+    markTodoItems(mockPi, [1], true);
+    mockPi.appendEntry.mockClear();
+    mockPi.events.emit.mockClear();
+
+    expect(markTodoItems(mockPi, [1, 2, 99, 99], true)).toEqual({
+      changed: 1,
+      alreadyInState: 1,
+      unknownIds: [99],
+    });
+    expect(getTodoItems(mockPi).map((item) => item.completed)).toEqual([true, true, false]);
+    expect(mockPi.appendEntry).toHaveBeenCalledTimes(1);
+    expect(mockPi.events.emit).toHaveBeenCalledTimes(1);
   });
 
   it("snapshotTodoItems returns a detached copy of the list", () => {
@@ -99,10 +138,12 @@ describe("todos store", () => {
   it("markTodoItems does not persist when nothing changed", () => {
     const mockPi = createMockPi();
     setTodoItems(mockPi, ["one"]);
+    markTodoItems(mockPi, [1], true); // make item 1 complete
     mockPi.appendEntry.mockClear();
     mockPi.events.emit.mockClear();
 
-    markTodoItems(mockPi, [5], true);
+    markTodoItems(mockPi, [5], true); // unknown id
+    markTodoItems(mockPi, [1], true); // already in the requested state
     expect(mockPi.appendEntry).not.toHaveBeenCalled();
     expect(mockPi.events.emit).not.toHaveBeenCalled();
   });

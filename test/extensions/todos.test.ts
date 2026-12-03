@@ -271,6 +271,100 @@ describe("todos-extension", () => {
       expect(mockPi.events.emit).toHaveBeenCalledTimes(1); // only the add published
     });
 
+    it("check on an item already complete reports no change instead of no match", async () => {
+      const mockPi = createMockPi();
+      const mockCtx = createMockCommandContext();
+      await todosExtension(mockPi);
+      const tool = getTool(mockPi);
+      await tool.execute(
+        "call-1",
+        { action: "add", items: ["a", "b"] },
+        undefined,
+        undefined,
+        mockCtx,
+      );
+      await tool.execute("call-2", { action: "check", ids: [1] }, undefined, undefined, mockCtx);
+      mockPi.appendEntry.mockClear();
+      mockPi.events.emit.mockClear();
+
+      const result = await tool.execute(
+        "call-3",
+        { action: "check", ids: [1] },
+        undefined,
+        undefined,
+        mockCtx,
+      );
+
+      expect(result.content[0].text).toBe("No change: 1 item(s) already complete:\n1. ☑ a\n2. ☐ b");
+      expect(result.structuredContent).toEqual({
+        items: [
+          { id: 1, text: "a", completed: true },
+          { id: 2, text: "b", completed: false },
+        ],
+      });
+      expect(result.details).toEqual({
+        items: [
+          { text: "a", completed: true },
+          { text: "b", completed: false },
+        ],
+      });
+      expect(result.terminate).toBeUndefined();
+      expect(result.isError).toBeUndefined();
+      expect(mockPi.appendEntry).not.toHaveBeenCalled();
+      expect(mockPi.events.emit).not.toHaveBeenCalled();
+    });
+
+    it("uncheck on an open item reports no change instead of no match", async () => {
+      const mockPi = createMockPi();
+      const mockCtx = createMockCommandContext();
+      await todosExtension(mockPi);
+      const tool = getTool(mockPi);
+      await tool.execute(
+        "call-1",
+        { action: "add", items: ["a", "b"] },
+        undefined,
+        undefined,
+        mockCtx,
+      );
+
+      const result = await tool.execute(
+        "call-2",
+        { action: "uncheck", ids: [2] },
+        undefined,
+        undefined,
+        mockCtx,
+      );
+
+      expect(result.content[0].text).toBe("No change: 1 item(s) already open:\n1. ☐ a\n2. ☐ b");
+    });
+
+    it("check with changed, already-complete, and unknown ids summarizes each group", async () => {
+      const mockPi = createMockPi();
+      const mockCtx = createMockCommandContext();
+      await todosExtension(mockPi);
+      const tool = getTool(mockPi);
+      await tool.execute(
+        "call-1",
+        { action: "add", items: ["a", "b", "c"] },
+        undefined,
+        undefined,
+        mockCtx,
+      );
+      await tool.execute("call-2", { action: "check", ids: [1] }, undefined, undefined, mockCtx);
+
+      const result = await tool.execute(
+        "call-3",
+        { action: "check", ids: [1, 2, 99] },
+        undefined,
+        undefined,
+        mockCtx,
+      );
+
+      expect(result.content[0].text).toBe(
+        "Marked 1 item(s) (1 already complete, no item at 99):\n1. ☑ a\n2. ☑ b\n3. ☐ c",
+      );
+    });
+
     it("clear empties the list", async () => {
       const mockPi = createMockPi();
       const mockCtx = createMockCommandContext();
