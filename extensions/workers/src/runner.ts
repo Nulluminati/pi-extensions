@@ -880,6 +880,9 @@ export async function startWorker(options: StartWorkerOptions): Promise<RunningW
   let lastActivityThinking = record.physicalThinkingLevel;
   // A blocker wakes the parent exactly once, however many reports arrive.
   let blockerWakeSent = false;
+  // A failed poll retries the same bytes every interval; log the first
+  // failure only, or a persistent failure floods the log.
+  let pollFailureLogged = false;
   const ingestTimer = setInterval(() => {
     void ingestNewSpoolBytes(spoolFile)
       .then((ingested) => {
@@ -915,7 +918,13 @@ export async function startWorker(options: StartWorkerOptions): Promise<RunningW
         // process on an unhandled rejection, which would end the parent
         // session instead of skipping the line.
       })
-      .catch(() => {});
+      .catch((error: Error) => {
+        if (pollFailureLogged) return;
+        pollFailureLogged = true;
+        console.error(
+          `[workers] spool ingest failed for ${record.name} (${record.id}): ${error.message}`,
+        );
+      });
   }, INGEST_POLL_MS);
   ingestTimer.unref?.();
 
@@ -1006,6 +1015,24 @@ export async function startWorker(options: StartWorkerOptions): Promise<RunningW
     resolveDone?.(record);
   }
 
+  /** Finalize from an event handler: settle `done` even when finalization
+   *  itself fails (spool scan, end-marker write). An unhandled rejection
+   *  here would exit the parent session, and an unsettled `done` would
+   *  hang the caller's tool call. */
+  const finishAndSettle = (
+    statusOverride?: WorkerRecord["status"],
+    errorOverride?: string,
+  ): void => {
+    finish(statusOverride, errorOverride)
+      .then(settle)
+      .catch((error: Error) => {
+        console.error(
+          `[workers] finalize failed for ${record.name} (${record.id}): ${error.message}`,
+        );
+        settle(record);
+      });
+  };
+
   /** Attach exit/timeout wiring to the child. Synchronous, called directly
    *  after spawn returns — never after an await. */
   function wireChildEvents(child: ChildProcess): void {
@@ -1023,10 +1050,10 @@ export async function startWorker(options: StartWorkerOptions): Promise<RunningW
       approvalChannel?.close();
       clearTimeout(timer);
       const timedOutError = `worker exceeded ${timeoutSeconds}s timeout`;
-      void finish(
+      finishAndSettle(
         cancelRequested ? "cancelled" : timedOut ? "timeout" : undefined,
         timedOut && !cancelRequested ? timedOutError : undefined,
-      ).then(settle);
+      );
     });
     child.on("error", (err) => {
       approvalChannel?.close();
@@ -1034,7 +1061,7 @@ export async function startWorker(options: StartWorkerOptions): Promise<RunningW
       // The error override reaches finalizeWorker before persistence and
       // notification, so the saved record, the notify, and the caller all
       // carry the same cause.
-      void finish("failed", err.message).then(settle);
+      finishAndSettle("failed", err.message);
     });
   }
 
@@ -1060,7 +1087,7 @@ export async function startWorker(options: StartWorkerOptions): Promise<RunningW
     clearInterval(ingestTimer);
     throw spawnError;
   }
-  if (child === undefined) void finish("failed", spawnError?.message).then(settle);
+  if (child === undefined) finishAndSettle("failed", spawnError?.message);
   if (child !== undefined && child.pid !== undefined) {
     record.pid = child.pid;
     // The child's start time completes its durable identity (pid + stamp):

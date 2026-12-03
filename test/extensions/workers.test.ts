@@ -175,6 +175,17 @@ sleep 30
 const BLOCKER_DONE_WORKER = `#!/bin/sh
 printf '%s\n' '{"type":"workers_blocker","at":123,"reason":"blocked briefly, worked around it"}' >> "$PI_WORKER_STREAM"
 ${SUCCESS_WORKER}`;
+/** One blocker (the poller's wake throws in the failure tests), then two
+ *  spaced tool lines: activity ingestion must continue across poll
+ *  failures, and the second line proves the poller is still alive. */
+const POLLER_FAILURE_WORKER = `#!/bin/sh
+printf '%s\n' '{"type":"workers_blocker","at":1,"reason":"first"}' >> "$PI_WORKER_STREAM"
+sleep 1
+printf '%s\n' '{"type":"tool_execution_start","toolName":"read","args":{"path":"a"}}'
+sleep 1
+printf '%s\n' '{"type":"tool_execution_start","toolName":"write","args":{"path":"b"}}'
+sleep 30
+`;
 
 /**
  * A late messenger-write teardown race can hit the temp dir between rm's
@@ -2373,6 +2384,82 @@ sleep 30
   it("the workers tool schema exposes the remove action", () => {
     const definition = mockPi.registerTool.mock.calls.find((c) => c[0].name === "workers")?.[0];
     expect(definition?.parameters.properties.action.enum).toContain("remove");
+  });
+
+  describe("poller and finalization failure handling", () => {
+    /** Both handler surfaces the poller can call, throwing: the blocker
+     *  wake and the activity notification each reject one poll iteration. */
+    const throwingEvents = () => ({
+      wake: () => {
+        throw new Error("wake exploded");
+      },
+      notify: vi.fn(),
+      onChange: vi.fn(),
+      onActivity: vi.fn(),
+    });
+    const startFailureWorker = async (workerId: string) => {
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      const running = await startWorker({
+        cwd,
+        task: "t",
+        model: "test-model",
+        thinkingLevel: "medium",
+        name: workerId.replace(/^w-/, ""),
+        timeoutMs: 60_000,
+        workerId,
+        extensionPaths: [],
+        events: throwingEvents(),
+        onRecord: async () => {},
+      });
+      return { errorSpy, running };
+    };
+
+    it("the spool poller survives handler failures and logs the first one only", async () => {
+      const fixture = await writeFixture(fixtureDir, "poller-failure.sh", POLLER_FAILURE_WORKER);
+      setEnv("PI_WORKER_COMMAND", fixture);
+      const { errorSpy, running } = await startFailureWorker("w-pollfail");
+      try {
+        // The blocker wake throws (first failure), the activity notification
+        // throws (second): both reject a poll iteration, which must never
+        // escape as an unhandled rejection, and only the first is logged.
+        await vi.waitFor(() => expect(running.record.activity?.tool).toBe("read"), {
+          timeout: 10_000,
+        });
+        await vi.waitFor(() => expect(running.record.activity?.toolCount).toBe(2), {
+          timeout: 10_000,
+        });
+        const ingestFailures = errorSpy.mock.calls.filter(([message]) =>
+          String(message).includes("spool ingest failed"),
+        );
+        expect(ingestFailures).toHaveLength(1);
+        expect(String(ingestFailures[0]?.[0])).toContain("w-pollfail");
+      } finally {
+        errorSpy.mockRestore();
+        await running.cancel();
+      }
+    });
+
+    it("a finalization failure settles done with the record and logs the cause", async () => {
+      const fixture = await writeFixture(fixtureDir, "finalize-failure.sh", SUCCESS_WORKER);
+      setEnv("PI_WORKER_COMMAND", fixture);
+      const { errorSpy, running } = await startFailureWorker("w-finfail");
+      try {
+        // finalizeWorker rejects on the completion wake; done must still
+        // settle with the finalized record instead of hanging the caller.
+        const settled = await running.done;
+        expect(settled.status).toBe("completed");
+        expect(settled.outputText).toContain("JWT tokens");
+        const finalizeFailures = errorSpy.mock.calls.filter(([message]) =>
+          String(message).includes("finalize failed"),
+        );
+        expect(finalizeFailures).toHaveLength(1);
+        expect(String(finalizeFailures[0]?.[0])).toContain("w-finfail");
+      } finally {
+        errorSpy.mockRestore();
+        // done is settled; cancel only awaits the already-rejected finish.
+        await running.cancel().catch(() => {});
+      }
+    });
   });
 
   describe("provision integration", () => {
