@@ -8,7 +8,7 @@ Gives Pi's input-area execution blocks one shared surface and a thin, state-colo
 - Direct `!command` output
 - Standard extension message boxes
 
-The extension reserves one terminal column and draws `▏` along the left edge. The first spacer row remains empty so consecutive blocks keep Pi's normal vertical rhythm.
+The extension reserves one terminal column and draws `▏` along the left edge. The rail sits on the block surface, so the surface continues to the first column of every line. The first spacer row remains empty so consecutive blocks keep Pi's normal vertical rhythm.
 
 Direct commands keep Pi's command header, streaming output, cancellation, truncation, expansion, and exit status. Their top and bottom rules are removed so they use the same surface-and-rail shell as agent tools.
 
@@ -47,4 +47,4 @@ A component whose render throws (for example, Pi's `addChild` crash when a tool 
 
 ## Compatibility
 
-The component and theme classes are exported by Pi, but prototype wrapping is not a formal styling API. Pi upgrades that alter these classes may require an extension update. The automated tests cover color computation, state transitions, direct-command normalization, narrow terminals, live palette updates, toggling, repeated startup, and shutdown restoration.
+The component and theme classes are exported by Pi, but prototype wrapping is not a formal styling API. Pi upgrades that alter these classes may require an extension update. The automated tests cover color computation, state transitions, direct-command normalization, rail surface alignment, narrow terminals, live palette updates, toggling, repeated startup, and shutdown restoration.

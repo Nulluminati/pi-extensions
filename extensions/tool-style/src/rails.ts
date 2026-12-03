@@ -27,7 +27,7 @@ const STYLED_BACKGROUNDS = new Set([
 // --- Types ---
 
 type ThemeColor = "accent" | "success" | "error" | "warning" | "bashMode" | "customMessageLabel";
-type ThemeBackground = "toolPendingBg" | "toolSuccessBg" | "toolErrorBg";
+type ThemeBackground = "toolPendingBg" | "toolSuccessBg" | "toolErrorBg" | "customMessageBg";
 type RenderFunction = (this: RenderInstance, width: number) => readonly string[];
 
 interface RenderInstance {
@@ -70,6 +70,7 @@ interface ThemePatchRecord {
 interface RailTheme {
   fg(color: ThemeColor, text: string): string;
   bg(color: ThemeBackground, text: string): string;
+  getBgAnsi(color: ThemeBackground): string;
 }
 
 export interface RailController {
@@ -117,6 +118,11 @@ function getBashBackground(instance: RenderInstance): ThemeBackground {
   }
 }
 
+function getToolBackground(instance: RenderInstance): ThemeBackground {
+  if (instance.isPartial !== false) return "toolPendingBg";
+  return instance.result?.isError ? "toolErrorBg" : "toolSuccessBg";
+}
+
 // --- Render styling ---
 
 function addRail(
@@ -124,6 +130,7 @@ function addRail(
   instance: RenderInstance,
   width: number,
   color: ThemeColor,
+  background: ThemeBackground,
   theme: RailTheme,
   styleDirectCommand: boolean,
   onRenderFailure?: (instance: RenderInstance) => void,
@@ -143,15 +150,25 @@ function addRail(
   const lines = styleDirectCommand ? removeDirectCommandBorders(rendered) : rendered;
   if (lines.length === 0) return lines;
   const rail = theme.fg(color, RAIL);
+  const surface = theme.getBgAnsi(background);
 
   return lines.map((line, index) => {
     if (index === 0) return line;
-    if (!styleDirectCommand) return normalizedWidth === 1 ? rail : `${rail}${line}`;
+    if (!styleDirectCommand) {
+      // Pi already paints every block line with a background escape of its own.
+      // Move the rail inside that surface, otherwise the rail cell is emitted
+      // before the background starts and keeps the terminal background as a
+      // lighter one-cell stripe down the left edge of the block.
+      const content = normalizedWidth === 1 ? "" : line;
+      const body = content.startsWith(surface) ? content.slice(surface.length) : content;
+      const reset = body.endsWith(BACKGROUND_RESET) ? "" : BACKGROUND_RESET;
+      return `${surface}${rail}${body}${reset}`;
+    }
 
     const content = normalizedWidth === 1 ? "" : line;
     const padding =
       normalizedWidth === 1 ? "" : " ".repeat(Math.max(0, innerWidth - visibleWidth(content)));
-    return theme.bg(getBashBackground(instance), `${rail}${content}${padding}`);
+    return theme.bg(background, `${rail}${content}${padding}`);
   });
 }
 
@@ -173,6 +190,7 @@ function isBorderLine(line: string | undefined): boolean {
 function patchRenderer(
   target: ComponentClass,
   getColor: (instance: RenderInstance) => ThemeColor,
+  getBackground: (instance: RenderInstance) => ThemeBackground,
   getTheme: () => RailTheme,
   isEnabled: () => boolean,
   styleDirectCommand = false,
@@ -189,6 +207,7 @@ function patchRenderer(
       this,
       width,
       getColor(this),
+      getBackground(this),
       getTheme(),
       styleDirectCommand,
       onRenderFailure,
@@ -265,6 +284,7 @@ export function installRailStyles(
     patchRenderer(
       targets.ToolExecutionComponent,
       getToolColor,
+      getToolBackground,
       getTheme,
       isEnabled,
       false,
@@ -273,6 +293,7 @@ export function installRailStyles(
     patchRenderer(
       targets.BashExecutionComponent,
       getBashColor,
+      getBashBackground,
       getTheme,
       isEnabled,
       true,
@@ -281,6 +302,7 @@ export function installRailStyles(
     patchRenderer(
       targets.CustomMessageComponent,
       () => "customMessageLabel",
+      () => "customMessageBg",
       getTheme,
       isEnabled,
       false,

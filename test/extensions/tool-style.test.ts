@@ -29,6 +29,9 @@ const ORIGINAL_RENDERERS = {
   themeBgAnsi: Theme.prototype.getBgAnsi,
 };
 
+const SURFACE = "\u001b[48;2;24;27;36m";
+const BG_RESET = "\u001b[49m";
+
 type MockRenderedComponent = {
   lines: string[];
   renderedWidth: number;
@@ -89,14 +92,14 @@ describe("tool-style-extension", () => {
     const { ctx } = await startExtension();
     const component = createToolComponent();
 
-    expect(component.render(20)[1]).toBe("<accent>▏</accent>content");
+    expect(component.render(20)[1]).toBe(`${SURFACE}<accent>▏</accent>content${BG_RESET}`);
 
     component.isPartial = false;
     component.result = { isError: false };
-    expect(component.render(20)[1]).toBe("<success>▏</success>content");
+    expect(component.render(20)[1]).toBe(`${SURFACE}<success>▏</success>content${BG_RESET}`);
 
     component.result = { isError: true };
-    expect(component.render(20)[1]).toBe("<error>▏</error>content");
+    expect(component.render(20)[1]).toBe(`${SURFACE}<error>▏</error>content${BG_RESET}`);
     expect(ctx.ui.theme.fg).toHaveBeenCalledWith("accent", "▏");
     expect(ctx.ui.theme.fg).toHaveBeenCalledWith("success", "▏");
     expect(ctx.ui.theme.fg).toHaveBeenCalledWith("error", "▏");
@@ -147,11 +150,46 @@ describe("tool-style-extension", () => {
     );
   });
 
+  it("uses the tool state background for the rail surface", async () => {
+    const { ctx } = await startExtension();
+    const component = createToolComponent();
+
+    component.render(20);
+    expect(ctx.ui.theme.getBgAnsi).toHaveBeenLastCalledWith("toolPendingBg");
+
+    component.isPartial = false;
+    component.result = { isError: true };
+    component.render(20);
+    expect(ctx.ui.theme.getBgAnsi).toHaveBeenLastCalledWith("toolErrorBg");
+
+    component.result = { isError: false };
+    component.render(20);
+    expect(ctx.ui.theme.getBgAnsi).toHaveBeenLastCalledWith("toolSuccessBg");
+  });
+
+  it("paints the rail on the block surface for tools, messages, and commands", async () => {
+    const { ctx } = await startExtension();
+    const blocks = [
+      { component: createToolComponent(), rail: "accent" },
+      { component: new StubCustomMessageComponent(), rail: "customMessageLabel" },
+      { component: createBashComponent(), rail: "bashMode" },
+    ];
+
+    for (const { component, rail } of blocks) {
+      const line = component.render(20)[1] ?? "";
+      expect(line.startsWith(SURFACE), JSON.stringify(line)).toBe(true);
+      expect(line.indexOf(`<${rail}>▏</${rail}>`), JSON.stringify(line)).toBeGreaterThan(0);
+    }
+    expect(ctx.ui.theme.getBgAnsi).toHaveBeenCalledWith("customMessageBg");
+  });
+
   it("uses the custom message label color for extension messages", async () => {
     await startExtension();
     const component = new StubCustomMessageComponent();
 
-    expect(component.render(20)[1]).toBe("<customMessageLabel>▏</customMessageLabel>content");
+    expect(component.render(20)[1]).toBe(
+      `${SURFACE}<customMessageLabel>▏</customMessageLabel>content${BG_RESET}`,
+    );
   });
 
   it("reserves one column for the rail and keeps the leading spacer unstyled", async () => {
@@ -162,7 +200,7 @@ describe("tool-style-extension", () => {
     const lines = component.render(5);
 
     expect(component.renderedWidth).toBe(4);
-    expect(lines).toEqual(["", "<accent>▏</accent>abcd"]);
+    expect(lines).toEqual(["", `${SURFACE}<accent>▏</accent>abcd${BG_RESET}`]);
   });
 
   it("renders safely in a one-column terminal", async () => {
@@ -170,7 +208,7 @@ describe("tool-style-extension", () => {
     const component = createToolComponent();
     component.lines = ["", "content"];
 
-    expect(component.render(1)).toEqual(["", "<accent>▏</accent>"]);
+    expect(component.render(1)).toEqual(["", `${SURFACE}<accent>▏</accent>${BG_RESET}`]);
     expect(component.renderedWidth).toBe(1);
   });
 
@@ -179,7 +217,11 @@ describe("tool-style-extension", () => {
     const component = createBashComponent();
     component.lines = ["", "────", "$ true", "output", "────"];
 
-    expect(component.render(1)).toEqual(["", "<bashMode>▏</bashMode>", "<bashMode>▏</bashMode>"]);
+    expect(component.render(1)).toEqual([
+      "",
+      `${SURFACE}<bashMode>▏</bashMode>${BG_RESET}`,
+      `${SURFACE}<bashMode>▏</bashMode>${BG_RESET}`,
+    ]);
     expect(ctx.ui.theme.bg).toHaveBeenCalledWith("toolPendingBg", "<bashMode>▏</bashMode>");
   });
 
@@ -250,7 +292,7 @@ describe("tool-style-extension", () => {
     expect(ctx.ui.notify).toHaveBeenNthCalledWith(1, "Tool style disabled", "info");
 
     await toggle("", ctx);
-    expect(component.render(20)[1]).toBe("<accent>▏</accent>content");
+    expect(component.render(20)[1]).toBe(`${SURFACE}<accent>▏</accent>content${BG_RESET}`);
     expect(ctx.ui.notify).toHaveBeenNthCalledWith(2, "Tool style enabled", "info");
     expect(ctx.ui.setWidget).toHaveBeenCalledWith("tool-style-refresh", []);
     expect(ctx.ui.setWidget).toHaveBeenCalledWith("tool-style-refresh", undefined);
@@ -318,7 +360,7 @@ describe("tool-style-extension", () => {
 
     expect(surfaceMocks.stop).toHaveBeenCalledOnce();
     const component = createToolComponent();
-    expect(component.render(20)[1]).toBe("<accent>▏</accent>content");
+    expect(component.render(20)[1]).toBe(`${SURFACE}<accent>▏</accent>content${BG_RESET}`);
   });
 
   it("does nothing when no TUI is available", async () => {
@@ -359,5 +401,9 @@ function createBashComponent(): MockBashExecutionComponent {
 function createStyledContext() {
   const ctx = createMockCommandContext();
   ctx.ui.theme.fg = vi.fn((color: string, text: string) => `<${color}>${text}</${color}>`);
+  // Mirror the patched Theme: tool and custom-message backgrounds render as the
+  // computed pywal surface, and getBgAnsi returns that surface escape.
+  ctx.ui.theme.getBgAnsi = vi.fn(() => SURFACE);
+  ctx.ui.theme.bg = vi.fn((_color: string, text: string) => `${SURFACE}${text}${BG_RESET}`);
   return ctx;
 }

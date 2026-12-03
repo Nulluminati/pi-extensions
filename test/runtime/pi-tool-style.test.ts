@@ -12,6 +12,7 @@ const { initTheme, theme } = await import(
   pathToFileURL(resolve(agentDist, "modes/interactive/theme/theme.js")).href
 );
 const ui = fakeTui({ terminal: { rows: 30, columns: 80 } });
+const BACKGROUND_RESET = "\u001b[49m";
 let controller: RailController | undefined;
 const renderFailure = vi.fn();
 
@@ -88,6 +89,49 @@ describe("Tool Style with real Pi 1.5.0 renderers", () => {
       expect(updated?.indexOf(marker)).toBe(3 - outputPad);
     }
     expect(renderFailure).not.toHaveBeenCalled();
+  });
+
+  it("keeps the rail on the block surface at width 20", () => {
+    const width = 20;
+    const toolComponent = tool(1);
+    toolComponent.updateResult({
+      content: [{ type: "text", text: "tool output" }],
+      isError: true,
+    });
+    const blocks = [
+      { component: toolComponent, marker: "tool output", token: "toolErrorBg" },
+      { component: bash(1), marker: "shell output", token: "toolSuccessBg" },
+      { component: customMessage(1), marker: "message output", token: "customMessageBg" },
+    ] as const;
+
+    for (const { component, marker, token } of blocks) {
+      const surface = theme.getBgAnsi(token);
+      const line = component.render(width).find((value: string) => value.includes(marker)) ?? "";
+
+      expect(surface).not.toBe("");
+      expect(line.startsWith(surface), JSON.stringify(line)).toBe(true);
+      expect(line.indexOf("▏"), JSON.stringify(line)).toBeGreaterThan(surface.length);
+      expect(line.split(surface), JSON.stringify(line)).toHaveLength(2);
+      expect(line.endsWith(BACKGROUND_RESET), JSON.stringify(line)).toBe(true);
+      expect(stripVTControlCharacters(line).startsWith("▏")).toBe(true);
+    }
+  });
+
+  it("closes the surface it opens when Pi does not paint the block background", () => {
+    const component = new sdk.CustomMessageComponent(
+      { customType: "test", content: [{ type: "text", text: "message output" }], display: true },
+      () => new Text("message output", 0, 0),
+      undefined,
+      1,
+    );
+    const surface = theme.getBgAnsi("customMessageBg");
+    const line =
+      component.render(20).find((value: string) => value.includes("message output")) ?? "";
+
+    expect(line.startsWith(surface), JSON.stringify(line)).toBe(true);
+    expect(stripVTControlCharacters(line).startsWith("▏"), JSON.stringify(line)).toBe(true);
+    expect(line.endsWith(BACKGROUND_RESET), JSON.stringify(line)).toBe(true);
+    expect(line.split(surface), JSON.stringify(line)).toHaveLength(2);
   });
 
   it.each([1, 7, 40])("keeps every rendered line within %i columns", (width) => {
