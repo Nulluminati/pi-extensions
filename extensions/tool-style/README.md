@@ -8,7 +8,7 @@ Gives Pi's input-area execution blocks one shared surface and a thin, state-colo
 - Direct `!command` output
 - Standard extension message boxes
 
-The extension reserves one terminal column and draws `▏` along the left edge. The rail sits on the block surface, so the surface continues to the first column of every line. The first spacer row remains empty so consecutive blocks keep Pi's normal vertical rhythm.
+The extension reserves one terminal column and draws `▏` along the left edge. The rail sits on the block surface, so the surface reaches the first column of every line. Where a renderer paints no background of its own, the surface covers only the rail cell. The first spacer row remains empty so consecutive blocks keep Pi's normal vertical rhythm.
 
 Direct commands keep Pi's command header, streaming output, cancellation, truncation, expansion, and exit status. Their top and bottom rules are removed so they use the same surface-and-rail shell as agent tools.
 

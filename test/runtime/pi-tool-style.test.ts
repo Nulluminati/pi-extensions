@@ -11,6 +11,9 @@ const agentDist = dirname(fileURLToPath(import.meta.resolve("@earendil-works/pi-
 const { initTheme, theme } = await import(
   pathToFileURL(resolve(agentDist, "modes/interactive/theme/theme.js")).href
 );
+const { createEditToolDefinition } = await import(
+  pathToFileURL(resolve(agentDist, "core/tools/edit.js")).href
+);
 const ui = fakeTui({ terminal: { rows: 30, columns: 80 } });
 const BACKGROUND_RESET = "\u001b[49m";
 let controller: RailController | undefined;
@@ -62,6 +65,18 @@ function customMessage(outputPad: number) {
     undefined,
     undefined,
     outputPad,
+  );
+}
+
+function editTool() {
+  return new sdk.ToolExecutionComponent(
+    "edit",
+    "call-1",
+    { path: "does-not-exist.txt", edits: [{ oldText: "old", newText: "new" }] },
+    { outputPad: 1, showImages: false },
+    createEditToolDefinition(process.cwd(), {}),
+    ui,
+    process.cwd(),
   );
 }
 
@@ -117,7 +132,7 @@ describe("Tool Style with real Pi 1.5.0 renderers", () => {
     }
   });
 
-  it("closes the surface it opens when Pi does not paint the block background", () => {
+  it("gives the rail cell the surface and closes it on lines Pi does not paint", () => {
     const component = new sdk.CustomMessageComponent(
       { customType: "test", content: [{ type: "text", text: "message output" }], display: true },
       () => new Text("message output", 0, 0),
@@ -130,8 +145,67 @@ describe("Tool Style with real Pi 1.5.0 renderers", () => {
 
     expect(line.startsWith(surface), JSON.stringify(line)).toBe(true);
     expect(stripVTControlCharacters(line).startsWith("▏"), JSON.stringify(line)).toBe(true);
-    expect(line.endsWith(BACKGROUND_RESET), JSON.stringify(line)).toBe(true);
     expect(line.split(surface), JSON.stringify(line)).toHaveLength(2);
+    // The surface closes right after the rail cell, so the rest of the line keeps
+    // whatever colors the custom renderer chose.
+    expect(line.indexOf(BACKGROUND_RESET), JSON.stringify(line)).toBeLessThan(
+      line.indexOf("message output"),
+    );
+  });
+
+  it("keeps the rail on Pi's token backgrounds when no pywal surface exists", () => {
+    controller?.restore();
+    controller = installRailStyles(
+      sdk,
+      () => theme,
+      () => undefined,
+      true,
+      renderFailure,
+    );
+    const toolComponent = tool(1);
+    toolComponent.updateResult({
+      content: [{ type: "text", text: "tool output" }],
+      isError: false,
+    });
+    const blocks = [
+      { component: toolComponent, marker: "tool output", token: "toolSuccessBg" },
+      { component: bash(1), marker: "shell output", token: "toolSuccessBg" },
+      { component: customMessage(1), marker: "message output", token: "customMessageBg" },
+    ] as const;
+
+    // Without a surface the patch is inert, so these are Pi's own token colors.
+    expect(theme.getBgAnsi("toolPendingBg")).not.toBe(theme.getBgAnsi("toolSuccessBg"));
+
+    for (const { component, marker, token } of blocks) {
+      const surface = theme.getBgAnsi(token);
+      const line = component.render(20).find((value: string) => value.includes(marker)) ?? "";
+
+      expect(surface, token).not.toBe("");
+      expect(theme.bg(token, "x"), token).toBe(`${surface}x${BACKGROUND_RESET}`);
+      expect(line.startsWith(surface), JSON.stringify(line)).toBe(true);
+      expect(line.split(surface), JSON.stringify(line)).toHaveLength(2);
+      expect(stripVTControlCharacters(line).startsWith("▏"), JSON.stringify(line)).toBe(true);
+    }
+  });
+
+  it("keeps the rail on the surface for the edit tool's self-render block", () => {
+    const component = editTool();
+    component.setArgsComplete();
+    component.updateResult({
+      content: [{ type: "text", text: "Could not edit file" }],
+      isError: true,
+    });
+    const surface = theme.getBgAnsi("toolErrorBg");
+    const lines = component.render(40);
+
+    expect(lines.length).toBeGreaterThan(2);
+    expect(lines[0]).toBe("");
+    for (const line of lines.slice(1)) {
+      expect(line.startsWith(surface), JSON.stringify(line)).toBe(true);
+      expect(line.split(surface), JSON.stringify(line)).toHaveLength(2);
+      expect(stripVTControlCharacters(line).startsWith("▏"), JSON.stringify(line)).toBe(true);
+      expect(visibleWidth(line)).toBeLessThanOrEqual(40);
+    }
   });
 
   it.each([1, 7, 40])("keeps every rendered line within %i columns", (width) => {

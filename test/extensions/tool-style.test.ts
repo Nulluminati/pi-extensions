@@ -92,14 +92,14 @@ describe("tool-style-extension", () => {
     const { ctx } = await startExtension();
     const component = createToolComponent();
 
-    expect(component.render(20)[1]).toBe(`${SURFACE}<accent>▏</accent>content${BG_RESET}`);
+    expect(component.render(20)[1]).toBe(`${SURFACE}<accent>▏</accent>${BG_RESET}content`);
 
     component.isPartial = false;
     component.result = { isError: false };
-    expect(component.render(20)[1]).toBe(`${SURFACE}<success>▏</success>content${BG_RESET}`);
+    expect(component.render(20)[1]).toBe(`${SURFACE}<success>▏</success>${BG_RESET}content`);
 
     component.result = { isError: true };
-    expect(component.render(20)[1]).toBe(`${SURFACE}<error>▏</error>content${BG_RESET}`);
+    expect(component.render(20)[1]).toBe(`${SURFACE}<error>▏</error>${BG_RESET}content`);
     expect(ctx.ui.theme.fg).toHaveBeenCalledWith("accent", "▏");
     expect(ctx.ui.theme.fg).toHaveBeenCalledWith("success", "▏");
     expect(ctx.ui.theme.fg).toHaveBeenCalledWith("error", "▏");
@@ -183,12 +183,23 @@ describe("tool-style-extension", () => {
     expect(ctx.ui.theme.getBgAnsi).toHaveBeenCalledWith("customMessageBg");
   });
 
+  it("moves the rail inside the surface Pi already painted on the line", async () => {
+    await startExtension();
+    const component = createToolComponent();
+    component.lines = ["", `${SURFACE}c${BG_RESET}`];
+
+    expect(component.render(40)).toEqual(["", `${SURFACE}<accent>▏</accent>c${BG_RESET}`]);
+
+    component.lines = ["", `${SURFACE}c`];
+    expect(component.render(40)).toEqual(["", `${SURFACE}<accent>▏</accent>c${BG_RESET}`]);
+  });
+
   it("uses the custom message label color for extension messages", async () => {
     await startExtension();
     const component = new StubCustomMessageComponent();
 
     expect(component.render(20)[1]).toBe(
-      `${SURFACE}<customMessageLabel>▏</customMessageLabel>content${BG_RESET}`,
+      `${SURFACE}<customMessageLabel>▏</customMessageLabel>${BG_RESET}content`,
     );
   });
 
@@ -200,7 +211,7 @@ describe("tool-style-extension", () => {
     const lines = component.render(5);
 
     expect(component.renderedWidth).toBe(4);
-    expect(lines).toEqual(["", `${SURFACE}<accent>▏</accent>abcd${BG_RESET}`]);
+    expect(lines).toEqual(["", `${SURFACE}<accent>▏</accent>${BG_RESET}abcd`]);
   });
 
   it("renders safely in a one-column terminal", async () => {
@@ -292,7 +303,7 @@ describe("tool-style-extension", () => {
     expect(ctx.ui.notify).toHaveBeenNthCalledWith(1, "Tool style disabled", "info");
 
     await toggle("", ctx);
-    expect(component.render(20)[1]).toBe(`${SURFACE}<accent>▏</accent>content${BG_RESET}`);
+    expect(component.render(20)[1]).toBe(`${SURFACE}<accent>▏</accent>${BG_RESET}content`);
     expect(ctx.ui.notify).toHaveBeenNthCalledWith(2, "Tool style enabled", "info");
     expect(ctx.ui.setWidget).toHaveBeenCalledWith("tool-style-refresh", []);
     expect(ctx.ui.setWidget).toHaveBeenCalledWith("tool-style-refresh", undefined);
@@ -360,7 +371,7 @@ describe("tool-style-extension", () => {
 
     expect(surfaceMocks.stop).toHaveBeenCalledOnce();
     const component = createToolComponent();
-    expect(component.render(20)[1]).toBe(`${SURFACE}<accent>▏</accent>content${BG_RESET}`);
+    expect(component.render(20)[1]).toBe(`${SURFACE}<accent>▏</accent>${BG_RESET}content`);
   });
 
   it("does nothing when no TUI is available", async () => {

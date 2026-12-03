@@ -155,14 +155,19 @@ function addRail(
   return lines.map((line, index) => {
     if (index === 0) return line;
     if (!styleDirectCommand) {
-      // Pi already paints every block line with a background escape of its own.
-      // Move the rail inside that surface, otherwise the rail cell is emitted
-      // before the background starts and keeps the terminal background as a
-      // lighter one-cell stripe down the left edge of the block.
+      // Pi paints most block lines with a background escape of its own. Move the
+      // rail inside that surface, otherwise the rail cell is emitted before the
+      // background starts and keeps the terminal background as a lighter
+      // one-cell stripe down the left edge of the block.
       const content = normalizedWidth === 1 ? "" : line;
-      const body = content.startsWith(surface) ? content.slice(surface.length) : content;
-      const reset = body.endsWith(BACKGROUND_RESET) ? "" : BACKGROUND_RESET;
-      return `${surface}${rail}${body}${reset}`;
+      if (content.startsWith(surface)) {
+        const body = content.slice(surface.length);
+        const close = body.endsWith(BACKGROUND_RESET) ? "" : BACKGROUND_RESET;
+        return `${surface}${rail}${body}${close}`;
+      }
+      // Pi paints this line with no surface. Give the rail cell the block surface
+      // and close it again, so the rest of the line keeps its own colors.
+      return `${surface}${rail}${BACKGROUND_RESET}${content}`;
     }
 
     const content = normalizedWidth === 1 ? "" : line;
