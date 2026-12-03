@@ -101,6 +101,13 @@ describe("bash-allow", () => {
       });
     }
   });
+  it("does not suggest turning off enforcement in the powershell reason", async () => {
+    const { call } = await setup("pwd:*");
+    const result = (await call("pwd", "powershell")) as { reason: string } | undefined;
+    if (!result) throw new Error("powershell should be blocked");
+    expect(result.reason).not.toMatch(/unset/i);
+    expect(result.reason).not.toMatch(/disable/i);
+  });
   it("fails closed for the powershell tool on a malformed list", async () => {
     const { call } = await setup("a,,b");
     expect(await call("pwd", "powershell")).toEqual({

@@ -13,7 +13,7 @@ const SHELL_TOOLS = new Set(["bash", "background", "monitor"]);
 // the powershell tool by name whenever a list is set.
 const POWERSHELL_TOOL = "powershell";
 const POWERSHELL_REFUSAL =
-  "bash-allow blocks the powershell tool: a POSIX command list cannot describe PowerShell. Unset the list to use PowerShell.";
+  "bash-allow blocks the powershell tool: a POSIX command list cannot describe PowerShell.";
 const SUPPORTED_SHELL_NAMES = new Set(["bash", "sh", "bash.exe", "sh.exe"]);
 
 // --- Helpers ---
