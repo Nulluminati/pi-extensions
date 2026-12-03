@@ -1,5 +1,6 @@
 import { createModelConfigFlow } from "../../../lib/model-picker.ts";
 import {
+  assertWorkerModelUsable,
   DEFAULT_WORKER_THINKING_LEVEL,
   isWorkerThinkingLevel,
   loadWorkerModelConfig,
@@ -17,6 +18,7 @@ const flow = createModelConfigFlow({
   loadConfig: loadWorkerModelConfig,
   defaultThinkingLevel: DEFAULT_WORKER_THINKING_LEVEL,
   saveConfig: (config) => saveWorkerModelConfig(config, resolveWorkerModelConfigPath()),
+  validate: (config, ctx) => assertWorkerModelUsable(config, ctx),
 });
 
 export const applyWorkerConfig = flow.applyConfig;

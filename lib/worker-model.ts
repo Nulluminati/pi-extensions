@@ -6,11 +6,12 @@
  * Nothing is hardcoded. spawn_worker fails with a descriptive error when no
  * worker model is configured. The selected model and thinking level are passed
  * to every worker process as `--model` and `--thinking`; the child resolves its
- * own auth.
+ * own auth. `/worker-model` resolves the model before saving.
  */
 
 import { readFileSync } from "node:fs";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { isNodeError } from "./errors.ts";
 import { writeJsonAtomic } from "./json-atomic.ts";
@@ -162,6 +163,32 @@ export async function saveWorkerModelConfig(
 }
 
 // --- Resolution ---
+
+/**
+ * Reject a worker model the session cannot use. `/worker-model` validates
+ * before saving, so a typo cannot leave a config that breaks every later
+ * spawn_worker. Throws a user-facing message, like
+ * resolveSmallModelFromConfig.
+ */
+export async function assertWorkerModelUsable(
+  config: WorkerModelConfig,
+  ctx: ExtensionContext,
+): Promise<void> {
+  const label = `${config.provider}/${config.model}`;
+  const replaceAdvice = "Run /worker-model to replace it.";
+  const model = ctx.modelRegistry.find(config.provider, config.model);
+  if (!model) throw new Error(`Global worker model not found: ${label}. ${replaceAdvice}`);
+  if (!model.input.includes("text")) {
+    throw new Error(`Global worker model ${label} does not accept text. ${replaceAdvice}`);
+  }
+
+  const authResult = await ctx.modelRegistry.getApiKeyAndHeaders(model);
+  if (!authResult?.ok || !authResult.apiKey) {
+    throw new Error(
+      `No credentials for global worker model ${label}. Configure its provider first.`,
+    );
+  }
+}
 
 /**
  * Resolve the configured model for a delegated worker. The environment layers

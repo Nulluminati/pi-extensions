@@ -1,6 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Api, Model } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import workerModelExtension from "../../extensions/worker-model/worker-model.ts";
 import { createMockCommandContext, createMockModel } from "../mocks/context-mocks.ts";
@@ -21,6 +22,13 @@ function configPath(): string {
   const directory = mkdtempSync(join(tmpdir(), "worker-model-test-"));
   temporaryDirectories.push(directory);
   return join(directory, "worker-model.json");
+}
+
+/** Registry lookup over a fixed list, so find() and getAvailable() agree. */
+function findInList(models: Model<Api>[]) {
+  return vi.fn((provider: string, model: string) =>
+    models.find((entry) => entry.provider === provider && entry.id === model),
+  );
 }
 
 describe("worker-model-extension", () => {
@@ -57,6 +65,7 @@ describe("worker-model-extension", () => {
       maxTokens: 64_000,
     });
     ctx.modelRegistry.getAvailable = vi.fn(() => [flashModel, haikuModel]);
+    ctx.modelRegistry.find = findInList([flashModel, haikuModel]);
 
     let initialRender = "";
     ctx.ui.custom = mockFn(
@@ -94,6 +103,11 @@ describe("worker-model-extension", () => {
     const pi = createMockPi();
     const ctx = createMockCommandContext();
     ctx.modelRegistry.getAvailable = vi.fn(() => (ctx.model ? [ctx.model] : []));
+    ctx.modelRegistry.find = vi.fn((provider: string, model: string) =>
+      provider === "synthetic" && model === "hf:zai-org/GLM-5.3-Flash"
+        ? createMockModel({ provider: "synthetic", id: "hf:zai-org/GLM-5.3-Flash" })
+        : undefined,
+    );
     await workerModelExtension(pi);
 
     await getCommandHandler(pi, "worker-model")("synthetic/hf:zai-org/GLM-5.3-Flash xhigh", ctx);
@@ -157,6 +171,11 @@ describe("worker-model-extension", () => {
     );
     const pi = createMockPi();
     const ctx = createMockCommandContext();
+    ctx.modelRegistry.find = vi.fn((provider: string, model: string) =>
+      provider === "opencode-go" && model === "deepseek-flash"
+        ? createMockModel({ provider: "opencode-go", id: "deepseek-flash" })
+        : undefined,
+    );
     await workerModelExtension(pi);
 
     await getCommandHandler(pi, "worker-model")("thinking high", ctx);
@@ -166,6 +185,99 @@ describe("worker-model-extension", () => {
       model: "deepseek-flash",
       thinkingLevel: "high",
     });
+  });
+
+  it("rejects a model that is not in the registry and keeps the saved config", async () => {
+    const path = configPath();
+    vi.stubEnv("PI_WORKER_MODEL_CONFIG", path);
+    vi.stubEnv("PI_WORKER_MODEL", "");
+    const saved = {
+      provider: "synthetic",
+      model: "hf:zai-org/GLM-5.3-Flash",
+      thinkingLevel: "high",
+    };
+    writeFileSync(path, JSON.stringify(saved));
+    const pi = createMockPi();
+    const ctx = createMockCommandContext();
+    ctx.modelRegistry.find = vi.fn(() => undefined);
+    await workerModelExtension(pi);
+
+    await getCommandHandler(pi, "worker-model")("ghost-provider/ghost-model", ctx);
+
+    expect(ctx.ui.notify).toHaveBeenCalledWith(
+      "Global worker model not found: ghost-provider/ghost-model. Run /worker-model to replace it.",
+      "error",
+    );
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual(saved);
+  });
+
+  it("rejects a model that does not accept text", async () => {
+    const path = configPath();
+    vi.stubEnv("PI_WORKER_MODEL_CONFIG", path);
+    vi.stubEnv("PI_WORKER_MODEL", "");
+    const pi = createMockPi();
+    const ctx = createMockCommandContext();
+    ctx.modelRegistry.find = vi.fn(() =>
+      createMockModel({ provider: "image-provider", id: "image-only", input: ["image"] }),
+    );
+    await workerModelExtension(pi);
+
+    await getCommandHandler(pi, "worker-model")("image-provider/image-only", ctx);
+
+    expect(ctx.ui.notify).toHaveBeenCalledWith(
+      "Global worker model image-provider/image-only does not accept text. Run /worker-model to replace it.",
+      "error",
+    );
+    expect(() => readFileSync(path)).toThrow();
+  });
+
+  it("rejects a model without credentials and keeps the saved config", async () => {
+    const path = configPath();
+    vi.stubEnv("PI_WORKER_MODEL_CONFIG", path);
+    vi.stubEnv("PI_WORKER_MODEL", "");
+    const saved = {
+      provider: "synthetic",
+      model: "hf:zai-org/GLM-5.3-Flash",
+      thinkingLevel: "high",
+    };
+    writeFileSync(path, JSON.stringify(saved));
+    const pi = createMockPi();
+    const ctx = createMockCommandContext();
+    ctx.modelRegistry.find = findInList([
+      createMockModel({ provider: "synthetic", id: "hf:zai-org/GLM-5.3-Flash" }),
+    ]);
+    ctx.modelRegistry.getApiKeyAndHeaders = vi.fn(() =>
+      Promise.resolve({ ok: false, error: "Missing API key" }),
+    );
+    await workerModelExtension(pi);
+
+    await getCommandHandler(pi, "worker-model")("synthetic/hf:zai-org/GLM-5.3-Flash", ctx);
+
+    expect(ctx.ui.notify).toHaveBeenCalledWith(
+      "No credentials for global worker model synthetic/hf:zai-org/GLM-5.3-Flash. Configure its provider first.",
+      "error",
+    );
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual(saved);
+  });
+
+  it("rejects an unknown model when only the thinking level changes", async () => {
+    const path = configPath();
+    vi.stubEnv("PI_WORKER_MODEL_CONFIG", path);
+    vi.stubEnv("PI_WORKER_MODEL", "");
+    const saved = { provider: "opencode-go", model: "deepseek-flash", thinkingLevel: "low" };
+    writeFileSync(path, JSON.stringify(saved));
+    const pi = createMockPi();
+    const ctx = createMockCommandContext();
+    ctx.modelRegistry.find = vi.fn(() => undefined);
+    await workerModelExtension(pi);
+
+    await getCommandHandler(pi, "worker-model")("thinking high", ctx);
+
+    expect(ctx.ui.notify).toHaveBeenCalledWith(
+      "Global worker model not found: opencode-go/deepseek-flash. Run /worker-model to replace it.",
+      "error",
+    );
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual(saved);
   });
 
   it("warns and keeps the config when PI_WORKER_MODEL overrides it", async () => {
