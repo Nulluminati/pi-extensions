@@ -249,6 +249,69 @@ describe("fixed-family fallback virtual models", () => {
       expect(ctx.modelRegistry.classify).not.toHaveBeenCalled();
     });
 
+    it("keeps the exhausted pool inside the failure sequence until the user prompts again", async () => {
+      const failures = chain.flatMap((spec, index) => [
+        assistant(`transient-${index}-a`, spec, "503 service unavailable"),
+        assistant(`transient-${index}-b`, spec, "503 service unavailable"),
+      ]);
+      const { route, ctx } = await boot(profile, false, failures);
+      const last = chain[chain.length - 1] ?? primary;
+      await expect(route({ reason: "continuation", state: state(last) })).rejects.toThrow(
+        /exhausted|credentials/,
+      );
+      // The next user message starts a new failure sequence on every endpoint in the family.
+      ctx.sessionManager.getBranch.mockReturnValue(
+        sessionEntries([
+          ...failures,
+          {
+            type: "message",
+            id: "next-prompt",
+            message: { role: "user", content: "Carry on", timestamp: 2 },
+          },
+        ]),
+      );
+      const recovered = await route({ reason: "user", state: state(primary) });
+      expect(`${recovered.model.provider}/${recovered.model.id}`).toBe(primary);
+      expect(recovered.state).toEqual(state(primary));
+    });
+
+    it("keeps a quota exclusion across user prompts", async () => {
+      const entries = [
+        assistant("quota", primary, "weekly usage limit reached"),
+        {
+          type: "message",
+          id: "next-prompt",
+          message: { role: "user", content: "Carry on", timestamp: 2 },
+        },
+      ];
+      const { route } = await boot(profile, false, entries);
+      const result = await route({ reason: "user", state: state(primary) });
+      expect(`${result.model.provider}/${result.model.id}`).toBe(alternate);
+    });
+
+    it("restarts the consecutive temporary-failure count at a new user prompt", async () => {
+      const entries = [
+        assistant("first", primary, "503 service unavailable"),
+        assistant("second", primary, "503 service unavailable"),
+        {
+          type: "message",
+          id: "next-prompt",
+          message: { role: "user", content: "Carry on", timestamp: 2 },
+        },
+      ];
+      const { route, ctx } = await boot(profile, false, entries);
+      const recovered = await route({ reason: "user", state: state(primary) });
+      expect(`${recovered.model.provider}/${recovered.model.id}`).toBe(primary);
+      const third = assistant("third", primary, "503 service unavailable");
+      ctx.sessionManager.getBranch.mockReturnValue(sessionEntries([...entries, third]));
+      const result = await route({
+        reason: "retry",
+        state: state(primary),
+        failed: { model: model(primary), message: third.message },
+      });
+      expect(`${result.model.provider}/${result.model.id}`).toBe(primary);
+    });
+
     it.each([
       "401 unauthorized",
       "403 permission denied",

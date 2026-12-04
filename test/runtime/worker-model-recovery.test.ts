@@ -343,6 +343,27 @@ describe("real SDK worker recovery with offline providers", () => {
     },
   );
 
+  it("recovers the provider pool at the next user prompt after an outage", async () => {
+    const { ai, session, providers } = await offlineSession();
+    for (const provider of providers)
+      provider.setResponses(
+        Array.from({ length: 12 }, () =>
+          ai.fauxAssistantMessage("", {
+            stopReason: "error",
+            errorMessage: "503 service unavailable",
+          }),
+        ),
+      );
+    await session.prompt("Find configuration");
+    expect(providers.map((provider) => provider.state.callCount)).toEqual([2, 2, 2]);
+    // The outage ends. A new user message starts a new failure sequence, so the chain walks
+    // its providers in order again and stops after at most two failures on each.
+    providers[2].setResponses([ai.fauxAssistantMessage("recovered")]);
+    await session.prompt("The outage is over. Find configuration again.");
+    expect(providers.map((provider) => provider.state.callCount)).toEqual([4, 4, 3]);
+    expect(session.getLastAssistantText()).toBe("recovered");
+  });
+
   it.each(["401 unauthorized", "maximum context length exceeded"])(
     "does not change providers for %s",
     async (errorMessage) => {

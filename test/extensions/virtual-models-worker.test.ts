@@ -726,6 +726,58 @@ describe("opt-in automatic worker model policy", () => {
     expect(route.model.id).toBe("glm-5.3-flash");
   });
 
+  it("retries the whole pool after a new user prompt clears temporary exclusions", async () => {
+    const failures = Object.values(MODEL_POOL).flatMap((spec) => [
+      assistant(`${spec}-a`, spec, "503 service unavailable"),
+      assistant(`${spec}-b`, spec, "503 service unavailable"),
+    ]);
+    const { ctx, router } = await boot(failures);
+    await expect(router.route(request({ reason: "continuation" }), ctx)).rejects.toThrow(
+      /pool|available/i,
+    );
+    ctx.sessionManager.getBranch.mockReturnValue(
+      sessionEntries([
+        ...failures,
+        { type: "message", id: "next-assignment", message: assignment.message },
+      ]),
+    );
+    const recovered = await router.route(request({ reason: "user" }), ctx);
+    expect(`${recovered.model.provider}/${recovered.model.id}`).toBe(MODEL_POOL.glm);
+  });
+
+  it("restarts the temporary-failure count at a new user prompt", async () => {
+    const failing = (id: string) => assistant(id, MODEL_POOL.glm, "503 service unavailable");
+    const entries = [
+      assignment,
+      failing("first"),
+      failing("second"),
+      { ...assignment, id: "second-assignment" },
+    ];
+    const { ctx, router } = await boot(entries);
+    const recovered = await router.route(
+      request({
+        reason: "user",
+        state: { policyVersion: "worker-auto-v1", modelSpec: MODEL_POOL.glm },
+      }),
+      ctx,
+    );
+    expect(recovered.model.id).toBe("glm-5.3-flash");
+    const third = failing("third");
+    entries.push(third);
+    const retry = await router.route(
+      request({
+        reason: "retry",
+        state: recovered.state,
+        failed: {
+          model: model(MODEL_POOL.glm),
+          message: third.message as ReturnType<typeof fauxAssistantMessage>,
+        },
+      }),
+      ctx,
+    );
+    expect(retry.model.id).toBe("glm-5.3-flash");
+  });
+
   it("restores availability from the active branch without leaking a different branch's quota", async () => {
     const { ctx, router } = await boot([
       assistant("quota", MODEL_POOL.glm, "weekly usage limit reached"),

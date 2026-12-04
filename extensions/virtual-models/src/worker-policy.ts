@@ -51,6 +51,16 @@ export function workerOrder(prompt: string): string[] {
   return [...WORKER_TARGETS.glm, ...WORKER_TARGETS.deepseek, ...WORKER_TARGETS.sol];
 }
 
+/**
+ * A user message starts a new failure sequence. Temporary exclusions and counts describe the
+ * sequence that produced them, so they do not outlive it. Quota exclusions describe the
+ * account and persist until a success from that provider.
+ */
+function resetTransientFailures(history: WorkerHistory): void {
+  history.blockedModels.clear();
+  history.failures.clear();
+}
+
 /** Raw branch entries retain failed attempts even when Pi omits them from provider context. */
 export function workerHistory(entries: readonly unknown[]): WorkerHistory {
   const history: WorkerHistory = {
@@ -74,6 +84,7 @@ export function workerHistory(entries: readonly unknown[]): WorkerHistory {
     if (message.role === "user") {
       history.prompt = extractText(message.content).slice(0, 12000);
       delete history.latest;
+      resetTransientFailures(history);
     }
     if (message.role !== "assistant") continue;
     // An unsupported latest assistant must not expose an older physical failure as recoverable.

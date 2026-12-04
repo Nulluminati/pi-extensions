@@ -81,6 +81,7 @@ Pi's own compact-and-retry after a context overflow or a truncated response retu
 An overflow leaves the endpoint's consecutive-failure count unchanged, so the request bound below still holds.
 
 For an uninterrupted failure sequence, each physical endpoint receives at most two failed agent requests.
+A user message ends the sequence, so the next sequence restarts every temporary-failure count.
 The six `worker-auto-v1` endpoints permit at most twelve such requests; selecting Codex can stop the sequence earlier.
 Its quota-only sequence stops after at most four failed requests, one per provider.
 Each profile stops when no eligible destination remains. The existing worker timeout still applies to workers.
@@ -88,6 +89,9 @@ The policy does not bound provider response time or internal transport retries i
 
 Availability knowledge comes from raw assistant entries on the current session branch, including failures omitted from provider context.
 A successful response from an approved endpoint clears its provider's quota exclusion and its model's temporary-failure count and exclusion.
+A user message starts a new temporary-failure sequence: the counts and exclusions of the previous sequence no longer apply.
+Quota exclusions persist until a success from that provider.
+A later user message therefore retries a pool that failed transiently, such as during a network outage.
 The policies do not infer subscription resets or share availability knowledge between sessions.
 
 Recovery continues the same session without another user prompt. Worker recovery also retains its process and worktree.
