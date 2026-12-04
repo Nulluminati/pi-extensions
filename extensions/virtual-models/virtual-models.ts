@@ -17,6 +17,7 @@ export default async function (pi: ExtensionAPI) {
   const trace = process.env.PI_VIRTUAL_MODEL_TRACE;
   let sequence = 0;
   let traceFailureReported = false;
+  let sessionFailureReported = false;
   const measuredRegistries = new WeakSet<object>();
   // Trace writes are best effort: a failed instrument write must not change a route or classifier result.
   async function writeTrace(type: string, entry: object) {
@@ -38,7 +39,15 @@ export default async function (pi: ExtensionAPI) {
     entry: object,
   ) {
     const decision = { routeId: `${process.pid}/${++sequence}`, ...entry };
-    pi.appendEntry(`virtual-models-${type}`, decision);
+    try {
+      pi.appendEntry(`virtual-models-${type}`, decision);
+    } catch (error) {
+      // Session writes are best effort: a failed session append must not change a route or classifier result.
+      if (!sessionFailureReported) {
+        sessionFailureReported = true;
+        console.error(`[virtual-models] session write failed: ${(error as Error).message}`);
+      }
+    }
     await writeTrace(type, decision);
     return decision.routeId;
   }

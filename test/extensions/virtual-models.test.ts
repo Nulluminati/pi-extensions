@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fauxAssistantMessage, type StopReason } from "@earendil-works/pi-ai";
 import type { ExtensionVirtualModel, ModelRouteRequest } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -477,6 +480,66 @@ describe("fixed-family fallback virtual models", () => {
       await startup({ type: "session_start", reason: "startup" }, ctx);
       expect(reported).toHaveBeenCalledTimes(1);
       expect(reported.mock.calls[0]?.[0]).toMatch(/^\[virtual-models] trace write failed/);
+    });
+  });
+
+  describe("with a failing session append", () => {
+    let reported: ReturnType<typeof vi.spyOn>;
+    let traceDir: string;
+
+    beforeEach(() => {
+      reported = vi.spyOn(console, "error").mockImplementation(() => {});
+      traceDir = mkdtempSync(join(tmpdir(), "virtual-models-trace-"));
+      vi.stubEnv("PI_VIRTUAL_MODEL_TRACE", join(traceDir, "trace"));
+    });
+    afterEach(() => {
+      rmSync(traceDir, { recursive: true, force: true });
+      vi.unstubAllEnvs();
+      reported.mockRestore();
+    });
+
+    function failAppends(pi: Awaited<ReturnType<typeof boot>>["pi"]) {
+      pi.appendEntry.mockImplementation(() => {
+        throw new Error("ENOSPC: no space left on device, write");
+      });
+    }
+
+    it("still routes the fixed-family fallback", async () => {
+      const { route, pi } = await boot();
+      failAppends(pi);
+      const result = await route();
+      expect(`${result.model.provider}/${result.model.id}`).toBe("zai/glm-5.3-flash");
+    });
+
+    it("still records the session loadout and provider usage", async () => {
+      const { pi, ctx } = await boot();
+      failAppends(pi);
+      const usage = pi.on.mock.calls.find(([name]) => name === "provider_stream_event")?.[1];
+      const startup = pi.on.mock.calls.find(([name]) => name === "session_start")?.[1];
+      if (!usage || !startup) throw new Error("Missing measurement handler");
+      await startup({ type: "session_start", reason: "startup" }, ctx);
+      await usage(
+        {
+          type: "provider_stream_event",
+          provider: "zai",
+          api: "openai-completions",
+          model: "glm-5.3-flash",
+          data: { usage: { total_tokens: 10 } },
+        },
+        ctx,
+      );
+      expect(pi.appendEntry).toHaveBeenCalledTimes(2);
+    });
+
+    it("reports the write failure once for the whole process", async () => {
+      const { route, pi, ctx } = await boot();
+      failAppends(pi);
+      await route();
+      const startup = pi.on.mock.calls.find(([name]) => name === "session_start")?.[1];
+      if (!startup) throw new Error("Missing startup handler");
+      await startup({ type: "session_start", reason: "startup" }, ctx);
+      expect(reported).toHaveBeenCalledTimes(1);
+      expect(reported.mock.calls[0]?.[0]).toMatch(/^\[virtual-models] session write failed/);
     });
   });
 
