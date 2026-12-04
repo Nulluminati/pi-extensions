@@ -25,15 +25,14 @@ Use `/approval-mode off` to skip Jev review for this session and its workers. Ch
 Plain herdboard commands run without Jev review for these subcommands: `show`, `list`, `log`, `add`, `move`, `attach`, and `edit`.
 The gate accepts bare `herdboard` and the installed console script at `~/.local/share/uv/tools/herdboard/bin/herdboard`.
 It also accepts `python3 -I -m herdboard` and the installed tool's `python` or `python3` with `-I -m herdboard`.
-The same spellings without `-I` also pass, but a leading `cd` may then name the session working directory only. An unisolated `-m` resolves modules from the working directory, so a `cd` elsewhere could load a project-local module instead of the installed tool.
 The installed tool path is `~/.local/share/uv/tools/herdboard/bin/`; the absolute home path also works.
-Python module calls with `-P` or other interpreter flags require Jev review. Isolated mode prevents current-directory modules and `PYTHONPATH` from replacing the installed package.
+Python module calls without `-I` require Jev review, even inside the session working directory. Without isolated mode the working directory is first on Python's module path, so any project-local module the tool imports, not only herdboard itself, replaces installed code before the review can look at it.
 Bare executable names require every `PATH` entry to be absolute and nonempty. The gate trusts these directories and the installed tool.
 A call that overrides the environment cannot use this fast path, because the child would resolve executables from the override.
 Otherwise, use the absolute installed path or request Jev review.
 A quoted or escaped `~` names a relative path and requires Jev review.
 An optional `--json` can precede the subcommand.
-An optional `cd <dir> &&` can precede the invocation.
+An optional `cd <dir> &&` can precede the invocation when the directory resolves to the session working directory. The gate compares the target and the session directory by their realpath, which resolves symlinks and keeps letter case; `~` expands to the home directory first. A cd whose target does not exist, or that names another directory, requires Jev review.
 
 Only exact, known options qualify. Configuration overrides, directory overrides, unknown options, and option abbreviations require Jev review.
 This includes `--config`, `-C`, and their attached-value forms.

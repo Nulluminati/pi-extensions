@@ -1,4 +1,6 @@
-import { homedir } from "node:os";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { classifyCommand, envChangesExecution } from "../../lib/command-policy.ts";
 
@@ -514,20 +516,62 @@ describe("command policy", () => {
         expect(classifyCommand(command, "/workspace", undefined, HOME)).toBe("known-safe");
     });
 
-    it("allows one leading cd with a literal directory", () => {
+    it("allows one leading cd back to the session directory", () => {
       for (const command of [
         "cd /workspace && herdboard show",
-        "cd /tmp && python3 -I -m herdboard --json list",
-        `cd "${HOME}/my dir" && herdboard edit t8kr`,
-        "cd \t /tmp && herdboard --json log t8kr 'started'",
-        // The t0ka card form: an unisolated module launch may follow a cd to
-        // the session directory itself.
-        "cd /workspace && python3 -m herdboard --json list",
-        `cd /workspace && ${HOME_UV_PY}/python3 -m herdboard --json log t8kr "started"`,
-        `cd "/workspace" && ${TILDE_UV_PY}/python3 -m herdboard show`,
-        "cd . && python3 -m herdboard --json list",
+        "cd /workspace && python3 -I -m herdboard --json list",
+        `cd "/workspace" && herdboard edit t8kr`,
+        "cd \t /workspace && herdboard --json log t8kr 'started'",
+        "cd . && herdboard --json list",
+        "cd /workspace/ && herdboard show",
       ])
         expect(classifyCommand(command, "/workspace", undefined, HOME)).toBe("known-safe");
+    });
+
+    it("matches link and home spellings of the session directory", () => {
+      const root = mkdtempSync(join(tmpdir(), "command-policy-cd-"));
+      const real = join(root, "real");
+      const link = join(root, "link");
+      mkdirSync(real);
+      symlinkSync(real, link, "dir");
+      try {
+        expect(classifyCommand(`cd ${link} && herdboard show`, real, undefined, HOME)).toBe(
+          "known-safe",
+        );
+        expect(classifyCommand(`cd ${real} && herdboard show`, link, undefined, HOME)).toBe(
+          "known-safe",
+        );
+        expect(classifyCommand("cd ~ && herdboard show", homedir(), undefined, homedir())).toBe(
+          "known-safe",
+        );
+        // A case-variant spelling names the same directory only where the
+        // filesystem folds case; realpath keeps the compare honest either way.
+        const variant = join(root, "REAL");
+        let sameDirectory = false;
+        try {
+          sameDirectory = realpathSync(variant) === realpathSync(real);
+        } catch {
+          sameDirectory = false;
+        }
+        expect(classifyCommand(`cd ${variant} && herdboard show`, real, undefined, HOME)).toBe(
+          sameDirectory ? "known-safe" : "needs-jev",
+        );
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it("keeps a cd away from the session directory judgeable", () => {
+      for (const command of [
+        "cd /tmp && herdboard show",
+        "cd /tmp && python3 -I -m herdboard --json list",
+        "cd .. && herdboard show",
+        "cd sub && herdboard show",
+        `cd "${HOME}/my dir" && herdboard edit t8kr`,
+        "cd /nonexistent-cd-target && herdboard show",
+        "cd ~ && herdboard show",
+      ])
+        expect(classifyCommand(command, "/workspace", undefined, HOME)).toBe("needs-jev");
     });
 
     it("allows safe output plumbing around the approved herdboard form", () => {
@@ -543,8 +587,8 @@ describe("command policy", () => {
         "herdboard log t8kr done >&2",
         "herdboard show t8kr | head -20",
         "herdboard show t8kr | tail",
-        "cd /tmp && herdboard show t8kr 2>&1 | head",
-        "cd /tmp >/dev/null && herdboard show t8kr",
+        "cd /workspace && herdboard show t8kr 2>&1 | head",
+        "cd /workspace >/dev/null && herdboard show t8kr",
         "herdboard log t8kr 'a > b' >/dev/null",
         // A quoted digit word before the redirect keeps its argument for the shell.
         "herdboard log t8kr '2'>/dev/null",
@@ -641,14 +685,14 @@ describe("command policy", () => {
     });
 
     // An unisolated -m launch resolves modules from the working directory, so
-    // it is fast-pathed only when no cd moves the working directory away.
+    // any directory can shadow the modules the tool imports.
     it.each([
       "python3",
       `${TILDE_UV_PY}/python`,
       `${TILDE_UV_PY}/python3`,
       `${HOME_UV_PY}/python3`,
-    ])("fast-paths unisolated Python launches only in the session directory (%s)", (executable) => {
-      for (const prefix of ["", "cd /workspace && ", `cd "/workspace" && `]) {
+    ])("reviews unisolated Python modules launched by %s in every directory", (executable) => {
+      for (const prefix of ["", "cd /workspace && ", "cd /tmp && "]) {
         expect(
           classifyCommand(
             `${prefix}${executable} -m herdboard show t8kr`,
@@ -656,16 +700,8 @@ describe("command policy", () => {
             undefined,
             HOME,
           ),
-        ).toBe("known-safe");
+        ).toBe("needs-jev");
       }
-      expect(
-        classifyCommand(
-          `cd /tmp && ${executable} -m herdboard show t8kr`,
-          "/workspace",
-          undefined,
-          HOME,
-        ),
-      ).toBe("needs-jev");
     });
 
     it.each(["python3", `${HOME_UV_PY}/python3`])(
