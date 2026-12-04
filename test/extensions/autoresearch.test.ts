@@ -102,6 +102,40 @@ async function settledWithin(promise: Promise<unknown>, ms: number): Promise<boo
   }
 }
 
+/** Hold the run lock from a stand-in action so a test can land an action on a
+ *  busy lock. The real waiter budget is a whole run (RUN_LOCK_WAIT_MS), so the
+ *  mocked withRunLock forces a short one. */
+async function busyRunLock(cwd: string, waitMs: number) {
+  const store = await import("../../extensions/autoresearch/src/store.ts");
+  const realWithRunLock = store.withRunLock;
+  const spy = vi
+    .spyOn(store, "withRunLock")
+    .mockImplementation((lockCwd, fn, options) =>
+      realWithRunLock(lockCwd, fn, { ...options, timeoutMs: waitMs }),
+    );
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let entered!: () => void;
+  const reached = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const holder = realWithRunLock(cwd, async () => {
+    entered();
+    await gate;
+  });
+  await reached;
+  return {
+    holder,
+    restore: async () => {
+      release();
+      await holder.catch(() => {});
+      spy.mockRestore();
+    },
+  };
+}
+
 describe("autoresearch-extension", () => {
   let cwd: string;
   let mockPi: MockPi;
@@ -1074,7 +1108,78 @@ describe("autoresearch-extension", () => {
     }
   });
 
-  it("a run refuses to report when a foreign writer stops the campaign mid-measure", async () => {
+  it("a stop that runs out of its wait for the run lock leaves the pending run untouched", async () => {
+    mockCtx.sessionManager.getSessionId = vi.fn(() => "session-A");
+    await initSession();
+    await writeFile(join(cwd, "code.txt"), "experiment edit\n");
+    await executeTool({ action: "run", description: "held run" });
+    const pendingPath = join(cwd, CONFIG_DIR_NAME, "autoresearch", "pending.json");
+    const pendingBefore = await readFile(pendingPath, "utf8");
+
+    const lock = await busyRunLock(cwd, 50);
+    try {
+      await expect(executeTool({ action: "stop" })).rejects.toThrow(
+        /Timed out waiting for another autoresearch action[\s\S]*Retry when it returns/,
+      );
+
+      // The refused stop took no lock and changed nothing: the claim, the
+      // experiment's worktree changes, and the active config all survive.
+      expect(await readFile(pendingPath, "utf8")).toBe(pendingBefore);
+      expect(await readFile(join(cwd, "code.txt"), "utf8")).toBe("experiment edit\n");
+      expect((await loadConfig(cwd))?.stopped).toBeUndefined();
+    } finally {
+      await lock.restore();
+    }
+
+    // Once the lock is free the claim is still loggable.
+    const logged = await executeTool({ action: "log", status: "discard" });
+    expect(contentText(logged)).toContain("Discarded (reverted)");
+  });
+
+  it("a run reports the pending error at once instead of queueing behind the run lock", async () => {
+    mockCtx.sessionManager.getSessionId = vi.fn(() => "session-A");
+    await initSession();
+    await executeTool({ action: "run", description: "held run" });
+
+    const lock = await busyRunLock(cwd, 50);
+    try {
+      // A queued run would report the waiter timeout. The claim check runs
+      // before the lock, so the second run reports the pending error instead
+      // of waiting for the run that holds the claim.
+      await expect(executeTool({ action: "run", description: "second run" })).rejects.toThrow(
+        "A run is already pending. Log it (action=log) before running again.",
+      );
+    } finally {
+      await lock.restore();
+    }
+  });
+
+  it("stop and log wait out a whole run while run keeps the short wait", async () => {
+    const store = await import("../../extensions/autoresearch/src/store.ts");
+    const withRunLockSpy = vi.spyOn(store, "withRunLock");
+    try {
+      mockCtx.sessionManager.getSessionId = vi.fn(() => "session-A");
+      await initSession();
+      await writeFile(join(cwd, "code.txt"), "kept experiment\n");
+      await executeTool({ action: "run", description: "kept run" });
+      await executeTool({ action: "log", status: "keep", description: "kept run" });
+      await executeTool({ action: "stop" });
+
+      // The claim check already refused a queued run, so run needs no long
+      // wait; a stop or log can queue behind a whole run and must outlast it.
+      expect(withRunLockSpy).toHaveBeenNthCalledWith(1, cwd, expect.any(Function), {});
+      expect(withRunLockSpy).toHaveBeenNthCalledWith(2, cwd, expect.any(Function), {
+        timeoutMs: store.RUN_LOCK_WAIT_MS,
+      });
+      expect(withRunLockSpy).toHaveBeenNthCalledWith(3, cwd, expect.any(Function), {
+        timeoutMs: store.RUN_LOCK_WAIT_MS,
+      });
+    } finally {
+      withRunLockSpy.mockRestore();
+    }
+  });
+
+  it("a foreign writer that stops the campaign mid-measure leaves the edits for the user to revert", async () => {
     await initSession({ measure: "sleep 0.3; cat metric.txt" });
     await writeFile(join(cwd, "code.txt"), "mid-measure foreign stop\n");
     const pendingPath = join(cwd, CONFIG_DIR_NAME, "autoresearch", "pending.json");
@@ -1082,6 +1187,10 @@ describe("autoresearch-extension", () => {
     // A writer that does not hold the run lock — a hand edit of config.json,
     // or an instance from before the lock existed — can still stop the
     // campaign mid-measure. The run must not resurrect pending.json behind it.
+    // It clears the claim without a revert, so the experiment's edits stay in
+    // the worktree: a later stop refuses a stopped campaign, and re-init
+    // refuses a dirty tree, so the user reverts the edits by hand before
+    // re-initializing. Reverting on this error path would risk unrelated work.
     await new Promise((resolve) => setTimeout(resolve, 100));
     const config = await loadConfig(cwd);
     await writeFile(

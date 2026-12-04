@@ -9,6 +9,7 @@ import { withFileLock } from "../../../lib/file-lock.ts";
 import { excludeFromGit } from "../../../lib/git.ts";
 import { writeJsonAtomic } from "../../../lib/json-atomic.ts";
 import { projectStateDir, projectStateRelative } from "../../../lib/paths.ts";
+import { CHECKS_TIMEOUT_MS, MEASURE_TIMEOUT_MS } from "./measure.ts";
 import type { AutoConfig, RunEntry } from "./types.ts";
 
 // --- Paths ---
@@ -82,21 +83,43 @@ function runLockPath(cwd: string): string {
   return join(autoDir(cwd), "run.lock");
 }
 
+/** Waiter budget for an action that may queue behind a whole run: the holder
+ *  spends up to the checks and measure budgets while it works, and a holder
+ *  that died is reclaimed after the lock's stale window. */
+export const RUN_LOCK_WAIT_MS = CHECKS_TIMEOUT_MS + MEASURE_TIMEOUT_MS + 30_000;
+
+export interface RunLockOptions {
+  /** Total time to wait for the action that holds the lock. Defaults to the
+   *  file lock's 30s waiter budget, which suits an action that never queues
+   *  behind a whole run. */
+  timeoutMs?: number;
+}
+
 /**
  * Serialize one tree-mutating action (run, log, stop) against the others.
  * Run, log, and stop all revert, commit, or measure the same worktree, so a
  * stop that arrives from another session must wait for the owner's keep to
  * finish instead of reverting the tree under the commit.
  *
- * The lock covers a whole run, including its checks and measure command, so
- * a waiter can block for minutes: the holder refreshes the lock while it
- * works, and a waiter that gives up reports the conflict instead of entering
- * the middle of another action. A lock left by a session that ended is
- * reclaimed once the stale window passes, so an abandoned campaign stays
- * stoppable.
+ * The lock covers a whole run, including its checks and measure command. A
+ * stop or log passes `timeoutMs: RUN_LOCK_WAIT_MS` so it outlasts a whole run;
+ * a run never needs to, because it reports an existing claim before taking
+ * the lock. The holder refreshes the lock while it works, and a lock left by
+ * a session that ended is reclaimed once the stale window passes, so an
+ * abandoned campaign stays stoppable. An action that gives up waiting takes
+ * no lock and changes nothing: it reports the conflict and the caller retries.
+ *
+ * Lock order: always take this lock before the config lock (withConfigLock).
+ * init and the continuation loop take the config lock alone; the reverse
+ * order would deadlock.
  */
-export function withRunLock<T>(cwd: string, fn: () => Promise<T>): Promise<T> {
+export function withRunLock<T>(
+  cwd: string,
+  fn: () => Promise<T>,
+  options: RunLockOptions = {},
+): Promise<T> {
   return withFileLock(runLockPath(cwd), fn, {
+    ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
     timeoutMessage: `Timed out waiting for another autoresearch action (run, log, or stop) to finish: it holds ${projectStateRelative("autoresearch")}/run.lock. Retry when it returns.`,
   });
 }

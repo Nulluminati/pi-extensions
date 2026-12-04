@@ -41,6 +41,15 @@ const ALREADY_PENDING_MESSAGE =
 
 // --- Run action ---
 
+/** Refuse a run while another one holds the claim. The composition root calls
+ *  this before it takes the run lock, so a second run reports the pending
+ *  error instead of queueing behind the run that holds the claim; runAction
+ *  calls it again inside the lock for two runs that started in one instant. */
+export async function assertPendingSlotFree(state: InstanceState, cwd: string): Promise<void> {
+  await loadPending(state, cwd);
+  if (state.pending) throw new Error(ALREADY_PENDING_MESSAGE);
+}
+
 /** The revert scope covers everything the worktree held when the run claimed
  *  the slot plus everything checks and the measure command changed. */
 function unionChanges(a: PendingChanges, b: PendingChanges): PendingChanges {
@@ -60,8 +69,7 @@ export async function runAction(
   const cwd = ctx.cwd;
   const description = typeof params.description === "string" ? params.description.trim() : "";
   if (!description) throw new Error("run requires description (what this experiment changes).");
-  await loadPending(state, cwd);
-  if (state.pending) throw new Error(ALREADY_PENDING_MESSAGE);
+  await assertPendingSlotFree(state, cwd);
   // Validate the history before checks or a measurement can change the tree.
   const entries = await readLog(cwd);
   const runNumber = nextRunNumber(entries);

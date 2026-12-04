@@ -18,7 +18,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { setStripWidget, WIDGET_PRIORITY_AUTORESEARCH } from "../../lib/widget-strip.ts";
 import { statusAction, stopAction } from "./src/control.ts";
-import { logAction, runAction } from "./src/experiments.ts";
+import { assertPendingSlotFree, logAction, runAction } from "./src/experiments.ts";
 import {
   AUTORESEARCH_STATE_EVENT,
   AUTORESEARCH_STATUS_KEY,
@@ -31,7 +31,13 @@ import { initAction } from "./src/init.ts";
 import { handleAgentEnd, handleLoopInput } from "./src/loop.ts";
 import { entriesAndPending } from "./src/pending.ts";
 import { AUTORESEARCH_PARAMETERS } from "./src/schemas.ts";
-import { isCampaignOwner, loadConfig, requireOwnedConfig, withRunLock } from "./src/store.ts";
+import {
+  isCampaignOwner,
+  loadConfig,
+  RUN_LOCK_WAIT_MS,
+  requireOwnedConfig,
+  withRunLock,
+} from "./src/store.ts";
 import type { AutoConfig, InstanceState, RunEntry } from "./src/types.ts";
 
 // --- Extension ---
@@ -99,20 +105,35 @@ export default async function autoresearchExtension(pi: ExtensionAPI) {
       // rather than being blocked by the active-session precondition.
       if (action === "status") return statusAction(state, ctx, publish);
       if (action === "run" || action === "log" || action === "stop") {
+        const cwd = ctx.cwd;
+        const sessionId = ctx.sessionManager.getSessionId();
+        if (action === "run") {
+          // A second run must report the pending error at once instead of
+          // queueing behind the run that holds the claim until it finishes.
+          // Ownership is read first so a foreign session still reads its own
+          // error, and both reads repeat inside the lock.
+          await requireOwnedConfig(cwd, sessionId);
+          await assertPendingSlotFree(state, cwd);
+        }
         // One run-level lock for every action that touches the experiment
         // tree. Any session may stop a campaign (the owner may have ended
         // without releasing it), so without it a foreign stop could revert
         // the tree while the owner's log keep is committing and lose that
-        // work. `run` stays owner-only; `stop` does not.
-        return withRunLock(ctx.cwd, async () => {
-          if (action === "stop") return stopAction(state, ctx, publish);
-          // Ownership is read inside the lock: a stop or takeover that
-          // landed while this call waited must be visible before it acts.
-          const config = await requireOwnedConfig(ctx.cwd, ctx.sessionManager.getSessionId());
-          return action === "run"
-            ? runAction(state, config, params, ctx, publish)
-            : logAction(state, config, params, ctx, publish);
-        });
+        // work. `run` stays owner-only; `stop` does not. stop and log wait
+        // for a whole run; run never queues behind one (see above).
+        return withRunLock(
+          cwd,
+          async () => {
+            if (action === "stop") return stopAction(state, ctx, publish);
+            // Ownership is read inside the lock: a stop or takeover that
+            // landed while this call waited must be visible before it acts.
+            const config = await requireOwnedConfig(cwd, sessionId);
+            return action === "run"
+              ? runAction(state, config, params, ctx, publish)
+              : logAction(state, config, params, ctx, publish);
+          },
+          action === "run" ? {} : { timeoutMs: RUN_LOCK_WAIT_MS },
+        );
       }
       throw new Error(`Unknown autoresearch action: ${String(action)}`);
     },
