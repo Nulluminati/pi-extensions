@@ -92,6 +92,13 @@ describe("bash-allow", () => {
     for (const tool of ["bash", "background", "monitor", "powershell"])
       expect(await call("anything > x", tool)).toBeUndefined();
   });
+  it("still refuses redirection in allowlisted commands by default", async () => {
+    const { call } = await setup("pwd:*");
+    expect(await call("pwd > /tmp/out")).toEqual({
+      block: true,
+      reason: expect.stringContaining("shell redirection"),
+    });
+  });
   it("refuses the powershell tool by name when a list is set", async () => {
     const { call } = await setup("pwd:*");
     for (const command of ["pwd", "Remove-Item -Recurse -Force C:\\Users\\me"]) {

@@ -3,7 +3,13 @@
 import { homedir } from "node:os";
 import { delimiter, isAbsolute, resolve } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { type AllowRule, checkCommand, commandWords, splitCommand } from "./bash-allow.ts";
+import {
+  type AllowRule,
+  checkCommand,
+  commandWords,
+  type ScanOptions,
+  splitCommand,
+} from "./bash-allow.ts";
 
 // --- Constants ---
 
@@ -313,13 +319,12 @@ function herdboardRules(home: string): AllowRule[] {
   return rules;
 }
 
-function isHerdboardInvocation(segment: string, rules: AllowRule[]): boolean {
-  const words = commandWords(segment);
+function isHerdboardInvocation(segment: string, rules: AllowRule[], options: ScanOptions): boolean {
+  const words = commandWords(segment, options);
   const executable = words?.[0];
   if (!words || !executable) return false;
   // Relative PATH entries change meaning after cd and can select project executables.
-  if (!executable.includes("/") && !process.env.PATH?.split(delimiter).every(isAbsolute))
-    return false;
+  if (!executable.includes("/") && !everyPathEntryAbsolute()) return false;
   // Quoted or escaped ~ names a project-relative path, not the installed tool.
   if (
     executable?.startsWith("~/") &&
@@ -330,41 +335,76 @@ function isHerdboardInvocation(segment: string, rules: AllowRule[]): boolean {
   const rule = rules.find((candidate) =>
     candidate.tokens.every((token, index) => words[index] === token),
   );
-  if (!rule || !checkCommand(segment, [rule]).allowed) return false;
+  if (!rule || !checkCommand(segment, [rule], options).allowed) return false;
   const subcommand = rule.tokens[rule.tokens.length - 1] ?? "";
   return hasSafeHerdboardArguments(subcommand, words.slice(rule.tokens.length));
 }
 
-/** Only one literal directory, not cd options or a previous-directory lookup. */
-function isLiteralCdStage(segment: string): boolean {
-  const words = commandWords(segment);
-  const directory = words?.[1];
-  return words?.length === 2 && words[0] === "cd" && !!directory && !directory.startsWith("-");
+/** A relative executable resolves from the project directory, so bare names need absolute PATH entries. */
+function everyPathEntryAbsolute(): boolean {
+  return !!process.env.PATH?.split(delimiter).every(isAbsolute);
 }
 
 /**
- * One herdboard invocation, optionally after one `cd <literal dir> &&`. Other
- * composition stays judgeable even when every segment is herdboard.
+ * An echo stage: any literal words. `echo` is a shell builtin with no PATH
+ * lookup, and the scanner already refused expansions, globs, and redirections
+ * beyond the safe sinks.
+ */
+function isEchoStage(segment: string, options: ScanOptions): boolean {
+  return commandWords(segment, options)?.[0] === "echo";
+}
+
+/** A head or tail stage: bare names, a compact `-<count>`, or `-n <count>`. */
+function isLineCountFilter(segment: string, options: ScanOptions): boolean {
+  const words = commandWords(segment, options);
+  const executable = words?.[0];
+  if (!words || (executable !== "head" && executable !== "tail")) return false;
+  if (executable.includes("/") ? !isAbsolute(executable) : !everyPathEntryAbsolute()) return false;
+  const rest = words.slice(1);
+  if (rest.length === 0) return true;
+  if (rest.length === 1 && /^-\d+$/.test(rest[0] ?? "")) return true;
+  return rest.length === 2 && rest[0] === "-n" && /^\d+$/.test(rest[1] ?? "");
+}
+
+/**
+ * One herdboard invocation with safe output plumbing, optionally after one
+ * `cd <literal dir> &&`. Redirect targets are scanner-validated: /dev/null
+ * sinks and stream duplicates to 1 or 2. A trailing `&& echo <literals>` only
+ * repeats text, and a trailing `| head|tail [-n <count>]` only reshapes
+ * output. Other composition stays judgeable even when every segment is
+ * herdboard.
  */
 function isKnownSafeHerdboard(command: string, home: string): boolean {
   // JavaScript whitespace includes characters that the shell treats as executable-name text.
   const source = command.replace(/^[ \t]+|[ \t]+$/g, "");
-  const { segments, refusal } = splitCommand(source);
+  const options: ScanOptions = { safeRedirects: true };
+  const { segments, joins, refusal } = splitCommand(source, options);
   if (refusal) return false;
-  const first = segments[0];
-  if (!first) return false;
+  // A leading or trailing separator ("; herdboard show", "herdboard show |")
+  // is not a clean form, so joins must sit exactly between segments.
+  if (joins.length !== segments.length - 1) return false;
   const rules = herdboardRules(home);
-  if (segments.length === 1) return source === first && isHerdboardInvocation(first, rules);
-  const last = segments[1];
-  if (segments.length !== 2 || !last) return false;
-  // The scanner separates pipes and semicolons too. Only an exact && may connect cd to the tool.
-  return (
-    source.startsWith(first) &&
-    source.endsWith(last) &&
-    /^[ \t]*&&[ \t]*$/.test(source.slice(first.length, source.length - last.length)) &&
-    isLiteralCdStage(first) &&
-    isHerdboardInvocation(last, rules)
-  );
+  if (segments.length === 1) return isHerdboardInvocation(segments[0] ?? "", rules, options);
+  if (segments.length > 3) return false;
+  const afterCd = isLiteralCdStage(segments[0] ?? "", options);
+  const herdIndex = afterCd ? 1 : 0;
+  const invocation = segments[herdIndex];
+  if (!invocation || !isHerdboardInvocation(invocation, rules, options)) return false;
+  if (afterCd && joins[0] !== "&&") return false;
+  const tailIndex = herdIndex + 1;
+  const tail = segments[tailIndex];
+  if (tail === undefined) return segments.length === herdIndex + 1;
+  // At most one tail stage may follow the invocation.
+  if (segments.length !== tailIndex + 1) return false;
+  if (joins[herdIndex] === "&&" && isEchoStage(tail, options)) return true;
+  return joins[herdIndex] === "|" && isLineCountFilter(tail, options);
+}
+
+/** Only one literal directory, not cd options or a previous-directory lookup. */
+function isLiteralCdStage(segment: string, options: ScanOptions): boolean {
+  const words = commandWords(segment, options);
+  const directory = words?.[1];
+  return words?.length === 2 && words[0] === "cd" && !!directory && !directory.startsWith("-");
 }
 
 // --- Environment overrides ---

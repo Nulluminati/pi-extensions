@@ -448,6 +448,57 @@ describe("command policy", () => {
         expect(classifyCommand(command, "/workspace", undefined, HOME)).toBe("known-safe");
     });
 
+    it("allows safe output plumbing around the approved herdboard form", () => {
+      for (const command of [
+        // Card t7mv forms: unattended card agents log through these shapes.
+        'cd /workspace && herdboard --json log t8kr "Started." >/dev/null && echo logged',
+        'cd /workspace && herdboard --json log t8kr "Started." 2>&1 | tail -5',
+        'herdboard --json log t8kr "Started." >/dev/null 2>&1',
+        "herdboard show t8kr >/dev/null",
+        "herdboard show t8kr >>/dev/null",
+        "herdboard show t8kr &>/dev/null",
+        "herdboard show t8kr 2>&1",
+        "herdboard log t8kr done >&2",
+        "herdboard show t8kr | head -20",
+        "herdboard show t8kr | tail",
+        "cd /tmp && herdboard show t8kr 2>&1 | head",
+        "cd /tmp >/dev/null && herdboard show t8kr",
+        "herdboard log t8kr 'a > b' >/dev/null",
+      ])
+        expect(classifyCommand(command, "/workspace", undefined, HOME)).toBe("known-safe");
+    });
+
+    it("keeps other redirection targets, streams, filters, and tails judgeable", () => {
+      for (const command of [
+        "herdboard show t8kr > /tmp/out",
+        "herdboard show t8kr >/dev/nulL",
+        "herdboard show t8kr >&3",
+        "herdboard show t8kr >&file",
+        "herdboard show t8kr < input",
+        "herdboard show t8kr <<< text",
+        "herdboard show t8kr | tail -f",
+        "herdboard show t8kr | tail --lines=5",
+        "herdboard show t8kr | wc -c",
+        "herdboard show t8kr | ./tail -5",
+        "herdboard show t8kr | tail -n +5",
+        "herdboard show t8kr >/dev/null && touch x",
+        "herdboard show t8kr 2>&1 | tail -5 && echo done",
+        "echo hi | herdboard show t8kr",
+      ])
+        expect(classifyCommand(command, "/workspace", undefined, HOME)).toBe("needs-jev");
+    });
+
+    it("keeps non-herdboard inspection compositions judgeable", () => {
+      expect(
+        classifyCommand(
+          "cd /workspace && git worktree list; ls -la | head; cat .npmrc 2>/dev/null",
+          "/workspace",
+          undefined,
+          HOME,
+        ),
+      ).toBe("needs-jev");
+    });
+
     it("resolves the installed interpreter against the current home directory by default", () => {
       expect(
         classifyCommand(

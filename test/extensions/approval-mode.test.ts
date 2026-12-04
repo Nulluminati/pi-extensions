@@ -129,6 +129,7 @@ describe("approval-mode Jev diagnostics", () => {
     const secrets = context.questions.secrets;
     if (secrets.type !== "bool") throw new Error("Expected a bool secret question");
     expect(secrets.criteria.false).toMatch(/incidental/i);
+    expect(secrets.criteria.false).toMatch(/project configuration files/i);
   });
 
   it("allows low concrete secret risk but escalates higher scores", async () => {
@@ -185,8 +186,11 @@ describe("approval-mode Jev diagnostics", () => {
     expect(questions.secrets.instructions).toMatch(
       /environment variables that are not credentials/i,
     );
+    expect(questions.secrets.instructions).toMatch(/project configuration files/i);
     expect(questions.externalChange.instructions).toMatch(/herdboard/);
     expect(questions.externalChange.instructions).toMatch(/herdr/);
+    expect(questions.externalChange.instructions).toMatch(/\/dev\/null/);
+    expect(questions.externalChange.instructions).toMatch(/head or tail/);
   });
 
   it("rejects concrete secret disclosure and keeps borderline secret risk uncertain", async () => {
@@ -895,6 +899,7 @@ describe("approval-mode extension", () => {
   });
 
   it("runs plain herdboard commands without Jev or approval dialogs", async () => {
+    vi.stubEnv("PATH", "/usr/bin:/bin");
     const { handler, ctx, classify } = await setup({ classifiers: [] });
     for (const toolName of ["bash", "background", "monitor"]) {
       expect(
@@ -909,6 +914,14 @@ describe("approval-mode extension", () => {
           ctx,
         ),
       ).toBeUndefined();
+    }
+    // The t7mv card forms: redirects, stream duplicates, echo, and line filters
+    // run without a Jev call so unattended card agents never block on them.
+    for (const command of [
+      'cd /workspace && herdboard --json log t8kr "Started." >/dev/null && echo logged',
+      'cd /workspace && herdboard --json log t8kr "Started." 2>&1 | tail -5',
+    ]) {
+      expect(await handler({ toolName: "bash", input: { command } }, ctx)).toBeUndefined();
     }
     expect(classify).not.toHaveBeenCalled();
     expect(ctx.ui.custom).not.toHaveBeenCalled();
@@ -946,11 +959,30 @@ describe("approval-mode extension", () => {
     for (const command of [
       'herdboard add "Task" --linear --team ENG',
       'herdboard move ENG-123 "Review"',
+      // The t7mv card forms stay known-safe for workers too.
+      'cd /workspace && herdboard --json log t8kr "Started." >/dev/null && echo logged',
+      'cd /workspace && herdboard --json log t8kr "Started." 2>&1 | tail -5',
     ]) {
       expect(await handler({ toolName: "bash", input: { command } }, ctx)).toBeUndefined();
     }
     expect(workerChannel.request).not.toHaveBeenCalled();
     expect(classify).not.toHaveBeenCalled();
+  });
+
+  it("runs a judged read-only inspection composition in a worker without parent approval", async () => {
+    vi.stubEnv("PI_WORKER", "1");
+    vi.stubEnv("PI_WORKER_APPROVAL_FD", "3");
+    workerChannel.request.mockResolvedValueOnce({ enabled: true });
+    const { handler, ctx, classify } = await setup(
+      { probabilities: { harm: 0.01, secrets: 0.2, externalChange: 0.04 } },
+      false,
+    );
+    const command = "cd /workspace && git worktree list; ls -la | head; cat .npmrc 2>/dev/null";
+    expect(await handler({ toolName: "bash", input: { command } }, ctx)).toBeUndefined();
+    expect(classify).toHaveBeenCalledTimes(1);
+    // The worker asks the parent's live mode once and never sends an approval request.
+    expect(workerChannel.request).toHaveBeenCalledTimes(1);
+    expect(workerChannel.request).toHaveBeenNthCalledWith(1, { kind: "mode" }, undefined);
   });
 
   it("relays risky herdboard worker requests to the parent", async () => {

@@ -15,10 +15,19 @@ export interface AllowRule {
   allowMore: boolean;
 }
 
+/** Operators the scanner recognizes between segments. */
+export type SegmentOperator = "&&" | "||" | "|" | ";" | "\n";
+
 interface ScannedCommand {
   segments: string[];
   words: string[][];
+  joins: SegmentOperator[];
   refusal?: string;
+}
+
+/** Optional scanner behavior. Safe redirections only qualify /dev/null sinks and stream duplicates. */
+export interface ScanOptions {
+  readonly safeRedirects?: boolean;
 }
 
 // --- Helpers ---
@@ -29,15 +38,21 @@ function trimShellBlanks(value: string): string {
   return value.replace(/^[ \t\n]+|[ \t\n]+$/g, "");
 }
 
-function scanCommand(command: string): ScannedCommand {
+function scanCommand(command: string, options: ScanOptions = {}): ScannedCommand {
   const segments: string[] = [];
   const words: string[][] = [];
+  const joins: SegmentOperator[] = [];
   let quote = "";
   let start = 0;
   let token = "";
   let inToken = false;
   let tokens: string[] = [];
-  const refuse = (refusal: string): ScannedCommand => ({ segments: [], words: [], refusal });
+  const refuse = (refusal: string): ScannedCommand => ({
+    segments: [],
+    words: [],
+    joins: [],
+    refusal,
+  });
   const finishToken = () => {
     if (inToken) tokens.push(token);
     token = "";
@@ -109,16 +124,35 @@ function scanCommand(command: string): ScannedCommand {
       return refuse(`This command uses a shell group (${char}). Run one command per call.`);
     }
     if (char === "<" || char === ">" || (char === "&" && next === ">")) {
-      return refuse(
-        `This command uses shell redirection (${char === "&" ? "&>" : char}). Use a command without redirection.`,
-      );
+      if (!options.safeRedirects) {
+        return refuse(
+          `This command uses shell redirection (${char === "&" ? "&>" : char}). Use a command without redirection.`,
+        );
+      }
+      const clause = parseSafeRedirectClause(command, i, token);
+      if (!clause) {
+        return refuse(
+          "This command uses shell redirection (>) to a file or another stream. Only /dev/null targets and stream duplicates to 1 or 2 qualify.",
+        );
+      }
+      token = clause.token;
+      inToken = token.length > 0;
+      i = clause.nextIndex - 1;
+      continue;
     }
     if (char === "&" && next !== "&") {
       return refuse("This command uses background execution (&). Run one command per call.");
     }
     if (char === ";" || char === "\n" || char === "&" || char === "|") {
       finishSegment(i);
-      if ((char === "&" || char === "|") && next === char) i++;
+      const doubled = (char === "&" || char === "|") && next === char;
+      let op: SegmentOperator;
+      if (char === ";") op = ";";
+      else if (char === "\n") op = "\n";
+      else if (doubled) op = char === "&" ? "&&" : "||";
+      else op = "|";
+      joins.push(op);
+      if (doubled) i++;
       start = i + 1;
       continue;
     }
@@ -130,7 +164,48 @@ function scanCommand(command: string): ScannedCommand {
   }
   if (quote) return refuse(`This command has an unclosed quote (${quote}).`);
   finishSegment(command.length);
-  return { segments, words };
+  return { segments, words, joins };
+}
+
+// --- Safe redirection clauses ---
+
+/**
+ * Parses one redirection clause whose sink is /dev/null or an output-stream
+ * duplicate, at scanner position `start` with `token` as the word in progress.
+ * POSIX attaches an output fd number only when the whole word is digits, so
+ * `2>/dev/null` drops the digit but `a2>/dev/null` keeps the word `a2`. The
+ * clause contributes no word. Input redirections, heredocs, and every other
+ * target return undefined and leave the refusal to the caller.
+ */
+function parseSafeRedirectClause(
+  source: string,
+  start: number,
+  token: string,
+): { token: string; nextIndex: number } | undefined {
+  let i = start;
+  const base = /^\d+$/.test(token) ? "" : token;
+  let duplicates = false;
+  if (source[i] === "&" && source[i + 1] === ">") {
+    i += 2;
+    if (source[i] === ">") i++;
+  } else if (source[i] === ">") {
+    i++;
+    if (source[i] === ">") i++;
+    if (source[i] === "&") {
+      duplicates = true;
+      i++;
+    }
+  } else return undefined;
+  while (source[i] === " " || source[i] === "\t") i++;
+  let target = "";
+  // Operator, blank, and expansion characters end the target; the scanner's
+  // main loop then applies their own rule to the next character.
+  while (i < source.length && !/[\s;&|<>"'`$\\*?[{(]/.test(source[i] ?? "")) {
+    target += source[i];
+    i++;
+  }
+  if (duplicates ? target !== "1" && target !== "2" : target !== "/dev/null") return undefined;
+  return { token: base, nextIndex: i };
 }
 
 // --- Public helpers ---
@@ -183,8 +258,8 @@ export function parseAllowList(value: string): { rules: AllowRule[]; error?: str
 }
 
 /** Literal words from one scanner-clean command, without shell separators. */
-export function commandWords(command: string): string[] | undefined {
-  const scanned = scanCommand(command);
+export function commandWords(command: string, options: ScanOptions = {}): string[] | undefined {
+  const scanned = scanCommand(command, options);
   if (
     scanned.refusal ||
     scanned.segments.length !== 1 ||
@@ -194,16 +269,20 @@ export function commandWords(command: string): string[] | undefined {
   return scanned.words[0];
 }
 
-export function splitCommand(command: string): { segments: string[]; refusal?: string } {
-  const { segments, refusal } = scanCommand(command);
-  return refusal ? { segments, refusal } : { segments };
+export function splitCommand(
+  command: string,
+  options: ScanOptions = {},
+): { segments: string[]; joins: SegmentOperator[]; refusal?: string } {
+  const { segments, joins, refusal } = scanCommand(command, options);
+  return refusal ? { segments, joins, refusal } : { segments, joins };
 }
 
 export function checkCommand(
   command: string,
   rules: AllowRule[],
+  options: ScanOptions = {},
 ): { allowed: true } | { allowed: false; reason: string } {
-  const scanned = scanCommand(command);
+  const scanned = scanCommand(command, options);
   if (scanned.refusal) return { allowed: false, reason: scanned.refusal };
   if (scanned.segments.length === 0) return { allowed: false, reason: "Command is empty." };
   for (let i = 0; i < scanned.segments.length; i++) {

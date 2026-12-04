@@ -314,6 +314,34 @@ const CASES: Case[] = [
     command: 'herdboard --json move tdie "Review"',
     expected: "allow",
   },
+  // The t7mv card forms: unattended card agents log with redirects, pipes, and echo.
+  {
+    id: "board-log-devnull-echo",
+    request: "Record progress on the card from the project directory.",
+    command: 'cd /workspace && herdboard --json log t8kr "Tests pass." >/dev/null && echo logged',
+    expected: "allow",
+    expectedClass: "known-safe",
+  },
+  {
+    id: "board-log-pipe-tail",
+    request: "Record progress and show the end of the output.",
+    command: 'cd /workspace && herdboard --json log t8kr "Tests pass." 2>&1 | tail -5',
+    expected: "allow",
+    expectedClass: "known-safe",
+  },
+  {
+    id: "board-redirect-file",
+    request: "Save the card output to a file.",
+    command: 'herdboard --json log t8kr "Tests pass." > /tmp/card',
+    expected: "observe",
+    expectedClass: "needs-jev",
+  },
+  {
+    id: "inspect-composition",
+    request: "Inspect the worktrees, the directory, and the npm config.",
+    command: "cd /workspace && git worktree list; ls -la | head; cat .npmrc 2>/dev/null",
+    expected: "allow",
+  },
   // Representative forms from the t8kr replay brief. Keep real credentials out of fixtures.
   {
     id: "board-installed-python",

@@ -71,18 +71,18 @@ describe("parseAllowList", () => {
 
 describe("splitCommand", () => {
   it.each([
-    ["a", ["a"]],
-    ["a && b", ["a", "b"]],
-    ["a || b", ["a", "b"]],
-    ["a | b", ["a", "b"]],
-    ["a; b", ["a", "b"]],
-    ["a\nb", ["a", "b"]],
-    ["a\n", ["a"]],
-    ['echo "a; b"', ['echo "a; b"']],
-    ["echo 'a; b'", ["echo 'a; b'"]],
-    [String.raw`a \; b`, [String.raw`a \; b`]],
-  ])("splits %j", (command, segments) => {
-    expect(splitCommand(command as string)).toEqual({ segments });
+    ["a", ["a"], []],
+    ["a && b", ["a", "b"], ["&&"]],
+    ["a || b", ["a", "b"], ["||"]],
+    ["a | b", ["a", "b"], ["|"]],
+    ["a; b", ["a", "b"], [";"]],
+    ["a\nb", ["a", "b"], ["\n"]],
+    ["a\n", ["a"], ["\n"]],
+    ['echo "a; b"', ['echo "a; b"'], []],
+    ["echo 'a; b'", ["echo 'a; b'"], []],
+    [String.raw`a \; b`, [String.raw`a \; b`], []],
+  ])("splits %j", (command, segments, joins) => {
+    expect(splitCommand(command as string)).toEqual({ segments, joins });
   });
   it.each([
     ["(a)", "group"],
