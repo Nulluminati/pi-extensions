@@ -2,10 +2,10 @@
 
 import { exec as execCb } from "node:child_process";
 import { rm } from "node:fs/promises";
-import { join } from "node:path";
+import { sep } from "node:path";
 import { promisify } from "node:util";
 import { execPlatformHint, runExec } from "../../../lib/exec.ts";
-import { cleanGitEnv, runGit } from "../../../lib/git.ts";
+import { cleanGitEnv, runGit, runGitBytes, runGitInput, splitNulPaths } from "../../../lib/git.ts";
 import { isProjectStatePath } from "../../../lib/paths.ts";
 import type { PendingChanges } from "./types.ts";
 
@@ -15,6 +15,8 @@ const execAsync = promisify(execCb);
 
 export const MEASURE_TIMEOUT_MS = 600_000;
 export const CHECKS_TIMEOUT_MS = 300_000;
+
+const NUL = Buffer.from([0]);
 
 // --- Metric parsing ---
 
@@ -127,17 +129,23 @@ export interface ChangedFiles {
  * untracked files), NUL-safe and relative to cwd. Ignored files — including
  * the campaign's own `.pi/autoresearch/` when locally excluded — are not
  * reported.
+ *
+ * Git prints path names as raw bytes. A name that is not valid UTF-8
+ * (latin-1, cp1252, shift-jis) cannot survive a text decode — it becomes
+ * U+FFFD, and every git or fs call replaying it then fails — so paths travel
+ * through this module as latin-1 strings: one character per byte. Every git
+ * or fs call converts back with `Buffer.from(path, "latin1")`.
  */
 export async function changedFiles(cwd: string): Promise<ChangedFiles> {
-  const out = await runGit(cwd, ["status", "--porcelain", "-z", "--untracked-files=all"]);
-  const tokens = out.split("\0");
+  const out = await runGitBytes(cwd, ["status", "--porcelain", "-z", "--untracked-files=all"]);
+  const tokens = splitNulPaths(out);
   const tracked = new Set<string>();
   const untracked = new Set<string>();
   for (let i = 0; i < tokens.length; i += 1) {
     const entry = tokens[i];
     if (!entry) continue;
-    const status = entry.slice(0, 2);
-    const path = entry.slice(3);
+    const status = entry.toString("latin1", 0, 2);
+    const path = entry.subarray(3).toString("latin1");
     if (!path) continue;
     if (status === "??") untracked.add(path);
     else tracked.add(path);
@@ -145,7 +153,7 @@ export async function changedFiles(cwd: string): Promise<ChangedFiles> {
     if (status.includes("R") || status.includes("C")) {
       i += 1;
       const original = tokens[i];
-      if (original) tracked.add(original);
+      if (original) tracked.add(original.toString("latin1"));
     }
   }
   return {
@@ -187,7 +195,15 @@ export async function commitExperiment(
     ]),
   ];
   if (paths.length === 0) throw new Error("No experiment changes to commit.");
-  await runGit(cwd, ["add", "--", ...paths]);
+  // Node argv is text, so a path that is not valid UTF-8 cannot be named on
+  // the command line; the list reaches git as NUL-separated bytes on stdin
+  // instead. Literal pathspecs keep a name like `:!notes` staging as the
+  // path it is rather than being read as pathspec magic.
+  await runGitInput(
+    cwd,
+    ["--literal-pathspecs", "add", "--pathspec-from-file=-", "--pathspec-file-nul"],
+    Buffer.concat(paths.flatMap((path) => [Buffer.from(path, "latin1"), NUL])),
+  );
   // Message passed via env to avoid shell-quoting bugs. Git env must be
   // sanitized: inherited GIT_INDEX_FILE (e.g. under lint-staged) makes this
   // commit build its tree from the outer repo's index. The timeout keeps a
@@ -234,8 +250,21 @@ export async function discardExperiment(
   );
   if (restore.length > 0) {
     // Restore both index and worktree so an experiment that staged a new file
-    // is discarded just as safely as an unstaged edit or deletion.
-    await runGit(cwd, ["restore", "--source=HEAD", "--staged", "--worktree", "--", ...restore]);
+    // is discarded just as safely as an unstaged edit or deletion. The path
+    // list travels as bytes on stdin for the same reason the keep's add does.
+    await runGitInput(
+      cwd,
+      [
+        "--literal-pathspecs",
+        "restore",
+        "--source=HEAD",
+        "--staged",
+        "--worktree",
+        "--pathspec-from-file=-",
+        "--pathspec-file-nul",
+      ],
+      Buffer.concat(restore.flatMap((path) => [Buffer.from(path, "latin1"), NUL])),
+    );
   }
   if (baselineUntracked === undefined) return;
   const baseline = new Set(baselineUntracked);
@@ -246,6 +275,15 @@ export async function discardExperiment(
     // Project state (.pi/...) is infrastructure, not an experiment change;
     // the recorded scope can contain it, so the check runs even when scoped.
     if (isProjectStatePath(rel)) continue;
-    await rm(join(cwd, rel), { force: true });
+    // A Buffer passes the name's raw bytes through: re-encoding the joined
+    // string would mangle either the name or any non-ASCII in cwd itself.
+    await rm(
+      Buffer.concat([
+        Buffer.from(cwd, "utf8"),
+        Buffer.from(sep, "utf8"),
+        Buffer.from(rel, "latin1"),
+      ]),
+      { force: true },
+    );
   }
 }

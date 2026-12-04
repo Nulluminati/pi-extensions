@@ -34,7 +34,7 @@ import {
   readLog,
 } from "../../extensions/autoresearch/src/store.ts";
 import type { RunEntry } from "../../extensions/autoresearch/src/types.ts";
-import { cleanGitEnv } from "../../lib/git.ts";
+import { cleanGitEnv, runGitBytes } from "../../lib/git.ts";
 import { projectStateRelative } from "../../lib/paths.ts";
 import { __resetWidgetStrip, STRIP_KEY_ABOVE } from "../../lib/widget-strip.ts";
 import { createMockContext, type MockContext } from "../mocks/context-mocks.ts";
@@ -529,6 +529,24 @@ describe("autoresearch-extension", () => {
     expect(status.stdout).toBe("");
   });
 
+  it("discard removes an experiment file with a non-UTF-8 name", async () => {
+    // The rm must carry the raw name bytes too: a decoded name misses the
+    // file, and force:true would skip the removal silently.
+    await initSession();
+    const latinName = Buffer.concat([Buffer.from(cwd), Buffer.from("/caf\xe9.txt", "latin1")]);
+    await writeFile(latinName, "made by the experiment\n");
+    await writeFile(join(cwd, "code.txt"), "experiment edit\n");
+    await executeTool({ action: "run", description: "creates a latin-1 named file" });
+    await executeTool({
+      action: "log",
+      status: "discard",
+      description: "creates a latin-1 named file",
+    });
+
+    expect(existsSync(latinName)).toBe(false);
+    expect(await readFile(join(cwd, "code.txt"), "utf8")).toBe("v1\n");
+  });
+
   it("discard keeps project state created mid-campaign", async () => {
     const emptyXdgConfig = await stubIsolatedGitEnv();
     try {
@@ -586,6 +604,31 @@ describe("autoresearch-extension", () => {
     expect(committed).toContain("experiment.txt");
     expect(committed).not.toContain("unrelated.txt");
     expect(existsSync(join(cwd, "unrelated.txt"))).toBe(true);
+  });
+
+  it("keep commits an experiment file with a non-UTF-8 name", async () => {
+    // A latin-1 file name (raw 0xe9 byte) has no UTF-8 string form: a text
+    // decode turns it into U+FFFD and the staged pathspec no longer matches.
+    await initSession();
+    await writeFile(
+      Buffer.concat([Buffer.from(cwd), Buffer.from("/caf\xe9.txt", "latin1")]),
+      "created by the experiment\n",
+    );
+    await executeTool({ action: "run", description: "creates a latin-1 named file" });
+    const log = await executeTool({
+      action: "log",
+      status: "keep",
+      description: "creates a latin-1 named file",
+    });
+    expect(contentText(log)).toContain("Kept (commit");
+
+    // The commit carries the raw bytes of the name, not a U+FFFD mangling.
+    const tree = await runGitBytes(cwd, ["ls-tree", "-r", "--name-only", "-z", "HEAD"]);
+    expect(tree.includes(0xe9)).toBe(true);
+    expect(tree.toString("latin1")).toContain("caf\xe9.txt");
+    // The commit consumed the experiment's change: the worktree is clean.
+    const status = await execFileAsync("git", ["status", "--porcelain"], gitOpts(cwd));
+    expect(status.stdout).toBe("");
   });
 
   it("session reload restores a pending experiment so log can finish it", async () => {
