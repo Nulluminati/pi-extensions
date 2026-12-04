@@ -996,6 +996,36 @@ sleep 30
     state.branchWorkers.set("w-live", makeWorkerRecord({ id: "w-live", name: "scout" }));
     expect(() => assertWorkerLimits(state, "other", 1, [])).toThrow(/limit reached \(1\/1\)/);
     expect(() => assertWorkerLimits(state, "other", 2, [])).not.toThrow();
+
+    // A live child whose branch record went terminal is finishing: the
+    // terminal record freed the slot and the name again.
+    state.branchWorkers.set(
+      "w-live",
+      makeWorkerRecord({ id: "w-live", name: "scout", status: "completed" }),
+    );
+    expect(() => assertWorkerLimits(state, "scout", 1, [])).not.toThrow();
+    expect(() => assertWorkerLimits(state, "other", 1, [])).not.toThrow();
+  });
+
+  it("assertWorkerLimits counts a worker present in both reserved and running once", () => {
+    const state: WorkerSessionState = {
+      running: new Map(),
+      branchWorkers: new Map(),
+      reserved: new Map(),
+    };
+    // The maps overlap while a spawn is starting: the child enters
+    // state.running before its reservation releases. One worker, one slot.
+    state.reserved.set("w-dual", "dual");
+    state.running.set("w-dual", {
+      record: makeWorkerRecord({ id: "w-dual", name: "dual" }),
+      child: undefined,
+      done: new Promise<WorkerRecord>(() => {}),
+      cancel: async () => {},
+    });
+
+    expect(() => assertWorkerLimits(state, "dual", 1, [])).toThrow(/already running/);
+    expect(() => assertWorkerLimits(state, "other", 1, [])).toThrow(/limit reached \(1\/1\)/);
+    expect(() => assertWorkerLimits(state, "other", 2, [])).not.toThrow();
   });
 
   it("workers status reads a finished worker's report", async () => {

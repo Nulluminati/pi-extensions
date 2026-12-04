@@ -305,7 +305,13 @@ describe("delegate-preflight", () => {
       reachedGate = resolve;
     });
     const persist = vi.fn(async (record: WorkerRecord) => {
-      if (record.id === "w-first" && record.status === "running") {
+      // Gate every save of w-first, the running save and the terminal one:
+      // the no-op child can exit while the gate is held, and a terminal
+      // save that drained through would settle done, delete w-first from
+      // state.running, and let the second spawn pass the cap on timing
+      // alone. With the gate held, done cannot settle, so the cap check
+      // below is deterministic.
+      if (record.id === "w-first") {
         reachedGate();
         await gate;
       }

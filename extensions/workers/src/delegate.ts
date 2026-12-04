@@ -398,9 +398,10 @@ async function foreignLiveNames(cwd: string, state: WorkerSessionState): Promise
  *  small race window) because names route mail, not correctness. Runs before
  *  the provision preflight so a limit or name refusal cannot leave a setup
  *  commit behind. The slot is reserved synchronously after this check.
- *  The cap counts every phase of a slot: reservations, branch running
- *  records, and live children whose running record has not persisted yet
- *  (the reservation releases before that save).
+ *  The cap counts one slot per worker across the phases: reservations,
+ *  live children, and branch running records join one union keyed by id,
+ *  so a worker present in two maps still counts once. A live child whose
+ *  branch record is terminal is finishing and holds no slot.
  *  `caseInsensitiveFs` folds name comparison: on a folding volume (APFS)
  *  case-variant names share one presence shard, so they cannot coexist. */
 export function assertWorkerLimits(
@@ -410,24 +411,26 @@ export function assertWorkerLimits(
   foreignNames: string[],
   caseInsensitiveFs = false,
 ): void {
-  const takenNames = new Set<string>([...state.reserved.values(), ...foreignNames]);
-  let runningCount = 0;
+  const takenNames = new Set<string>(foreignNames);
+  // One slot per worker across the phases, collected into one map before
+  // counting: the maps overlap (a child enters state.running before its
+  // reservation releases), so counting the maps separately could double
+  // count one worker. A live child whose branch record is terminal is
+  // finishing: its terminal record freed the slot and the name again.
+  const slots = new Map<string, string>();
+  for (const [id, reservedName] of state.reserved) slots.set(id, reservedName);
+  for (const [id, runningWorker] of state.running) {
+    const branchRecord = state.branchWorkers.get(id);
+    if (branchRecord !== undefined && branchRecord.status !== "running") continue;
+    slots.set(id, runningWorker.record.name);
+  }
+  let runningCount = slots.size;
+  for (const slotName of slots.values()) takenNames.add(slotName);
   for (const record of state.branchWorkers.values()) {
-    if (record.status !== "running") continue;
+    if (record.status !== "running" || slots.has(record.id)) continue;
     runningCount += 1;
     takenNames.add(record.name);
   }
-  // Live children without a persisted running record yet hold their slot
-  // too: the reservation releases before the running-record save, so a
-  // child whose persist is slow or failed would otherwise be invisible to
-  // a parallel spawn. Ids the branch map already knows are counted above,
-  // so one worker never counts twice.
-  for (const [id, runningWorker] of state.running) {
-    if (state.branchWorkers.has(id)) continue;
-    runningCount += 1;
-    takenNames.add(runningWorker.record.name);
-  }
-  runningCount += state.reserved.size;
   const isTaken = caseInsensitiveFs
     ? [...takenNames].some((taken) => taken.toLowerCase() === name.toLowerCase())
     : takenNames.has(name);
@@ -443,15 +446,17 @@ export function assertWorkerLimits(
 
 /**
  * Reserve a worker slot, create the worktree when wanted, and spawn the
- * child session. The cap is per session and enforced in-process: a slot is
- * held through its whole lifecycle — reservation (set synchronously after
- * the check), live child (state.running, set before the reservation
- * releases), branch running record (the persist) — so parallel
- * spawn_worker calls in one session cannot both cross the limit. The
- * temporary reservation precedes provision preflight, which can commit
- * dirty setup files. A refused preflight releases that slot without a
- * worker record. If worktree creation or spawn fails after preflight, the
- * worker is recorded failed.
+ * child session. The cap is per session and enforced in-process: each
+ * spawn holds one slot across its three phases — the reservation (set
+ * synchronously after the check), the live child (state.running, set
+ * before the reservation releases), and the branch running record (the
+ * persist) — so parallel spawn_worker calls in one session cannot both
+ * cross the limit. A terminal record frees the slot again; refused and
+ * failed spawns release it in the paths below. The temporary reservation
+ * precedes provision preflight, which can commit dirty setup files. A
+ * refused preflight releases that slot without a worker record. If
+ * worktree creation or spawn fails after preflight, the worker is
+ * recorded failed.
  */
 export async function startDelegatedWorker(
   options: StartDelegatedWorkerOptions,
