@@ -289,6 +289,18 @@ describe("fixed-family fallback virtual models", () => {
       expect(`${result.model.provider}/${result.model.id}`).toBe(alternate);
     });
 
+    it("keeps a temporary exclusion when the branch holds no later user message", async () => {
+      const entries = [
+        assistant("first", primary, "503 service unavailable"),
+        assistant("second", primary, "503 service unavailable"),
+      ];
+      const { route } = await boot(profile, false, entries);
+      // The reset key is a user message in the branch, not request.reason: Pi reports "user"
+      // for a recovery continuation in the same turn, which must keep the exclusion.
+      const result = await route({ reason: "user", state: state(primary) });
+      expect(`${result.model.provider}/${result.model.id}`).toBe(alternate);
+    });
+
     it("restarts the consecutive temporary-failure count at a new user prompt", async () => {
       const entries = [
         assistant("first", primary, "503 service unavailable"),

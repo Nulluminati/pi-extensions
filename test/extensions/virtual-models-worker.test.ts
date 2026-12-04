@@ -745,6 +745,23 @@ describe("opt-in automatic worker model policy", () => {
     expect(`${recovered.model.provider}/${recovered.model.id}`).toBe(MODEL_POOL.glm);
   });
 
+  it("keeps a quota exclusion across a user prompt", async () => {
+    const entries = [
+      assignment,
+      assistant("quota", MODEL_POOL.glm, "weekly usage limit reached"),
+      { ...assignment, id: "second-assignment" },
+    ];
+    const { ctx, router } = await boot(entries);
+    const result = await router.route(
+      request({
+        reason: "user",
+        state: { policyVersion: "worker-auto-v1", modelSpec: MODEL_POOL.glm },
+      }),
+      ctx,
+    );
+    expect(`${result.model.provider}/${result.model.id}`).toBe(MODEL_POOL.deepseek);
+  });
+
   it("restarts the temporary-failure count at a new user prompt", async () => {
     const failing = (id: string) => assistant(id, MODEL_POOL.glm, "503 service unavailable");
     const entries = [
