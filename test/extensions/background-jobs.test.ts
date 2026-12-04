@@ -1962,7 +1962,7 @@ describe("background-jobs-extension", () => {
 
       expect(result.details).toEqual({ error: "single_turn_mode" });
       expect(result.isError).toBe(true);
-      expect(result.terminate).toBe(true);
+      expect(result.terminate).toBeUndefined();
       expect(contentText(result)).toContain("bash");
       expect(spawnMock).not.toHaveBeenCalled();
       expect(mockPi.exec).not.toHaveBeenCalled();

@@ -75,8 +75,10 @@ const STATUS_TEXT_COLOR = "muted";
 
 // --- Helpers ---
 
-// A recoverable failure: the model reads the coded error and retries in the
-// same turn. Only a state the model cannot recover from ends the turn.
+// A coded tool error: the model reads it and recovers in the same turn. No
+// error here sets terminate, because each one has a next step the model can
+// take: fix the argument, retry a start failure, or fall back to bash in a
+// single-turn mode.
 function err(code: string, text: string) {
   return {
     content: [{ type: "text" as const, text }],
@@ -85,16 +87,12 @@ function err(code: string, text: string) {
   };
 }
 
-function terminatingErr(code: string, text: string) {
-  return { ...err(code, text), terminate: true as const };
-}
-
 function isSingleTurnMode(mode: ExtensionContext["mode"]): boolean {
   return mode === "print" || mode === "json";
 }
 
 function singleTurnErr() {
-  return terminatingErr(
+  return err(
     "single_turn_mode",
     "Background jobs are unavailable in print and json modes: pi exits when the turn ends and stops the job. Run the command with the bash tool and a sufficient timeout instead.",
   );
