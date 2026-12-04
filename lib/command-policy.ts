@@ -31,10 +31,17 @@ const HARD_DENIES = [
 
 /** Splits a command into the stages that shell separators start. */
 const COMMAND_STAGES = /[;\n&|]/;
-/** A recursive deletion stage: `rm` (or a PowerShell remove alias) plus its arguments in any order. */
-const RM_INVOCATION = /(?:^|\s)rm(?:\.exe)?\s+([^\n;&|]+)/i;
 /** An option word that makes rm or a PowerShell remove alias recurse. */
-const RECURSIVE_FLAG = /(?:^|\s)(?:-[a-z]*r[a-z]*|--recursive|--force)(?=\s|$)/i;
+const RECURSIVE_FLAG = /^(?:-[a-z]*r[a-z]*|--recursive|--force)$/i;
+/** The rm command and its PowerShell remove spellings. */
+const RM_COMMAND_NAMES = /^(?:rm|remove-item|ri|del|erase|rd|rmdir)(?:\.exe)?$/i;
+/**
+ * An rm invocation that starts one word, as in `bash -c 'rm -rf /'`. The word
+ * reads as the shell resolves it, so nearby quotes and escapes are already
+ * gone. A word that only quotes the phrase, such as a commit message, denies
+ * as well: this reads text, not intent, and a miss costs more than a block.
+ */
+const RM_SCRIPT_INVOCATION = /(?:^|[\s;&|/\\])rm(?:\.exe)?\s+(.*)$/i;
 // Lowercase spellings only: isRootTarget compares normalized spellings, and
 // PowerShell variable names are case-insensitive.
 const ROOT_TARGETS = new Set([
@@ -134,6 +141,109 @@ function stripTokenQuotes(token: string): string {
 }
 
 /**
+ * One word of a stage, read the way the shell reads it: the spelling left after
+ * quotes and escapes resolve, and the offset just past the word.
+ */
+interface StageWord {
+  spelling: string;
+  end: number;
+}
+
+/**
+ * Splits a stage into words. Unlike the scanner it refuses no spelling, because
+ * a hard deny must still see a deletion the scanner cannot accept.
+ */
+function stageWords(stage: string): StageWord[] {
+  const words: StageWord[] = [];
+  let spelling = "";
+  let inWord = false;
+  let quote = "";
+  const finishWord = (end: number) => {
+    if (!inWord) return;
+    words.push({ spelling, end });
+    spelling = "";
+    inWord = false;
+  };
+  for (let i = 0; i < stage.length; i++) {
+    const char = stage[i] ?? "";
+    if (quote === "'") {
+      if (char === "'") quote = "";
+      else spelling += char;
+      continue;
+    }
+    if (char === "\\") {
+      const next = stage[i + 1];
+      inWord = true;
+      if (next === undefined) {
+        spelling += char;
+        continue;
+      }
+      // Inside double quotes only these characters lose the backslash.
+      spelling +=
+        !quote || next === "$" || next === "`" || next === '"' || next === "\\"
+          ? next
+          : char + next;
+      i++;
+      continue;
+    }
+    if (quote === '"') {
+      if (char === '"') quote = "";
+      else spelling += char;
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      inWord = true;
+      quote = char;
+      continue;
+    }
+    if (char === " " || char === "\t" || char === "\n") {
+      finishWord(i);
+      continue;
+    }
+    inWord = true;
+    spelling += char;
+  }
+  finishWord(stage.length);
+  return words;
+}
+
+/** The command a word runs: path-qualified and repeated-separator spellings reduce to a name. */
+function executableName(spelling: string): string {
+  const collapsed = spelling.replace(/\/{2,}/g, "/");
+  return collapsed.slice(Math.max(collapsed.lastIndexOf("/"), collapsed.lastIndexOf("\\")) + 1);
+}
+
+/**
+ * Every rm argument tail in one stage: the raw text after a word that runs rm.
+ * Every word is read, because a leading `VAR=value` assignment, an `env`
+ * wrapper, or a wrapper program such as `time` only puts rm later in the stage.
+ * A quoted word can also hold a whole script, as in `bash -c 'rm -rf /'`.
+ */
+function rmArgumentTails(stage: string): string[] {
+  const tails = new Set<string>();
+  for (const word of stageWords(stage)) {
+    if (RM_COMMAND_NAMES.test(executableName(word.spelling))) {
+      tails.add(stage.slice(word.end));
+      continue;
+    }
+    const script = RM_SCRIPT_INVOCATION.exec(word.spelling);
+    if (script) tails.add(script[1] ?? "");
+  }
+  return [...tails];
+}
+
+/**
+ * True when an option word in the tail asks for recursion, quotes and escapes
+ * resolved. One word can also hold several tokens: PowerShell keeps `\` as a
+ * path separator where the shell reads it as an escape.
+ */
+function hasRecursiveOption(tail: string): boolean {
+  return stageWords(tail).some((word) =>
+    word.spelling.split(/\s+/).some((token) => RECURSIVE_FLAG.test(token)),
+  );
+}
+
+/**
  * Raw-text spellings of every word after the rm options. A literal
  * approximation for stages the scanner refuses (redirections, comments, other
  * expansions), where scanner words are unavailable.
@@ -152,11 +262,11 @@ function rawOperandSpellings(tail: string, home: string, cwd: string): string[] 
   return [...spellings];
 }
 
-/** The words after `rm` and its option words, honoring `--`. */
+/** The words after the leading `rm` word and its option words, honoring `--`. */
 function operandWords(words: string[]): string[] {
   const operands: string[] = [];
   let endOfOptions = false;
-  for (let i = words.indexOf("rm") + 1; i < words.length; i++) {
+  for (let i = 1; i < words.length; i++) {
     const word = words[i];
     if (word === undefined) continue;
     if (!endOfOptions) {
@@ -172,10 +282,10 @@ function operandWords(words: string[]): string[] {
 }
 
 /** Scanner spellings of every rm operand: quotes and escapes resolved. */
-function shellOperandSpellings(stage: string, home: string, cwd: string): string[] {
+function shellOperandSpellings(tail: string, home: string, cwd: string): string[] {
   // The scanner refuses `$`, so expand the home and cwd spellings first.
   const words = commandWords(
-    stage
+    `rm ${tail}`
       .replace(/\$\{HOME\}/g, () => home)
       .replace(/\$HOME(?![A-Za-z0-9_])/g, () => home)
       .replace(/%USERPROFILE%/gi, () => home)
@@ -186,38 +296,19 @@ function shellOperandSpellings(stage: string, home: string, cwd: string): string
   return words === undefined ? [] : operandWords(words).map((word) => expandPaths(word, home, cwd));
 }
 
-/**
- * The stage with the executable word read as the bare `rm` command when it
- * names rm or a PowerShell spelling of Remove-Item: edge quotes and escapes
- * dropped, any path-qualified spelling reduced to its basename with repeated
- * separators collapsed. Everything after the executable stays byte-identical,
- * so operand parsing and the scanner read the same words as before.
- */
-const RM_COMMAND_NAMES = /^(?:rm|remove-item|ri|del|erase|rd|rmdir)(?:\.exe)?$/i;
-function normalizeRmExecutable(stage: string): string {
-  const words = /^(\s*)(\S+)(\s[\s\S]*)$/.exec(stage);
-  if (!words) return stage;
-  const executable = literalSpelling(stripTokenQuotes(words[2] ?? ""));
-  const collapsed = executable.replace(/\/{2,}/g, "/");
-  const basename = collapsed.slice(
-    Math.max(collapsed.lastIndexOf("/"), collapsed.lastIndexOf("\\")) + 1,
-  );
-  if (!RM_COMMAND_NAMES.test(basename)) return stage;
-  return `${words[1]}rm${words[3]}`;
-}
-
+/** True when one rm invocation of a stage recurses into a protected root. */
 function isRootDeletionStage(stage: string, cwd: string, agentDir: string, home: string): boolean {
-  const normalized = normalizeRmExecutable(stage);
-  const match = RM_INVOCATION.exec(normalized);
-  if (!match || !RECURSIVE_FLAG.test(match[1] ?? "")) return false;
-  // The shell turns each spelling into the same path the plain form denies.
-  // Scanner words cover quotes and escapes exactly. Raw text is a literal
-  // approximation for stages the scanner refuses, where words are unavailable.
-  const spellings = new Set([
-    ...rawOperandSpellings(match[1] ?? "", home, cwd),
-    ...shellOperandSpellings(normalized, home, cwd),
-  ]);
-  return [...spellings].some((target) => isRootTarget(target, cwd, agentDir, home));
+  return rmArgumentTails(stage).some((tail) => {
+    if (!hasRecursiveOption(tail)) return false;
+    // The shell turns each spelling into the same path the plain form denies.
+    // Scanner words cover quotes and escapes exactly. Raw text is a literal
+    // approximation for stages the scanner refuses, where words are unavailable.
+    const spellings = new Set([
+      ...rawOperandSpellings(tail, home, cwd),
+      ...shellOperandSpellings(tail, home, cwd),
+    ]);
+    return [...spellings].some((target) => isRootTarget(target, cwd, agentDir, home));
+  });
 }
 
 /** True when one spelling of the operand names a protected deletion root. */

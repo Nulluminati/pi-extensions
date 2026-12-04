@@ -114,18 +114,61 @@ describe("command policy", () => {
     },
   );
 
-  it("keeps ordinary recursive deletions judgeable", () => {
-    for (const command of [
-      "rm -rf ./dist && rm -rf node_modules",
-      "rm -r -f build",
-      "rm -rf --verbose /tmp/scratch",
-      "rm -f /",
-      "rm -rf /tmp/*",
-      "/bin/rm -rf node_modules",
-      "rms -rf /",
-      '"rms" -rf /',
-    ])
-      expect(classifyCommand(command, "/workspace")).toBe("needs-jev");
+  it.each([
+    'rm "-rf" /',
+    'rm "-r" /',
+    "rm '-rf' /",
+    'rm "-r" "-f" /',
+    'rm "--recursive" /',
+    'rm "-rf" "$HOME/"',
+    "rm '-rf' '~'",
+  ])("hard-denies a root deletion with a quoted option in %s", (command) => {
+    expect(classifyCommand(command, "/workspace")).toBe("hard-deny");
+  });
+
+  it.each([
+    "X=1 rm -rf /",
+    "FOO=bar rm -rf /",
+    'FOO="a b" rm -rf /',
+    'X=1 rm "-rf" /',
+    "env rm -rf /",
+    "env -i rm -rf /",
+    "env A=1 rm -rf /",
+    "X=1 env rm -rf /",
+    "/usr/bin/env rm -rf /",
+    'env "rm" -rf /',
+    'env rm "-rf" /',
+    'env rm -rf "$HOME/"',
+  ])("hard-denies a root deletion behind a prefix in %s", (command) => {
+    expect(classifyCommand(command, "/workspace")).toBe("hard-deny");
+  });
+
+  it.each([
+    "sh -c 'rm -rf /'",
+    'bash -c "rm -rf /"',
+    "sh -c '/bin/rm -rf $HOME/'",
+    'Remove-Item "-Recurse" "C:\\"',
+  ])("hard-denies a root deletion spelled inside one quoted word as %s", (command) => {
+    expect(classifyCommand(command, "/workspace")).toBe("hard-deny");
+  });
+
+  it.each([
+    "rm -rf ./dist && rm -rf node_modules",
+    "rm -r -f build",
+    "rm -rf --verbose /tmp/scratch",
+    "rm -f /",
+    'rm "-f" /',
+    // `rm -r"-f"` is the single option word `-r-f`, which rm rejects.
+    'rm -r"-f" /',
+    "rm -rf /tmp/*",
+    "/bin/rm -rf node_modules",
+    "rms -rf /",
+    '"rms" -rf /',
+    "X=1 rm -rf ./dist",
+    "env rm -rf node_modules",
+    'env "rms" -rf /',
+  ])("keeps ordinary or non-recursive deletions judgeable in %s", (command) => {
+    expect(classifyCommand(command, "/workspace")).toBe("needs-jev");
   });
 
   it.each([
