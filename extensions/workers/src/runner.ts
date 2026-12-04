@@ -831,6 +831,9 @@ export async function startWorker(options: StartWorkerOptions): Promise<RunningW
         // its copies right after spawn.
         stdio: ["ignore", spoolHandle.fd, stderrHandle.fd, "pipe"],
       });
+      // Track the child before any setup step below: one of them can throw
+      // with a live, detached child, and the catch must still reach it.
+      childRef.value = child;
       const approvalStream = child.stdio[3];
       if (approvalStream instanceof Duplex) {
         approvalChannel = attachParentApprovalChannel(
@@ -845,16 +848,25 @@ export async function startWorker(options: StartWorkerOptions): Promise<RunningW
       }
       // Exit wiring BEFORE any await: the child may outpace handle cleanup.
       wireChildEvents(child);
-      childRef.value = child;
       return child;
     } finally {
       await spoolHandle.close().catch(() => {});
       await stderrHandle?.close().catch(() => {});
     }
-  })().catch((error: Error) => {
+  })().catch(async (error: Error) => {
     // Spawn-time failures (unreadable paths, ENOSPC on the spool) must not
     // reject into the completion chain: finalize as failed instead.
     spawnError = error;
+    // A setup step after spawn (approval channel, exit wiring) can throw with
+    // a live, detached child. The failed record holds no slot, so nothing
+    // else could ever find or cancel that child: kill it here and keep its
+    // pid, which names the process the record stopped.
+    approvalChannel?.close();
+    const child = childRef.value;
+    if (child?.pid !== undefined) {
+      record.pid = child.pid;
+      await killPidTree(child.pid);
+    }
     return undefined as unknown as ChildProcess;
   });
 

@@ -89,6 +89,7 @@ import { cleanGitEnv, runGit, runGitBytes, runGitInput } from "../../lib/git.ts"
 import { projectStateRelative } from "../../lib/paths.ts";
 import { isProcessAlive } from "../../lib/presence-shards.ts";
 import { processStartTime } from "../../lib/process-identity.ts";
+import { attachParentApprovalChannel } from "../../lib/worker-approval.ts";
 import { contentText, sessionEntries } from "../mocks/test-helpers.ts";
 
 // Call-through spy: real cross-process locking behavior stays active for
@@ -122,6 +123,12 @@ vi.mock("../../lib/git.ts", async (importOriginal) => {
     runGitBytes: vi.fn(actual.runGitBytes),
     runGitInput: vi.fn(actual.runGitInput),
   };
+});
+// Approval channel: real wiring stays active, and one test can force the
+// attach step to throw so the post-spawn setup failure path runs.
+vi.mock("../../lib/worker-approval.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../lib/worker-approval.ts")>();
+  return { ...actual, attachParentApprovalChannel: vi.fn(actual.attachParentApprovalChannel) };
 });
 
 import { __resetWidgetStrip, STRIP_KEY_ABOVE } from "../../lib/widget-strip.ts";
@@ -1358,6 +1365,69 @@ sleep 30
       expect(events.notify).toHaveBeenCalledWith("error", expect.stringContaining("EEXIST"));
     } finally {
       if (timer) clearTimeout(timer);
+      await running.cancel();
+    }
+  });
+
+  it("a post-spawn setup error kills the live child instead of orphaning it", async () => {
+    const pidFile = join(fixtureDir, "post-spawn-child.pid");
+    const aliveMarker = join(fixtureDir, "post-spawn-child-alive");
+    // The child proves it would have survived: it records its pid, then
+    // touches a marker after a delay no killed process can reach.
+    setEnv(
+      "PI_WORKER_COMMAND",
+      await writeFixture(
+        fixtureDir,
+        "post-spawn-setup-worker.sh",
+        `#!/bin/sh\necho $$ > '${pidFile}'\nsleep 0.3\ntouch '${aliveMarker}'\nsleep 30\n`,
+      ),
+    );
+    vi.mocked(attachParentApprovalChannel).mockImplementationOnce(() => {
+      throw new Error("approval wiring exploded");
+    });
+    const events = testEvents();
+    const onRecord = vi.fn((record: WorkerRecord) => writeRecordFile(cwd, record));
+    const running = await startWorker({
+      cwd,
+      task: "doomed setup",
+      model: "test-model",
+      thinkingLevel: "medium",
+      name: "doomed-setup",
+      timeoutMs: 60_000,
+      workerId: "w-post-spawn-setup",
+      extensionPaths: [],
+      events,
+      onRecord,
+    });
+    try {
+      const record = await running.done;
+      expect(record.status).toBe("failed");
+      expect(record.error).toContain("approval wiring exploded");
+      expect(onRecord).toHaveBeenCalledWith(expect.objectContaining({ status: "failed" }));
+      expect(events.notify).toHaveBeenCalledWith(
+        "error",
+        expect.stringContaining("approval wiring exploded"),
+      );
+      expect(events.wake).not.toHaveBeenCalled();
+      // The record names the child it stopped, so no slot-less process is
+      // left behind with nothing able to find or cancel it.
+      const pid = record.pid;
+      expect(pid).toBeDefined();
+      if (pid === undefined) return;
+      const deadline = Date.now() + 5_000;
+      while (isProcessAlive(pid) && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      expect(isProcessAlive(pid)).toBe(false);
+      expect((await loadWorker(cwd, record.id))?.status).toBe("failed");
+      // Longer than the child's own delay: a survivor would have marked itself.
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      expect(existsSync(aliveMarker)).toBe(false);
+    } finally {
+      // Cleanup must not depend on the fix: read the child's own pid file
+      // so a run with the bug does not leak a 30s sleep into later tests.
+      const ownPid = Number((await readFile(pidFile, "utf8").catch(() => "")) || "");
+      await killPidTree(ownPid);
       await running.cancel();
     }
   });
