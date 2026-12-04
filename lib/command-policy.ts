@@ -31,16 +31,19 @@ const HARD_DENIES = [
 
 /** Splits a command into the stages that shell separators start. */
 const COMMAND_STAGES = /[;\n&|]/;
-/** An rm stage: the run of option words, then every word after them. */
-const RM_INVOCATION = /(?:^|\s)rm\s+((?:-{1,2}[a-z][\w-]*\s+)+)(?:--\s+)?(.+)/i;
-const RECURSIVE_FLAG = /(?:^|\s)(?:-[a-z]*r[a-z]*|--recursive|--force)(?=\s)/i;
+/** A recursive deletion stage: `rm` (or a PowerShell remove alias) plus its arguments in any order. */
+const RM_INVOCATION = /(?:^|\s)rm(?:\.exe)?\s+([^\n;&|]+)/i;
+/** An option word that makes rm or a PowerShell remove alias recurse. */
+const RECURSIVE_FLAG = /(?:^|\s)(?:-[a-z]*r[a-z]*|--recursive|--force)(?=\s|$)/i;
+// Lowercase spellings only: isRootTarget compares normalized spellings, and
+// PowerShell variable names are case-insensitive.
 const ROOT_TARGETS = new Set([
   "/",
   "~",
-  "$HOME",
-  "$" + "{HOME}",
-  "$PWD",
-  "$" + "{PWD}",
+  "$home",
+  "$" + "{home}",
+  "$pwd",
+  "$" + "{pwd}",
   ".",
   "./",
   "..",
@@ -49,17 +52,21 @@ const ROOT_TARGETS = new Set([
   "./*",
   "/*",
   "~/*",
-  "$HOME/*",
-  "$" + "{HOME}/*",
+  "$home/*",
+  "$" + "{home}/*",
   ".*",
   "./.*",
   ".git",
   "./.git",
+  "%userprofile%",
+  "$env:userprofile",
 ]);
 
-// Every spelling of a home directory: ~, $HOME, ${HOME}, /home/<user>, /Users/<user>, /root.
+// Every spelling of a home credential store: ~, $HOME, %USERPROFILE%, /home/<user>,
+// /Users/<user>, /root, and the Windows drive spellings such as C:\Users\<user>.
+// Compare against normalized spellings: forward slashes, one letter case.
 const HOME_CREDENTIAL_STORE =
-  /^(?:~|\$HOME|\$\{HOME\}|\/home\/[^/]+|\/Users\/[^/]+|\/root)\/(?:\.ssh|\.gnupg|\.pi)(?:\/|$)/;
+  /^(?:~|\$home|\$\{home\}|%userprofile%|\$env:userprofile|\/home\/[^/]+|\/users\/[^/]+|\/root|[a-z]:\/(?:users|home|root)\/[^/]+)\/(?:\.ssh|\.gnupg|\.pi)(?:\/|$)/;
 
 // --- Types ---
 
@@ -79,23 +86,40 @@ function isWorkspaceOrHome(target: string, cwd: string, home: string): boolean {
   if (/[*?[$]/.test(target)) return false;
   const resolved = resolve(cwd, target);
   const workspace = resolve(cwd);
+  // A Windows host resolves to backslash paths; compare one normalized spelling
+  // so every prefix and equality check below sees the same separators.
+  const targetPath = normalizedSpelling(resolved);
+  const workspacePath = normalizedSpelling(workspace);
+  const homePath = normalizedSpelling(home);
   return (
-    resolved === resolve(home) ||
-    resolved === workspace ||
-    workspace.startsWith(resolved.endsWith("/") ? resolved : `${resolved}/`) ||
-    // Every absolute spelling of a home directory: /home/<user>, /Users/<user>.
-    /^(?:\/home|\/Users)\/[^/]+$/.test(resolved)
+    targetPath === homePath ||
+    targetPath === workspacePath ||
+    workspacePath.startsWith(targetPath.endsWith("/") ? targetPath : `${targetPath}/`) ||
+    // Every absolute spelling of a home directory: /home/<user>, /Users/<user>, C:\Users\<user>.
+    /^(?:\/home|\/users)\/[^/]+$/.test(targetPath) ||
+    /^[a-z]:\/(?:users|home|root)\/[^/]+$/.test(targetPath)
   );
+}
+
+/**
+ * One spelling for path compares: forward slashes, no trailing slash, one
+ * letter case. Windows and POSIX forms name the same paths, so a backslash
+ * or case variation cannot dodge a compare built on one spelling.
+ */
+function normalizedSpelling(path: string): string {
+  return path.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 }
 
 /**
  * Shell spellings of the home directory and the working directory at the start
  * of a path name those directories. Function replacements keep a `$` in the
- * home or cwd value from being read as a replacement pattern.
+ * home or cwd value from being read as a replacement pattern. The PowerShell
+ * home spellings expand with either separator.
  */
 function expandPaths(target: string, home: string, cwd: string): string {
   return target
-    .replace(/^(?:~|\$\{HOME\}|\$HOME)(?=\/|$)/, () => home)
+    .replace(/^(?:~|\$\{HOME\}|\$HOME)(?=[\\/]|$)/, () => home)
+    .replace(/^(?:%userprofile%|\$env:userprofile)(?=[\\/]|$)/i, () => home)
     .replace(/^(?:\$\{PWD\}|\$PWD)(?=\/|$)/, () => cwd);
 }
 
@@ -154,6 +178,8 @@ function shellOperandSpellings(stage: string, home: string, cwd: string): string
     stage
       .replace(/\$\{HOME\}/g, () => home)
       .replace(/\$HOME(?![A-Za-z0-9_])/g, () => home)
+      .replace(/%USERPROFILE%/gi, () => home)
+      .replace(/\$env:USERPROFILE(?![A-Za-z0-9_])/gi, () => home)
       .replace(/\$\{PWD\}/g, () => cwd)
       .replace(/\$PWD(?![A-Za-z0-9_])/g, () => cwd),
   );
@@ -162,18 +188,21 @@ function shellOperandSpellings(stage: string, home: string, cwd: string): string
 
 /**
  * The stage with the executable word read as the bare `rm` command when it
- * names rm: edge quotes and escapes dropped, and any path-qualified spelling
- * reduced to its basename with repeated slashes collapsed. Everything after
- * the executable stays byte-identical, so operand parsing and the scanner
- * read the same words as before.
+ * names rm or a PowerShell spelling of Remove-Item: edge quotes and escapes
+ * dropped, any path-qualified spelling reduced to its basename with repeated
+ * separators collapsed. Everything after the executable stays byte-identical,
+ * so operand parsing and the scanner read the same words as before.
  */
+const RM_COMMAND_NAMES = /^(?:rm|remove-item|ri|del|erase|rd|rmdir)(?:\.exe)?$/i;
 function normalizeRmExecutable(stage: string): string {
   const words = /^(\s*)(\S+)(\s[\s\S]*)$/.exec(stage);
   if (!words) return stage;
   const executable = literalSpelling(stripTokenQuotes(words[2] ?? ""));
   const collapsed = executable.replace(/\/{2,}/g, "/");
-  const basename = collapsed.slice(collapsed.lastIndexOf("/") + 1);
-  if (!/^rm$/i.test(basename)) return stage;
+  const basename = collapsed.slice(
+    Math.max(collapsed.lastIndexOf("/"), collapsed.lastIndexOf("\\")) + 1,
+  );
+  if (!RM_COMMAND_NAMES.test(basename)) return stage;
   return `${words[1]}rm${words[3]}`;
 }
 
@@ -185,7 +214,7 @@ function isRootDeletionStage(stage: string, cwd: string, agentDir: string, home:
   // Scanner words cover quotes and escapes exactly. Raw text is a literal
   // approximation for stages the scanner refuses, where words are unavailable.
   const spellings = new Set([
-    ...rawOperandSpellings(match[2] ?? "", home, cwd),
+    ...rawOperandSpellings(match[1] ?? "", home, cwd),
     ...shellOperandSpellings(normalized, home, cwd),
   ]);
   return [...spellings].some((target) => isRootTarget(target, cwd, agentDir, home));
@@ -193,23 +222,30 @@ function isRootDeletionStage(stage: string, cwd: string, agentDir: string, home:
 
 /** True when one spelling of the operand names a protected deletion root. */
 function isRootTarget(target: string, cwd: string, agentDir: string, home: string): boolean {
-  const bareTarget = target.replace(/\/+$/, "") || "/";
-  const bareAgentDir = agentDir.replace(/\/+$/, "");
+  const bareTarget = normalizedSpelling(target) || "/";
+  const bareAgentDir = normalizedSpelling(agentDir);
   return (
     ROOT_TARGETS.has(bareTarget) ||
     isWorkspaceOrHome(bareTarget, cwd, home) ||
     bareTarget === bareAgentDir ||
     bareTarget.startsWith(`${bareAgentDir}/`) ||
     /^(?:\/home|\/root|\/etc|\/usr|\/var|\/tmp|\/opt|\/dev|\/sys|\/proc)$/.test(bareTarget) ||
-    /^(?:\/Users|\/Applications|\/Library|\/System|\/Volumes|\/private)$/.test(bareTarget) ||
-    HOME_CREDENTIAL_STORE.test(target) ||
-    /(?:^|\/)\.git(?:\/|$)/.test(target)
+    /^(?:\/users|\/applications|\/library|\/system|\/volumes|\/private)$/.test(bareTarget) ||
+    /^[a-z]:$/.test(bareTarget) ||
+    /^[a-z]:\/(?:users|home|root)\/[^/]+$/.test(bareTarget) ||
+    HOME_CREDENTIAL_STORE.test(bareTarget) ||
+    /(?:^|\/)\.git(?:\/|$)/.test(bareTarget)
   );
 }
 
 // --- Known safe ---
 
-/** A deliberately tiny fast path. No shell syntax, substitutions, or unknown flags. */
+/**
+ * A deliberately tiny fast path. No shell syntax, substitutions, or unknown flags.
+ * The powershell tool shares this path: `pwd`, `ls`, and `git status` resolve
+ * to read-only operations in PowerShell (Get-Location, Get-ChildItem, and the
+ * same git). Re-check both shells before adding a form here.
+ */
 const KNOWN_SAFE = [
   /^pwd$/,
   /^ls(?: -(?:l|a|h|1|la|al|lah|alh))?$/, // current directory only

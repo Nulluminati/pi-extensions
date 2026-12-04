@@ -68,7 +68,7 @@ The required extensions each carry one part of the parent-worker protocol:
 - `messenger` gives the worker a mesh identity through `PI_MESSENGER_NAME`. The parent and the worker exchange mail through it.
 - `worker-blocker` adds the `report_blocker` tool. It writes a marker to the spool file in `PI_WORKER_STREAM`. The parent `workers` runner reads the marker. Both sides share the format in `lib/worker-blocker.ts`.
 - `bash-allow` enforces the parent's effective static command list. The launcher requests it through `bash-allow:request` and passes `--bash-allow=<list>` at startup. Without a parent listener, the launcher uses `PI_BASH_ALLOW`. Missing extension files prevent startup. Empty and malformed lists remain blocking.
-- `approval-mode` gates `bash`, `background`, and `monitor` commands in the worker. It asks the parent over file descriptor 3 (`PI_WORKER_APPROVAL_FD`). It also enforces read-only workers.
+- `approval-mode` gates `bash`, `background`, `monitor`, and `powershell` commands in the worker. It asks the parent over file descriptor 3 (`PI_WORKER_APPROVAL_FD`). It also enforces read-only workers.
 - `worker-sandbox` replaces the built-in tools with sandboxed versions. It fails closed when the project has no `.pi/sandbox.json`.
 
 ### Parent approval

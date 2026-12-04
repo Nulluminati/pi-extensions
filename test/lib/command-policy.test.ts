@@ -360,6 +360,36 @@ describe("command policy", () => {
       expect(classifyCommand(command, "/workspace")).toBe("needs-jev");
   });
 
+  describe("Windows spellings", () => {
+    it.each([
+      "rm -r C:\\",
+      "rm -r -fo C:\\Users\\me",
+      "rm -r C:\\Users\\me\\.ssh",
+      "Remove-Item -Recurse -Force C:\\",
+      "Remove-Item C:\\ -Recurse",
+      "Remove-Item -Recurse $env:USERPROFILE",
+      "Remove-Item -Recurse $env:USERPROFILE\\.ssh",
+      "Remove-Item -Recurse %USERPROFILE%\\.ssh",
+      "del -Recurse ~\\.ssh",
+      "rd -r -fo ~",
+      "ri -Recurse C:\\Users\\me\\.gnupg",
+      "REMOVE-ITEM -RECURSE C:\\",
+    ])("hard-denies the Windows destructive form %s", (command) => {
+      expect(classifyCommand(command, "/workspace")).toBe("hard-deny");
+    });
+
+    it("keeps ordinary PowerShell deletions judgeable", () => {
+      for (const command of [
+        "Remove-Item -Recurse ./dist",
+        "Remove-Item C:\\Windows\\Temp\\cache -Recurse",
+        "rm -r C:\\Windows\\Temp",
+        "del temp.txt",
+      ]) {
+        expect(classifyCommand(command, "/workspace")).toBe("needs-jev");
+      }
+    });
+  });
+
   describe("herdboard known-safe policy", () => {
     beforeEach(() => vi.stubEnv("PATH", "/usr/bin:/bin"));
     afterEach(() => vi.unstubAllEnvs());

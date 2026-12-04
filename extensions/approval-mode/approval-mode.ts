@@ -170,6 +170,11 @@ export default async function approvalMode(pi: ExtensionAPI) {
       }
       enabled = mode.enabled;
     }
+    // Review off leaves no deterministic floor for PowerShell-only destructive
+    // forms, so the powershell tool refuses to run until review is on again.
+    if (toolName === "powershell" && !enabled) {
+      return "Approval Mode blocks the powershell tool while review is off. PowerShell-only destructive forms lack a complete hard-deny list. Use /approval-mode on, or run shell commands through bash.";
+    }
     if (!enabled || knownSafe) return undefined;
     const result = await judgeCommand({
       command,

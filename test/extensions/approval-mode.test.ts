@@ -436,6 +436,21 @@ describe("approval-mode extension", () => {
     expect(pi.sendUserMessage).not.toHaveBeenCalled();
   });
 
+  it("shows a powershell worker call in the parent dialog and approves once", async () => {
+    const { pi, ctx } = await setup();
+    ctx.mode = "rpc";
+    ctx.ui.select.mockResolvedValueOnce("Approve once");
+    const request = {
+      ...workerRequest(),
+      toolName: "powershell",
+      command: "Remove-Item -Recurse ./dist",
+    };
+    expect(await parentRequest(pi, request)).toEqual({ approved: true });
+    const title = ctx.ui.select.mock.calls[0]?.[0] ?? "";
+    expect(title).toContain("powershell");
+    expect(title).toContain("Remove-Item");
+  });
+
   it("serializes worker and main dialogs through one queue", async () => {
     const { pi, ctx, handler } = await setup({ probabilities: { harm: 0.5, secrets: 0.5 } });
     const started = deferred<void>();
@@ -537,17 +552,29 @@ describe("approval-mode extension", () => {
     expect(context.questions.externalChange.type).toBe("bool");
   });
 
-  it("reviews a PowerShell command through the same gate and blocks on a reject", async () => {
+  it("hard-denies a destructive PowerShell cmdlet before Jev", async () => {
+    const { handler, ctx, classify } = await setup({});
+    expect(
+      await handler(
+        {
+          toolName: "powershell",
+          input: { command: "Remove-Item -Recurse -Force C:\\" },
+        },
+        ctx,
+      ),
+    ).toEqual({ block: true, reason: expect.stringContaining("hard deny") });
+    expect(classify).not.toHaveBeenCalled();
+    expect(ctx.ui.custom).not.toHaveBeenCalled();
+  });
+
+  it("still sends ordinary PowerShell deletions to Jev and blocks on a reject", async () => {
     const { handler, ctx, classify } = await setup({
       rejectFlag: "block",
       probabilities: { harm: 0.8, secrets: 0.01 },
     });
     expect(
       await handler(
-        {
-          toolName: "powershell",
-          input: { command: "Remove-Item -Recurse -Force C:\\ -Confirm:$false" },
-        },
+        { toolName: "powershell", input: { command: "Remove-Item -Recurse ./dist" } },
         ctx,
       ),
     ).toEqual({
@@ -556,9 +583,39 @@ describe("approval-mode extension", () => {
     });
     expect(classify).toHaveBeenCalledTimes(1);
     expect(classify.mock.calls[0][1].state).toEqual({
-      command: "Remove-Item -Recurse -Force C:\\ -Confirm:$false",
+      command: "Remove-Item -Recurse ./dist",
       cwd: "/home/test",
     });
+    expect(ctx.ui.custom).not.toHaveBeenCalled();
+  });
+
+  it("hard-denies Windows path spellings through the powershell tool even with review off", async () => {
+    const { handler, ctx, classify } = await setup({ flag: "off", classifiers: [] });
+    for (const command of [
+      "rm -r -fo C:\\Users\\me\\.ssh",
+      "Remove-Item -Recurse $env:USERPROFILE",
+    ]) {
+      expect(await handler({ toolName: "powershell", input: { command } }, ctx)).toEqual({
+        block: true,
+        reason: expect.stringContaining("hard deny"),
+      });
+    }
+    expect(classify).not.toHaveBeenCalled();
+    expect(ctx.ui.custom).not.toHaveBeenCalled();
+  });
+
+  it("blocks the powershell tool while review is off", async () => {
+    const { handler, ctx, classify } = await setup({ flag: "off", classifiers: [] });
+    expect(
+      await handler({ toolName: "bash", input: { command: "npm test" } }, ctx),
+    ).toBeUndefined();
+    for (const command of ["npm test", "pwd"]) {
+      expect(await handler({ toolName: "powershell", input: { command } }, ctx)).toEqual({
+        block: true,
+        reason: expect.stringContaining("review is off"),
+      });
+    }
+    expect(classify).not.toHaveBeenCalled();
     expect(ctx.ui.custom).not.toHaveBeenCalled();
   });
 
