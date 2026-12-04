@@ -3935,6 +3935,27 @@ describe("workers-units", () => {
     }
   });
 
+  it("captureWorktreePatch stages magic-shaped file names as literal paths", async () => {
+    const repo = await mkdtemp(join(tmpdir(), "workers-wt-magic-name-"));
+    try {
+      await initGitRepo(repo);
+      const wt = await createWorktree(repo, "w-magic-name");
+      // Git reads a path that starts with `:` as pathspec magic, so a worker
+      // file of that shape has to keep its literal name when it is staged.
+      const names = [":!notes.txt", ":(top)top.txt"];
+      for (const name of names) await writeFile(join(wt.path, name), `${name}\n`);
+
+      const patchPath = join(repo, "magic-name.patch.diff");
+      await captureWorktreePatch(wt.path, patchPath);
+      await applyPatch(repo, patchPath);
+      for (const name of names) {
+        expect(await readFile(join(repo, name), "utf8")).toBe(`${name}\n`);
+      }
+    } finally {
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+
   it.each([false, true])(
     "captureWorktreePatch validates the actual linked source (parent drift: %s)",
     async (drift) => {

@@ -231,7 +231,9 @@ export async function captureWorktreePatch(worktreePath: string, outFile: string
   if (untracked.length > 0) {
     await runGitInput(
       worktreePath,
-      ["add", "--pathspec-from-file=-", "--pathspec-file-nul"],
+      // Literal pathspecs: a worker file may be named `:!notes` or `:(top)x`,
+      // and Git would otherwise read it as magic instead of a name.
+      ["--literal-pathspecs", "add", "--pathspec-from-file=-", "--pathspec-file-nul"],
       Buffer.concat(untracked.flatMap((path) => [path, NUL])),
     );
   }
