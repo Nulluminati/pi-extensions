@@ -97,6 +97,21 @@ describe("worker approval channel", () => {
     expect(handler).toHaveBeenCalledWith({ ...approval, env }, expect.any(AbortSignal));
   });
 
+  it("carries a powershell tool approval to the parent handler", async () => {
+    const { worker, parent } = pair();
+    const client = createWorkerApprovalClient(worker);
+    const handler = vi.fn(async () => ({ approved: true }));
+    const server = attachParentApprovalChannel(parent, handler);
+    cleanup.push(client.close, server.close);
+    const request = {
+      ...approval,
+      toolName: "powershell",
+      command: "Remove-Item -Recurse -Force C:\\ -Confirm:$false",
+    };
+    expect(await client.request(request)).toEqual({ approved: true });
+    expect(handler).toHaveBeenCalledWith(request, expect.any(AbortSignal));
+  });
+
   it("refuses an environment override that is not a flat string map", async () => {
     const { worker, parent } = pair();
     const client = createWorkerApprovalClient(worker);

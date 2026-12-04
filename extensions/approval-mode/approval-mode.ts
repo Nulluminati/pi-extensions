@@ -23,7 +23,10 @@ import { judgeCommand } from "./src/jev.ts";
 
 const STATE_EVENT = "approval-mode:state";
 const STATUS_KEY = "approval-mode";
-const COMMAND_TOOLS = new Set(["bash", "background", "monitor"]);
+// Command tools that pass one reviewable command through the gate. Pi's
+// powershell input matches the bash shape ({ command, timeout }), so both
+// shells share the review; its PowerShell-only forms stay Jev-reviewed.
+const COMMAND_TOOLS = new Set(["bash", "background", "monitor", "powershell"]);
 const READONLY_TOOLS = new Set([
   "read",
   "grep",

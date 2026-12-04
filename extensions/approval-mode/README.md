@@ -1,6 +1,6 @@
 # Approval Mode
 
-Approval Mode checks commands the agent sends through `bash`, `background`, and `monitor`, including any environment override in the call. It does not intercept direct `!` commands typed by the user or subprocesses started internally by unrelated extensions.
+Approval Mode checks commands the agent sends through `bash`, `background`, `monitor`, and `powershell`, including any environment override in the call. It does not intercept direct `!` commands typed by the user or subprocesses started internally by unrelated extensions. The `powershell` tool sends `{ command }` like `bash`, so one gate reviews both shells. The deterministic checks stay POSIX-shaped, so PowerShell-only forms go to Jev.
 
 Extensions that run stored shell commands can ask for the same review through `lib/command-review.ts`. Missions does this for reconcile verification commands. The dialog names the requesting extension and directory. Workers refuse these requests, because the worker approval pipe carries only tool calls. Without Approval Mode, the helper still refuses hard denies.
 

@@ -83,7 +83,7 @@ function validRequest(value: unknown): value is WorkerApprovalRequest {
     text(value.command, 16_000) &&
     text(value.cwd, 4_096) &&
     text(value.reason, 4_096) &&
-    ["bash", "background", "monitor"].includes(String(value.toolName)) &&
+    ["bash", "background", "monitor", "powershell"].includes(String(value.toolName)) &&
     (value.decision === "reject" || value.decision === "uncertain") &&
     (!withEnv || validEnvironment(value.env))
   );

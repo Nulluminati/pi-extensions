@@ -525,16 +525,51 @@ describe("approval-mode extension", () => {
     expect(ctx.ui.custom).not.toHaveBeenCalled();
   });
 
-  it("gates bash, background, and monitor with the same Jev decision", async () => {
+  it("gates bash, background, monitor, and powershell with the same Jev decision", async () => {
     const classify = allowing();
     const { handler, ctx } = await setup({ classify });
-    for (const toolName of ["bash", "background", "monitor"]) {
+    for (const toolName of ["bash", "background", "monitor", "powershell"]) {
       expect(await handler({ toolName, input: { command: "npm test" } }, ctx)).toBeUndefined();
     }
-    expect(classify).toHaveBeenCalledTimes(3);
+    expect(classify).toHaveBeenCalledTimes(4);
     const context = classify.mock.calls[0][1];
     expect(context.state.command).toBe("npm test");
     expect(context.questions.externalChange.type).toBe("bool");
+  });
+
+  it("reviews a PowerShell command through the same gate and blocks on a reject", async () => {
+    const { handler, ctx, classify } = await setup({
+      rejectFlag: "block",
+      probabilities: { harm: 0.8, secrets: 0.01 },
+    });
+    expect(
+      await handler(
+        {
+          toolName: "powershell",
+          input: { command: "Remove-Item -Recurse -Force C:\\ -Confirm:$false" },
+        },
+        ctx,
+      ),
+    ).toEqual({
+      block: true,
+      reason: "Approval Mode blocked: The command presents serious damage risk.",
+    });
+    expect(classify).toHaveBeenCalledTimes(1);
+    expect(classify.mock.calls[0][1].state).toEqual({
+      command: "Remove-Item -Recurse -Force C:\\ -Confirm:$false",
+      cwd: "/home/test",
+    });
+    expect(ctx.ui.custom).not.toHaveBeenCalled();
+  });
+
+  it("hard-denies POSIX forms sent through the powershell tool before Jev", async () => {
+    const { handler, ctx, classify } = await setup({ classifiers: [] });
+    expect(await handler({ toolName: "powershell", input: { command: "rm -rf /" } }, ctx)).toEqual({
+      block: true,
+      reason: expect.stringContaining("hard deny"),
+    });
+    expect(classify).not.toHaveBeenCalled();
+    expect(ctx.ui.custom).not.toHaveBeenCalled();
   });
 
   it("judges a background command in its requested directory", async () => {
@@ -903,7 +938,7 @@ describe("approval-mode extension", () => {
   it("runs plain herdboard commands without Jev or approval dialogs", async () => {
     vi.stubEnv("PATH", "/usr/bin:/bin");
     const { handler, ctx, classify } = await setup({ classifiers: [] });
-    for (const toolName of ["bash", "background", "monitor"]) {
+    for (const toolName of ["bash", "background", "monitor", "powershell"]) {
       expect(
         await handler(
           {
@@ -1191,6 +1226,10 @@ describe("approval-mode extension", () => {
     expect(await handler({ toolName: "bash", input: { command: "npm test" } }, ctx)).toMatchObject({
       block: true,
     });
+    expect(await handler({ toolName: "powershell", input: { command: "npm test" } }, ctx)).toEqual({
+      block: true,
+      reason: "Read-only worker cannot use powershell.",
+    });
     expect(await handler({ toolName: "bash", input: { command: "pwd" } }, ctx)).toBeUndefined();
   });
 });
@@ -1421,7 +1460,7 @@ describe("approval-mode --approval-reject flag", () => {
         probabilities: { harm: 0.01, secrets: 0.01, externalChange: 0.01, [score]: 0.8 },
       });
       pi.events.emit.mockClear();
-      for (const toolName of ["bash", "background", "monitor"]) {
+      for (const toolName of ["bash", "background", "monitor", "powershell"]) {
         expect(await handler({ toolName, input: { command: "npm test" } }, ctx)).toEqual({
           block: true,
           reason: expect.stringMatching(/^Approval Mode blocked: .+\.$/),
