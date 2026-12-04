@@ -520,6 +520,12 @@ describe("command policy", () => {
         "cd /tmp && python3 -I -m herdboard --json list",
         `cd "${HOME}/my dir" && herdboard edit t8kr`,
         "cd \t /tmp && herdboard --json log t8kr 'started'",
+        // The t0ka card form: an unisolated module launch may follow a cd to
+        // the session directory itself.
+        "cd /workspace && python3 -m herdboard --json list",
+        `cd /workspace && ${HOME_UV_PY}/python3 -m herdboard --json log t8kr "started"`,
+        `cd "/workspace" && ${TILDE_UV_PY}/python3 -m herdboard show`,
+        "cd . && python3 -m herdboard --json list",
       ])
         expect(classifyCommand(command, "/workspace", undefined, HOME)).toBe("known-safe");
     });
@@ -634,13 +640,15 @@ describe("command policy", () => {
       expect(classifyCommand(command, "/workspace", undefined, HOME)).toBe("needs-jev");
     });
 
+    // An unisolated -m launch resolves modules from the working directory, so
+    // it is fast-pathed only when no cd moves the working directory away.
     it.each([
       "python3",
       `${TILDE_UV_PY}/python`,
       `${TILDE_UV_PY}/python3`,
       `${HOME_UV_PY}/python3`,
-    ])("reviews unisolated Python modules launched by %s", (executable) => {
-      for (const prefix of ["", "cd /tmp && "]) {
+    ])("fast-paths unisolated Python launches only in the session directory (%s)", (executable) => {
+      for (const prefix of ["", "cd /workspace && ", `cd "/workspace" && `]) {
         expect(
           classifyCommand(
             `${prefix}${executable} -m herdboard show t8kr`,
@@ -648,17 +656,33 @@ describe("command policy", () => {
             undefined,
             HOME,
           ),
-        ).toBe("needs-jev");
-        expect(
-          classifyCommand(
-            `${prefix}${executable} -P -m herdboard show t8kr`,
-            "/workspace",
-            undefined,
-            HOME,
-          ),
-        ).toBe("needs-jev");
+        ).toBe("known-safe");
       }
+      expect(
+        classifyCommand(
+          `cd /tmp && ${executable} -m herdboard show t8kr`,
+          "/workspace",
+          undefined,
+          HOME,
+        ),
+      ).toBe("needs-jev");
     });
+
+    it.each(["python3", `${HOME_UV_PY}/python3`])(
+      "reviews the -P spelling launched by %s in every directory",
+      (executable) => {
+        for (const prefix of ["", "cd /workspace && ", "cd /tmp && "]) {
+          expect(
+            classifyCommand(
+              `${prefix}${executable} -P -m herdboard show t8kr`,
+              "/workspace",
+              undefined,
+              HOME,
+            ),
+          ).toBe("needs-jev");
+        }
+      },
+    );
 
     it.each(["", ":/usr/bin", "/usr/bin:", "/usr/bin:.:/bin", "bin:/usr/bin"])(
       "reviews PATH-based launches with unsafe PATH %j",

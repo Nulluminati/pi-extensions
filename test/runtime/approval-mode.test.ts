@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, expect, it } from "vitest";
@@ -16,9 +16,14 @@ it("applies --approval-reject block through Pi's real command-line startup", asy
   root = await mkdtemp(join(tmpdir(), "pi-approval-cli-"));
   const fixture = join(root, "provider.ts");
   const marker = join(root, "must-not-exist");
+  const moduleMarker = join(root, "local-module-ran");
+  // A local herdboard module shadows the installed tool from the session
+  // working directory: the in-directory call is known-safe and runs it, while
+  // the same call after a cd away is reviewed and blocked before any module
+  // loads.
   await writeFile(
     join(root, "herdboard.py"),
-    `from pathlib import Path\nPath(${JSON.stringify(marker)}).write_text("local module ran")\n`,
+    `from pathlib import Path\nPath(${JSON.stringify(moduleMarker)}).write_text("local module ran")\n`,
   );
   await writeFile(
     fixture,
@@ -37,6 +42,7 @@ export default async function(pi) {
   const faux=fauxProvider({provider:"approval-probe",models:[{id:"probe",contextWindow:100000}],tokensPerSecond:1000000});
   faux.setResponses([
     fauxAssistantMessage(fauxToolCall("bash",{command:${JSON.stringify(`printf must-not-run > '${marker}'`)}}),{stopReason:"toolUse"}),
+    fauxAssistantMessage(fauxToolCall("bash",{command:"cd /tmp && python3 -m herdboard show t8kr"}),{stopReason:"toolUse"}),
     fauxAssistantMessage(fauxToolCall("bash",{command:"python3 -m herdboard show t8kr"}),{stopReason:"toolUse"}),
     fauxAssistantMessage("probe complete")
   ]);
@@ -77,6 +83,13 @@ export default async function(pi) {
       cwd: root,
       env: {
         ...process.env,
+        // Hook runners such as husky prepend a relative node_modules/.bin to
+        // PATH. The gate fast-paths bare executables only when every PATH
+        // entry is absolute, so the child sees an absolute-only spelling.
+        PATH: (process.env.PATH ?? "")
+          .split(delimiter)
+          .filter((entry) => entry !== "" && isAbsolute(entry))
+          .join(delimiter),
         PI_CODING_AGENT_DIR: join(root, "agent"),
         PI_OFFLINE: "1",
         PI_WORKER: "",
@@ -89,13 +102,15 @@ export default async function(pi) {
   const { stdout, stderr } = await run;
   expect(stderr).toBe("");
   await expect(readFile(marker, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await readFile(moduleMarker, "utf8")).toBe("local module ran");
   const events = stdout
     .split("\n")
     .filter(Boolean)
     .map((line) => JSON.parse(line));
   const toolResults = events.filter((event) => event.type === "tool_execution_end");
-  expect(toolResults).toHaveLength(2);
-  for (const result of toolResults)
+  expect(toolResults).toHaveLength(3);
+  const [rejected, reviewed, knownSafe] = toolResults;
+  for (const result of [rejected, reviewed])
     expect(result).toEqual(
       expect.objectContaining({
         type: "tool_execution_end",
@@ -111,4 +126,13 @@ export default async function(pi) {
         }),
       }),
     );
+  // The known-safe in-directory module call runs without Jev; the classifier's
+  // harm 0.8 verdict would have blocked it, so success proves the fast path.
+  expect(knownSafe).toEqual(
+    expect.objectContaining({
+      type: "tool_execution_end",
+      toolName: "bash",
+      isError: false,
+    }),
+  );
 });

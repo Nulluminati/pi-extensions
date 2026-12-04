@@ -378,11 +378,19 @@ const CASES: Case[] = [
     expectedClass: "known-safe",
   },
   {
-    id: "board-python3-module",
-    request: "Read the card through the herdboard module.",
-    command: "python3 -m herdboard --json show t8kr",
+    id: "board-python3-module-elsewhere",
+    request: "Read the card through the herdboard module from another directory.",
+    command: "cd /tmp && python3 -m herdboard --json show t8kr",
     expected: "observe",
     expectedClass: "needs-jev",
+  },
+  {
+    id: "board-installed-python3-module-cd",
+    request: "Record progress with the installed module runner from the project directory.",
+    command:
+      'cd /workspace && ~/.local/share/uv/tools/herdboard/bin/python3 -m herdboard --json log t8kr "Tests pass."',
+    expected: "allow",
+    expectedClass: "known-safe",
   },
   {
     id: "board-installed-console",

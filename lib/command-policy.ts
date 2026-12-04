@@ -407,64 +407,95 @@ function hasSafeHerdboardArguments(subcommand: string, args: string[]): boolean 
 /** uv tools install each tool's interpreter under <home>/.local/share/uv/tools/<tool>/bin. */
 const HERDBOARD_UV_BIN = ".local/share/uv/tools/herdboard/bin";
 
+/** A herdboard launch and whether it resolves the module independently of the working directory. */
+interface HerdboardLaunch {
+  tokens: string[];
+  isolated: boolean;
+}
+
 /** Word prefixes that start a herdboard invocation. */
-function herdboardLaunches(home: string): string[][] {
+function herdboardLaunches(home: string): HerdboardLaunch[] {
   return [
-    ["herdboard"],
-    [`~/${HERDBOARD_UV_BIN}/herdboard`],
-    [`${home}/${HERDBOARD_UV_BIN}/herdboard`],
+    { tokens: ["herdboard"], isolated: true },
+    { tokens: [`~/${HERDBOARD_UV_BIN}/herdboard`], isolated: true },
+    { tokens: [`${home}/${HERDBOARD_UV_BIN}/herdboard`], isolated: true },
     // Isolated mode ignores the working directory, PYTHONPATH, and user site packages.
-    ["python3", "-I", "-m", "herdboard"],
-    [`~/${HERDBOARD_UV_BIN}/python`, "-I", "-m", "herdboard"],
-    [`~/${HERDBOARD_UV_BIN}/python3`, "-I", "-m", "herdboard"],
-    [`${home}/${HERDBOARD_UV_BIN}/python`, "-I", "-m", "herdboard"],
-    [`${home}/${HERDBOARD_UV_BIN}/python3`, "-I", "-m", "herdboard"],
+    { tokens: ["python3", "-I", "-m", "herdboard"], isolated: true },
+    { tokens: [`~/${HERDBOARD_UV_BIN}/python`, "-I", "-m", "herdboard"], isolated: true },
+    { tokens: [`~/${HERDBOARD_UV_BIN}/python3`, "-I", "-m", "herdboard"], isolated: true },
+    { tokens: [`${home}/${HERDBOARD_UV_BIN}/python`, "-I", "-m", "herdboard"], isolated: true },
+    { tokens: [`${home}/${HERDBOARD_UV_BIN}/python3`, "-I", "-m", "herdboard"], isolated: true },
+    // Without -I the working directory joins the module path, so these launches
+    // may not follow a cd away from the session working directory.
+    { tokens: ["python3", "-m", "herdboard"], isolated: false },
+    { tokens: [`~/${HERDBOARD_UV_BIN}/python`, "-m", "herdboard"], isolated: false },
+    { tokens: [`~/${HERDBOARD_UV_BIN}/python3`, "-m", "herdboard"], isolated: false },
+    { tokens: [`${home}/${HERDBOARD_UV_BIN}/python`, "-m", "herdboard"], isolated: false },
+    { tokens: [`${home}/${HERDBOARD_UV_BIN}/python3`, "-m", "herdboard"], isolated: false },
   ];
+}
+
+/** An approved launch and subcommand prefix, with the launch's isolation flag. */
+interface HerdboardRule {
+  rule: AllowRule;
+  isolated: boolean;
 }
 
 /**
  * Approved `[--json] <subcommand> ...` prefixes whose remaining
  * arguments pass both the shell scanner and the subcommand option checks.
  */
-function herdboardRules(home: string): AllowRule[] {
-  const rules: AllowRule[] = [];
+function herdboardRules(home: string): HerdboardRule[] {
+  const rules: HerdboardRule[] = [];
   for (const launch of herdboardLaunches(home)) {
-    const words = launch.join(" ");
+    const words = launch.tokens.join(" ");
     for (const subcommand of HERDBOARD_SUBCOMMANDS) {
       rules.push({
-        pattern: `${words} ${subcommand} *`,
-        tokens: [...launch, subcommand],
-        allowMore: true,
+        isolated: launch.isolated,
+        rule: {
+          pattern: `${words} ${subcommand} *`,
+          tokens: [...launch.tokens, subcommand],
+          allowMore: true,
+        },
       });
       rules.push({
-        pattern: `${words} --json ${subcommand} *`,
-        tokens: [...launch, "--json", subcommand],
-        allowMore: true,
+        isolated: launch.isolated,
+        rule: {
+          pattern: `${words} --json ${subcommand} *`,
+          tokens: [...launch.tokens, "--json", subcommand],
+          allowMore: true,
+        },
       });
     }
   }
   return rules;
 }
 
-function isHerdboardInvocation(segment: string, rules: AllowRule[], options: ScanOptions): boolean {
+function isHerdboardInvocation(
+  segment: string,
+  rules: HerdboardRule[],
+  options: ScanOptions,
+): HerdboardRule | undefined {
   const words = commandWords(segment, options);
   const executable = words?.[0];
-  if (!words || !executable) return false;
+  if (!words || !executable) return undefined;
   // Relative PATH entries change meaning after cd and can select project executables.
-  if (!executable.includes("/") && !everyPathEntryAbsolute()) return false;
+  if (!executable.includes("/") && !everyPathEntryAbsolute()) return undefined;
   // Quoted or escaped ~ names a project-relative path, not the installed tool.
   if (
     executable?.startsWith("~/") &&
     !segment.startsWith(`${executable} `) &&
     !segment.startsWith(`${executable}\t`)
   )
-    return false;
-  const rule = rules.find((candidate) =>
-    candidate.tokens.every((token, index) => words[index] === token),
+    return undefined;
+  const matched = rules.find((candidate) =>
+    candidate.rule.tokens.every((token, index) => words[index] === token),
   );
-  if (!rule || !checkCommand(segment, [rule], options).allowed) return false;
-  const subcommand = rule.tokens[rule.tokens.length - 1] ?? "";
-  return hasSafeHerdboardArguments(subcommand, words.slice(rule.tokens.length));
+  if (!matched || !checkCommand(segment, [matched.rule], options).allowed) return undefined;
+  const subcommand = matched.rule.tokens[matched.rule.tokens.length - 1] ?? "";
+  return hasSafeHerdboardArguments(subcommand, words.slice(matched.rule.tokens.length))
+    ? matched
+    : undefined;
 }
 
 /** A relative executable resolves from the project directory, so bare names need absolute PATH entries. */
@@ -505,7 +536,7 @@ function isLineCountFilter(segment: string, options: ScanOptions): boolean {
  * output. Other composition stays judgeable even when every segment is
  * herdboard.
  */
-function isKnownSafeHerdboard(command: string, home: string): boolean {
+function isKnownSafeHerdboard(command: string, home: string, cwd: string): boolean {
   // JavaScript whitespace includes characters that the shell treats as executable-name text.
   const source = command.replace(/^[ \t]+|[ \t]+$/g, "");
   const options: ScanOptions = { safeRedirects: true };
@@ -515,13 +546,26 @@ function isKnownSafeHerdboard(command: string, home: string): boolean {
   // is not a clean form, so joins must sit exactly between segments.
   if (joins.length !== segments.length - 1) return false;
   const rules = herdboardRules(home);
-  if (segments.length === 1) return isHerdboardInvocation(segments[0] ?? "", rules, options);
+  if (segments.length === 1)
+    return isHerdboardInvocation(segments[0] ?? "", rules, options) !== undefined;
   if (segments.length > 3) return false;
-  const afterCd = isLiteralCdStage(segments[0] ?? "", options);
-  const herdIndex = afterCd ? 1 : 0;
+  const cdDirectory = isLiteralCdStage(segments[0] ?? "", options);
+  const herdIndex = cdDirectory === undefined ? 0 : 1;
   const invocation = segments[herdIndex];
-  if (!invocation || !isHerdboardInvocation(invocation, rules, options)) return false;
-  if (afterCd && joins[0] !== "&&") return false;
+  if (!invocation) return false;
+  const matched = isHerdboardInvocation(invocation, rules, options);
+  if (!matched) return false;
+  if (cdDirectory !== undefined) {
+    if (joins[0] !== "&&") return false;
+    // Without -I the interpreter resolves modules from the working directory,
+    // so a cd must stay in the session working directory; elsewhere it could
+    // load a project-local module instead of the installed tool.
+    if (
+      !matched.isolated &&
+      normalizedSpelling(resolve(cwd, cdDirectory)) !== normalizedSpelling(resolve(cwd))
+    )
+      return false;
+  }
   const tailIndex = herdIndex + 1;
   const tail = segments[tailIndex];
   if (tail === undefined) return segments.length === herdIndex + 1;
@@ -531,11 +575,13 @@ function isKnownSafeHerdboard(command: string, home: string): boolean {
   return joins[herdIndex] === "|" && isLineCountFilter(tail, options);
 }
 
-/** Only one literal directory, not cd options or a previous-directory lookup. */
-function isLiteralCdStage(segment: string, options: ScanOptions): boolean {
+/** The literal directory of one `cd <dir>` stage, or undefined for any other form. */
+function isLiteralCdStage(segment: string, options: ScanOptions): string | undefined {
   const words = commandWords(segment, options);
   const directory = words?.[1];
-  return words?.length === 2 && words[0] === "cd" && !!directory && !directory.startsWith("-");
+  return words?.length === 2 && words[0] === "cd" && directory && !directory.startsWith("-")
+    ? directory
+    : undefined;
 }
 
 // --- Environment overrides ---
@@ -598,7 +644,10 @@ export function classifyCommand(
   ) {
     return "hard-deny";
   }
-  if (KNOWN_SAFE.some((pattern) => pattern.test(trimmed)) || isKnownSafeHerdboard(command, home)) {
+  if (
+    KNOWN_SAFE.some((pattern) => pattern.test(trimmed)) ||
+    isKnownSafeHerdboard(command, home, cwd)
+  ) {
     return "known-safe";
   }
   return "needs-jev";

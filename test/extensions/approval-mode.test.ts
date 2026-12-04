@@ -1014,6 +1014,9 @@ describe("approval-mode extension", () => {
     for (const command of [
       'cd /workspace && herdboard --json log t8kr "Started." >/dev/null && echo logged',
       'cd /workspace && herdboard --json log t8kr "Started." 2>&1 | tail -5',
+      // The t0ka card form: the unisolated module runner after a cd to the
+      // session working directory.
+      'cd /home/test && ~/.local/share/uv/tools/herdboard/bin/python3 -m herdboard --json log t8kr "Tests pass."',
     ]) {
       expect(await handler({ toolName: "bash", input: { command } }, ctx)).toBeUndefined();
     }
@@ -1032,7 +1035,9 @@ describe("approval-mode extension", () => {
       "herdboard show t8kr -C/tmp",
       "herdboard attach t8kr ~/.pi/agent/auth.json",
       "herdboard add x --linear --body-file ~/.ssh/id_ed25519",
-      "python3 -m herdboard show t8kr",
+      // An unisolated module launch stays reviewed when a cd moves away from
+      // the session working directory.
+      "cd /tmp && ~/.local/share/uv/tools/herdboard/bin/python3 -m herdboard show t8kr",
     ];
     for (const command of commands) {
       expect(await handler({ toolName: "bash", input: { command } }, ctx)).toEqual({
@@ -1056,6 +1061,9 @@ describe("approval-mode extension", () => {
       // The t7mv card forms stay known-safe for workers too.
       'cd /workspace && herdboard --json log t8kr "Started." >/dev/null && echo logged',
       'cd /workspace && herdboard --json log t8kr "Started." 2>&1 | tail -5',
+      // The t0ka card form: the unisolated module runner after a cd to the
+      // worker's own working directory.
+      'cd /home/test && ~/.local/share/uv/tools/herdboard/bin/python3 -m herdboard --json log t8kr "Tests pass."',
     ]) {
       expect(await handler({ toolName: "bash", input: { command } }, ctx)).toBeUndefined();
     }
