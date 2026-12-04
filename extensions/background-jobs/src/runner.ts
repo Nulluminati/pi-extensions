@@ -189,9 +189,17 @@ export async function startBackgroundJob(options: StartBackgroundOptions): Promi
     });
     // Test the accumulated buffer, not the raw chunk: a match can span two
     // writes, and the regexp is built multiline so ^ and $ anchor at output
-    // line boundaries. The buffer is capped, and patternFired keeps this to
-    // one wake even though the buffer keeps matching on later chunks.
-    if (job.wakeOnPattern && !job.patternFired && job.wakeOnPattern.test(job.buffer)) {
+    // line boundaries. Only fire while running: Node keeps the stdio streams
+    // open past exit, so a late chunk could otherwise claim "still running"
+    // for a job that is already terminal. The buffer is capped, and
+    // patternFired keeps this to one wake even though the buffer keeps
+    // matching on later chunks.
+    if (
+      job.status === "running" &&
+      job.wakeOnPattern &&
+      !job.patternFired &&
+      job.wakeOnPattern.test(job.buffer)
+    ) {
       job.patternFired = true;
       // Trusted wake: no command output, just the id and the matched fact.
       events.wake(

@@ -69,5 +69,14 @@ export function appendBuffer(job: Job, chunk: string): void {
   job.buffer += chunk;
   if (job.buffer.length > MAX_BUFFER_CHARS) {
     job.buffer = job.buffer.slice(job.buffer.length - MAX_BUFFER_CHARS);
+    // The cap cut can land mid-line, and with a multiline wake_on_pattern
+    // the buffer start reads as a line start. Drop up to the first newline
+    // so ^ can never match a fragment that was never at a real line start.
+    // A buffer that holds no newline at all keeps its head: it is the tail
+    // of one over-long line, which no newline could restore.
+    const firstNewline = job.buffer.indexOf("\n");
+    if (firstNewline !== -1) {
+      job.buffer = job.buffer.slice(firstNewline + 1);
+    }
   }
 }

@@ -11,6 +11,7 @@ import {
   SPOOL_MAX_AGE_MS,
   SPOOL_MAX_FILES,
 } from "../../extensions/background-jobs/src/runner.ts";
+import type { Job } from "../../extensions/background-jobs/src/types.ts";
 import { __resetWidgetStrip, STRIP_KEY_ABOVE } from "../../lib/widget-strip.ts";
 import { createMockCommandContext, type MockCommandContext } from "../mocks/context-mocks.ts";
 import { createMockPi, type MockPi } from "../mocks/pi-mocks.ts";
@@ -435,6 +436,59 @@ describe("background-jobs-extension", () => {
       const wakes = wakeTexts(mockPi);
       expect(wakes).toHaveLength(1);
       expect(wakes[0]).toContain("matched its wake_on_pattern");
+    });
+
+    it("wakes when a stderr chunk completes the match", async () => {
+      const mockPi = createMockPi();
+      const mockCtx = createMockCommandContext();
+      await backgroundJobsExtension(mockPi);
+      const { child } = await startBackgroundJob(mockPi, mockCtx, {
+        command: "npm test",
+        wake_on_pattern: "BUILD_DONE",
+      });
+
+      child.stdout.emit("data", Buffer.from("BUILD"));
+      child.stderr.emit("data", Buffer.from("_DONE\n"));
+
+      const wakes = wakeTexts(mockPi);
+      expect(wakes).toHaveLength(1);
+      expect(wakes[0]).toContain("matched its wake_on_pattern");
+    });
+
+    it("does not wake when no line satisfies an anchored pattern", async () => {
+      const mockPi = createMockPi();
+      const mockCtx = createMockCommandContext();
+      await backgroundJobsExtension(mockPi);
+      const { child } = await startBackgroundJob(mockPi, mockCtx, {
+        command: "npm test",
+        wake_on_pattern: "^FAIL$",
+      });
+
+      child.stdout.emit("data", Buffer.from("xFAIL\n"));
+      child.stdout.emit("data", Buffer.from("FAILED\n"));
+
+      expect(wakeTexts(mockPi)).toHaveLength(0);
+    });
+
+    it("does not wake on a pattern match after the job has exited", async () => {
+      const mockPi = createMockPi();
+      const mockCtx = createMockCommandContext();
+      await backgroundJobsExtension(mockPi);
+      const { child } = await startBackgroundJob(mockPi, mockCtx, {
+        command: "npm test",
+        wake_on_pattern: "BUILD_DONE",
+      });
+
+      // Node keeps the stdio streams open past exit, so a late chunk can
+      // complete a match after the job is terminal. The pattern wake must
+      // not fire: the exit wake already went out and says the job ended.
+      child.stdout.emit("data", Buffer.from("BUILD"));
+      child.emit("exit", 0);
+      child.stdout.emit("data", Buffer.from("_DONE\n"));
+
+      const wakes = wakeTexts(mockPi);
+      expect(wakes).toHaveLength(1);
+      expect(wakes[0]).not.toContain("matched its wake_on_pattern");
     });
 
     it("spools output to disk and records the path in the session snapshot", async () => {
@@ -2055,5 +2109,30 @@ describe("slugify", () => {
     expect(slugify("BUILD app")).toBe("build");
     expect(slugify("Npm test")).toBe("npm");
     expect(slugify("./Tools/x")).toBe(".toolsx");
+  });
+});
+
+describe("appendBuffer", () => {
+  it("trims the head back to the first newline so the buffer starts at a line boundary", async () => {
+    const { appendBuffer, MAX_BUFFER_CHARS } = await import(
+      "../../extensions/background-jobs/src/format.ts"
+    );
+    const job = {
+      id: 1,
+      kind: "background",
+      label: "test",
+      command: "test",
+      status: "running",
+      startedAt: Date.now(),
+      buffer: "",
+    } as Job;
+
+    // The cap cut lands inside this line; the first newline after the cut
+    // starts a real line.
+    appendBuffer(job, "unterminated-head");
+    appendBuffer(job, "x".repeat(MAX_BUFFER_CHARS) + "\nNEWLINE-MARK\n");
+
+    expect(job.buffer.length).toBeLessThanOrEqual(MAX_BUFFER_CHARS);
+    expect(job.buffer.startsWith("NEWLINE-MARK")).toBe(true);
   });
 });

@@ -34,7 +34,7 @@ The model calls `background` with:
 | `command` | yes | Shell command run under `/bin/sh` in its own process group |
 | `label` | no | Short label; defaults to the command's first token |
 | `cwd` | no | Working directory; defaults to the project root |
-| `wake_on_pattern` | no | Regexp; wake early on the first output match (once) |
+| `wake_on_pattern` | no | Regexp; wake early (once) on the first output line match. Tested with the m flag against the merged stdout+stderr buffer, so ^ and $ anchor at line boundaries and $ also matches a line still being written |
 | `env` | no | Extra environment variables, merged over the inherited environment |
 
 Approval Mode reviews the `env` object with the command and shows it in the approval dialog. See [Approval Mode](../approval-mode/README.md#environment-overrides).

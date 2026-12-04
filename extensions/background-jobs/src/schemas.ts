@@ -24,7 +24,7 @@ export const BACKGROUND_PARAMETERS = {
     wake_on_pattern: {
       type: "string",
       description:
-        "Regexp. If set, wake early (before exit) the first time any output line matches it.",
+        "Regexp. If set, wake early (before exit) the first time any output line matches it. Tested with the m flag against the merged stdout+stderr buffer, so ^ and $ match at line boundaries, and $ also matches the end of a line still being written.",
     },
     env: {
       type: "object",
