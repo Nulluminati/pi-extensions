@@ -24,7 +24,6 @@ import type { Job, JobEvents } from "./types.ts";
 interface JobsActionResult {
   content: Array<{ type: "text"; text: string }>;
   details?: Record<string, unknown>;
-  terminate?: boolean;
   isError?: boolean;
 }
 
@@ -216,7 +215,7 @@ async function runJobsAction(options: JobsActionOptions): Promise<JobsActionResu
 }
 
 function errorResult(code: string, text: string): JobsActionResult {
-  return { content: [{ type: "text", text }], details: { error: code }, terminate: true };
+  return { content: [{ type: "text", text }], details: { error: code }, isError: true };
 }
 
 // --- Panel -------------------------------------------------------------------

@@ -75,12 +75,18 @@ const STATUS_TEXT_COLOR = "muted";
 
 // --- Helpers ---
 
+// A recoverable failure: the model reads the coded error and retries in the
+// same turn. Only a state the model cannot recover from ends the turn.
 function err(code: string, text: string) {
   return {
     content: [{ type: "text" as const, text }],
     details: { error: code },
-    terminate: true as const,
+    isError: true as const,
   };
+}
+
+function terminatingErr(code: string, text: string) {
+  return { ...err(code, text), terminate: true as const };
 }
 
 function isSingleTurnMode(mode: ExtensionContext["mode"]): boolean {
@@ -88,7 +94,7 @@ function isSingleTurnMode(mode: ExtensionContext["mode"]): boolean {
 }
 
 function singleTurnErr() {
-  return err(
+  return terminatingErr(
     "single_turn_mode",
     "Background jobs are unavailable in print and json modes: pi exits when the turn ends and stops the job. Run the command with the bash tool and a sufficient timeout instead.",
   );

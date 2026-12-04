@@ -149,7 +149,8 @@ describe("background-jobs-extension", () => {
       const tool = getTool(mockPi, "background");
 
       const result = await tool.execute("call-1", {}, undefined, undefined, mockCtx);
-      expect(result.terminate).toBe(true);
+      expect(result.isError).toBe(true);
+      expect(result.terminate).toBeUndefined();
       expect(contentText(result)).toContain("command is required");
     });
 
@@ -166,7 +167,8 @@ describe("background-jobs-extension", () => {
         undefined,
         mockCtx,
       );
-      expect(result.terminate).toBe(true);
+      expect(result.isError).toBe(true);
+      expect(result.terminate).toBeUndefined();
       expect(contentText(result)).toContain("Invalid wake_on_pattern");
     });
 
@@ -198,7 +200,8 @@ describe("background-jobs-extension", () => {
         mockCtx,
       );
 
-      expect(result.terminate).toBe(true);
+      expect(result.isError).toBe(true);
+      expect(result.terminate).toBeUndefined();
       expect(result.details).toEqual({ error: "spool_unavailable" });
       expect(contentText(result)).toContain("spool directory");
       expect(spawnMock).toHaveBeenCalledTimes(1); // the baseline job only
@@ -232,7 +235,8 @@ describe("background-jobs-extension", () => {
         mockCtx,
       );
 
-      expect(result.terminate).toBe(true);
+      expect(result.isError).toBe(true);
+      expect(result.terminate).toBeUndefined();
       expect(result.details).toEqual({ error: "spawn_failed" });
       expect(contentText(result)).toContain("spawn EINVAL");
 
@@ -596,7 +600,8 @@ describe("background-jobs-extension", () => {
       await backgroundJobsExtension(mockPi);
 
       const result = await startMonitor(mockPi, mockCtx, { satisfy_on: "exit_zero" });
-      expect(result.terminate).toBe(true);
+      expect(result.isError).toBe(true);
+      expect(result.terminate).toBeUndefined();
       expect(contentText(result)).toContain("command is required");
     });
 
@@ -609,7 +614,8 @@ describe("background-jobs-extension", () => {
         command: "git status",
         satisfy_on: "stdout_matches",
       });
-      expect(result.terminate).toBe(true);
+      expect(result.isError).toBe(true);
+      expect(result.terminate).toBeUndefined();
       expect(contentText(result)).toContain("pattern");
     });
 
@@ -623,7 +629,8 @@ describe("background-jobs-extension", () => {
         satisfy_on: "stdout_matches",
         pattern: "([bad",
       });
-      expect(result.terminate).toBe(true);
+      expect(result.isError).toBe(true);
+      expect(result.terminate).toBeUndefined();
       expect(contentText(result)).toContain("Invalid pattern");
     });
 
@@ -1103,7 +1110,8 @@ describe("background-jobs-extension", () => {
         satisfy_on: "exit_zero",
         timeout_seconds: MAX_MONITOR_TIMEOUT_S + 1,
       });
-      expect(result.terminate).toBe(true);
+      expect(result.isError).toBe(true);
+      expect(result.terminate).toBeUndefined();
       expect(contentText(result)).toContain("timeout_seconds");
     });
 
@@ -1209,7 +1217,7 @@ describe("background-jobs-extension", () => {
           action === "list" ? undefined : action === "invalid" ? "unknown_action" : "unknown_job";
         expect(result.structuredContent).toEqual({ jobs: [], ...(error ? { error } : {}) });
         expect(result.isError).toBe(error ? true : undefined);
-        expect(result.terminate).toBe(error ? true : undefined);
+        expect(result.terminate).toBeUndefined();
         expect(result.content).toEqual([
           {
             type: "text",
@@ -1293,7 +1301,8 @@ describe("background-jobs-extension", () => {
         undefined,
         mockCtx,
       );
-      expect(result.terminate).toBe(true);
+      expect(result.isError).toBe(true);
+      expect(result.terminate).toBeUndefined();
       expect(contentText(result)).toContain("Unknown action");
     });
 
@@ -1329,7 +1338,8 @@ describe("background-jobs-extension", () => {
         undefined,
         mockCtx,
       );
-      expect(result.terminate).toBe(true);
+      expect(result.isError).toBe(true);
+      expect(result.terminate).toBeUndefined();
       expect(contentText(result)).toContain("No job #99");
     });
 
@@ -1423,7 +1433,8 @@ describe("background-jobs-extension", () => {
         undefined,
         mockCtx,
       );
-      expect(result.terminate).toBe(true);
+      expect(result.isError).toBe(true);
+      expect(result.terminate).toBeUndefined();
       expect(contentText(result)).toContain("Unknown action");
       expect(mockCtx.ui.custom).not.toHaveBeenCalled();
     });
@@ -1950,6 +1961,8 @@ describe("background-jobs-extension", () => {
       const result = await tool.execute("call-1", params, undefined, undefined, mockCtx);
 
       expect(result.details).toEqual({ error: "single_turn_mode" });
+      expect(result.isError).toBe(true);
+      expect(result.terminate).toBe(true);
       expect(contentText(result)).toContain("bash");
       expect(spawnMock).not.toHaveBeenCalled();
       expect(mockPi.exec).not.toHaveBeenCalled();

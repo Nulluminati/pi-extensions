@@ -167,4 +167,51 @@ describe("background-jobs in a real Pi session", () => {
 
     await expect.poll(() => processIsGone(pid), { timeout: 5_000 }).toBe(true);
   });
+
+  it("keeps the turn alive after an unknown job id so the model can recover", async () => {
+    harness = await createPiSession({
+      extensions: [backgroundJobsExtension],
+      mode: "rpc",
+      responses: [
+        callTool("jobs", { action: "status", jobId: 99 }),
+        fauxAssistantMessage("I will list the jobs first."),
+      ],
+    });
+
+    await harness.session.prompt("check job 99");
+
+    // The error must reach the model, so it needs a second request to recover.
+    expect(harness.requests).toHaveLength(2);
+    expect(toolResults(harness.session)).toMatchObject([
+      { toolName: "jobs", isError: true, content: [{ type: "text", text: "No job #99." }] },
+    ]);
+    expect(harness.session.messages.at(-1)).toMatchObject({
+      role: "assistant",
+      content: [{ type: "text", text: "I will list the jobs first." }],
+    });
+  });
+
+  it("keeps the turn alive after an invalid wake pattern", async () => {
+    harness = await createPiSession({
+      extensions: [backgroundJobsExtension],
+      mode: "rpc",
+      responses: [
+        callTool("background", { command: "npm test", wake_on_pattern: "([bad" }),
+        fauxAssistantMessage("I will fix the pattern."),
+      ],
+    });
+
+    await harness.session.prompt("start the tests");
+
+    expect(harness.requests).toHaveLength(2);
+    const [result] = toolResults(harness.session);
+    expect(result).toMatchObject({ toolName: "background", isError: true });
+    expect((result?.content[0] as { text?: string } | undefined)?.text).toContain(
+      "Invalid wake_on_pattern",
+    );
+    expect(harness.session.messages.at(-1)).toMatchObject({
+      role: "assistant",
+      content: [{ type: "text", text: "I will fix the pattern." }],
+    });
+  });
 });
