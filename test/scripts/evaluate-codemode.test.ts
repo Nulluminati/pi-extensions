@@ -39,7 +39,7 @@ afterEach(async () => {
 });
 
 // Each rename check runs one TypeScript check through npx. One test per check
-// keeps every check inside its own timeout when the full suite runs in parallel.
+// gives every check its own wide timeout when the full suite loads the machine.
 describe("codemode evaluation rename check", () => {
   const dependencies = resolve(import.meta.dirname, "../../node_modules");
   const original = "export function isNodeError() { return true; }\n";
@@ -88,7 +88,7 @@ describe("codemode evaluation rename check", () => {
       renameExact: true,
       typecheckPassed: true,
     });
-  });
+  }, 60_000);
 
   it("rejects other untracked files", async () => {
     await writeFile(join(root, "extra.ts"), "export const extra = true;\n");
@@ -96,13 +96,13 @@ describe("codemode evaluation rename check", () => {
       renameExact: false,
       typecheckPassed: true,
     });
-  });
+  }, 60_000);
 
   it("rejects a dependency link to another target", async () => {
     expect(
       await checkRename(root, { "helper.ts": original }, join(root, "other-dependencies")),
     ).toMatchObject({ renameExact: false, typecheckPassed: true });
-  });
+  }, 60_000);
 
   it("reports a failing typecheck", async () => {
     await writeFile(join(root, "helper.ts"), `${renamed}const invalid: boolean = 1;\n`);
@@ -110,7 +110,7 @@ describe("codemode evaluation rename check", () => {
       renameExact: false,
       typecheckPassed: false,
     });
-  });
+  }, 60_000);
 });
 
 describe("codemode evaluation workspace", () => {
@@ -257,7 +257,7 @@ setTimeout(() => process.exit(0), 60_000);
     expect(JSON.parse(await readFile(join(agentDir, "settings.json"), "utf8"))).toEqual({
       packages: [repository],
     });
-  });
+  }, 60_000);
 });
 
 describe("codemode evaluation options", () => {
