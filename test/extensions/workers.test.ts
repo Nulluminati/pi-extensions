@@ -1363,6 +1363,15 @@ sleep 30
       expect((await loadWorker(cwd, result.id))?.status).toBe("failed");
       expect(onRecord).toHaveBeenCalledWith(expect.objectContaining({ status: "failed" }));
       expect(events.notify).toHaveBeenCalledWith("error", expect.stringContaining("EEXIST"));
+      // No child existed, so the notice keeps the spawn wording.
+      expect(events.notify).toHaveBeenCalledWith(
+        "error",
+        expect.stringContaining("failed to spawn"),
+      );
+      expect(events.notify).not.toHaveBeenCalledWith(
+        "error",
+        expect.stringContaining("failed during setup"),
+      );
     } finally {
       if (timer) clearTimeout(timer);
       await running.cancel();
@@ -1408,12 +1417,25 @@ sleep 30
         "error",
         expect.stringContaining("approval wiring exploded"),
       );
+      // The child did spawn, so the notice names the setup failure instead of
+      // claiming that nothing started.
+      expect(events.notify).toHaveBeenCalledWith(
+        "error",
+        expect.stringContaining("failed during setup after spawn"),
+      );
+      expect(events.notify).not.toHaveBeenCalledWith(
+        "error",
+        expect.stringContaining("failed to spawn"),
+      );
       expect(events.wake).not.toHaveBeenCalled();
       // The record names the child it stopped, so no slot-less process is
       // left behind with nothing able to find or cancel it.
       const pid = record.pid;
       expect(pid).toBeDefined();
       if (pid === undefined) return;
+      // The start time is read before the kill, so the failed record carries
+      // the same durable identity as a live worker's.
+      expect(record.processStartedAt).toBeDefined();
       const deadline = Date.now() + 5_000;
       while (isProcessAlive(pid) && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 25));

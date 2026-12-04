@@ -865,6 +865,12 @@ export async function startWorker(options: StartWorkerOptions): Promise<RunningW
     const child = childRef.value;
     if (child?.pid !== undefined) {
       record.pid = child.pid;
+      // Stamp the start time while the pid still names the child: a failed
+      // record with pid-only identity would read a recycled pid as alive. An
+      // unreadable stamp is no obstacle here, because this path also stops
+      // the process before the record is persisted.
+      const stamp = await processStartTime(child.pid);
+      if (stamp !== undefined) record.processStartedAt = stamp;
       await killPidTree(child.pid);
     }
     return undefined as unknown as ChildProcess;
@@ -980,10 +986,14 @@ export async function startWorker(options: StartWorkerOptions): Promise<RunningW
           record.status = "failed";
           record.endedAt = Date.now();
           record.error = spawnError?.message ?? "worker failed to spawn";
+          // A pid on the record means the child existed: the catch above
+          // closed it out, so the failure happened during setup, not at spawn.
+          const outcome =
+            record.pid !== undefined ? "failed during setup after spawn" : "failed to spawn";
           await options.onRecord(record);
           events.notify(
             "error",
-            `worker ${record.name} (${record.id}) failed to spawn: ${record.error}`,
+            `worker ${record.name} (${record.id}) ${outcome}: ${record.error}`,
           );
           return record;
         }
