@@ -442,12 +442,13 @@ export async function finalizeWorker(options: FinalizeOptions): Promise<WorkerRe
     else delete record.physicalThinkingLevel;
   }
 
-  // Usage is accumulated in memory only by the spawning parent's spool
-  // poller; an adopter (janitor, resumed session, adopted deadline) never
-  // ran it. The scan read every line, so it carries the complete totals:
-  // take them when the record has none, and never add them to a live total
-  // the parent already wrote.
-  if (record.usage === undefined && scan.usage !== undefined) record.usage = scan.usage;
+  // Usage is accumulated in memory by the spawning parent's spool poller,
+  // which an adopter (janitor, resumed session, adopted deadline) never ran.
+  // The scan read every line, so its total covers at least what the poller
+  // saw: take it whenever it exists, and a total the parent froze at spawn
+  // (or lost when the poller skipped spool bytes) can never win. Replacing,
+  // never adding, keeps competing finalizers idempotent.
+  if (scan.usage !== undefined) record.usage = scan.usage;
 
   // A blocker reported while nobody was watching (adoption, janitor sweep)
   // lives in the spool; recover it so the terminal record keeps the why.

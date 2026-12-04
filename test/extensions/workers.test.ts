@@ -3445,7 +3445,56 @@ describe("workers-units", () => {
     }
   });
 
-  it("keeps the live usage total instead of adding the spool total twice", async () => {
+  it("prefers the complete spool total over a partial live total", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "workers-usage-partial-"));
+    try {
+      const record = makeWorkerRecord({ id: "w-usage-partial", streamFormat: "raw" });
+      await mkdir(join(dir, CONFIG_DIR_NAME, "workers", "streams"), { recursive: true });
+      await writeFile(
+        streamPath(dir, record.id),
+        [
+          JSON.stringify({
+            type: "message_end",
+            message: {
+              role: "assistant",
+              usage: { input: 100, output: 10, cacheRead: 0, cacheWrite: 0, cost: { total: 0.1 } },
+              content: [{ type: "text", text: "first pass" }],
+            },
+          }),
+          JSON.stringify({
+            type: "message_end",
+            message: {
+              role: "assistant",
+              usage: { input: 900, output: 90, cacheRead: 0, cacheWrite: 0, cost: { total: 0.9 } },
+              content: [{ type: "text", text: "final report" }],
+            },
+          }),
+          "",
+        ].join("\n"),
+      );
+      // A total the parent froze at spawn, or an undercount from the poller
+      // skipping spool bytes: the scan read every line and wins.
+      record.usage = {
+        inputTokens: 100,
+        outputTokens: 10,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        costUsd: 0.1,
+      };
+      const finalized = await finalizeWorker({ cwd: dir, record, exitCode: 0 });
+      expect(finalized.usage).toEqual({
+        inputTokens: 1000,
+        outputTokens: 100,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        costUsd: 1,
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("does not add the live total to the spool total twice", async () => {
     const dir = await mkdtemp(join(tmpdir(), "workers-usage-live-"));
     try {
       const record = makeWorkerRecord({ id: "w-usage-live", streamFormat: "raw" });
@@ -3465,6 +3514,7 @@ describe("workers-units", () => {
         ].join("\n"),
       );
       // The spawning parent's poller already accumulated the same message.
+      // Finalization replaces the total from the spool; it never adds to it.
       record.usage = {
         inputTokens: 5,
         outputTokens: 5,
