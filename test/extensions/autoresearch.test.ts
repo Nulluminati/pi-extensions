@@ -81,6 +81,27 @@ async function initGitRepo(cwd: string): Promise<void> {
   await execFileAsync("git", ["commit", "-qm", "init"], gitOpts(cwd));
 }
 
+/** Resolve true when `promise` settles within `ms`, false while it is still
+ *  pending. Tests use it to prove an action is blocked on the run lock
+ *  instead of entering the tree in the middle of another action. */
+async function settledWithin(promise: Promise<unknown>, ms: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), ms);
+  });
+  try {
+    return await Promise.race([
+      promise.then(
+        () => true,
+        () => true,
+      ),
+      timeout,
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 describe("autoresearch-extension", () => {
   let cwd: string;
   let mockPi: MockPi;
@@ -808,9 +829,11 @@ describe("autoresearch-extension", () => {
     );
   });
 
-  it("a concurrent second run fails fast with the pending error instead of measuring the same run number", async () => {
+  it("a concurrent second run fails with the pending error instead of measuring the same run number", async () => {
     await initSession({ measure: "sleep 0.3; cat metric.txt; echo x >> measure-runs.txt" });
     await writeFile(join(cwd, "code.txt"), "parallel experiment edit\n");
+    // The second run queues on the run lock and then hits the first run's
+    // claim, so only one measurement reaches the shared run number.
     const settled = await Promise.allSettled([
       executeTool({ action: "run", description: "parallel A" }),
       executeTool({ action: "run", description: "parallel B" }),
@@ -899,17 +922,173 @@ describe("autoresearch-extension", () => {
     await expect(initSession()).resolves.toBeDefined();
   });
 
-  it("a run refuses to report when the campaign is stopped mid-measure", async () => {
-    await initSession({ measure: "sleep 0.3; cat metric.txt" });
-    await writeFile(join(cwd, "code.txt"), "mid-measure stop edit\n");
+  it("a stop that lands mid-measure waits for the run instead of reverting its work", async () => {
+    await initSession({ measure: "sleep 0.8; cat metric.txt" });
+    await writeFile(join(cwd, "code.txt"), "mid-measure edit\n");
+    // The metric the measure command reports is the edited one: a revert
+    // that slipped in during the measurement would restore metric.txt
+    // before it is read, and the run would report 100 instead of 250.
+    await writeFile(join(cwd, "metric.txt"), "250\n");
     const pendingPath = join(cwd, CONFIG_DIR_NAME, "autoresearch", "pending.json");
     const runPromise = executeTool({ action: "run", description: "racing stop" });
     // Land the stop while the measure command is still running.
     await new Promise((resolve) => setTimeout(resolve, 100));
-    await executeTool({ action: "stop" });
+    const stopPromise = executeTool({ action: "stop" });
 
-    // The run must not resurrect the pending file or report a result the
-    // agent cannot log for a stopped campaign.
+    // The run holds the run lock across its whole measurement, so the stop
+    // waits instead of reverting the tree the measure command is reading.
+    expect(await settledWithin(stopPromise, 100)).toBe(false);
+    expect(await readFile(join(cwd, "code.txt"), "utf8")).toBe("mid-measure edit\n");
+
+    const run = await runPromise;
+    expect(contentText(run)).toContain("Run 2: time=250");
+    // The stop then runs after the measurement and reverts the run's own
+    // changes, so nothing is stranded for a stopped campaign.
+    const stopped = await stopPromise;
+    expect(stopped.details.active).toBe(false);
+    expect(await readFile(join(cwd, "code.txt"), "utf8")).toBe("v1\n");
+    expect(await readFile(join(cwd, "metric.txt"), "utf8")).toBe("100\n");
+    expect(existsSync(pendingPath)).toBe(false);
+    expect((await loadConfig(cwd))?.stopped).toBe(true);
+  });
+
+  it("a foreign stop waits for the owner's keep instead of reverting the commit's work", async () => {
+    // Hold the keep inside its critical section, before the commit runs, so
+    // the stop lands exactly where it used to revert the tree under it.
+    const measure = await import("../../extensions/autoresearch/src/measure.ts");
+    const realCommit = measure.commitExperiment;
+    let releaseCommit!: () => void;
+    const commitGate = new Promise<void>((resolve) => {
+      releaseCommit = resolve;
+    });
+    let reachedCommit!: () => void;
+    const commitReached = new Promise<void>((resolve) => {
+      reachedCommit = resolve;
+    });
+    const commitSpy = vi.spyOn(measure, "commitExperiment").mockImplementation(async (...args) => {
+      reachedCommit();
+      await commitGate;
+      return realCommit(...args);
+    });
+    try {
+      mockCtx.sessionManager.getSessionId = vi.fn(() => "session-A");
+      await initSession();
+      await writeFile(join(cwd, "code.txt"), "kept experiment\n");
+      await executeTool({ action: "run", description: "kept run" });
+
+      const keepPromise = executeTool({ action: "log", status: "keep", description: "kept run" });
+      await commitReached;
+
+      const foreignCtx = createMockContext();
+      (foreignCtx as { cwd: string }).cwd = cwd;
+      foreignCtx.sessionManager.getSessionId = vi.fn(() => "session-B");
+      const tool = mockPi.registerTool.mock.calls[0][0];
+      const stopPromise = tool.execute(
+        "foreign-stop",
+        { action: "stop" } as never,
+        undefined,
+        undefined,
+        foreignCtx,
+      );
+
+      // The keep holds the run lock, so the stop waits and the experiment
+      // stays in the worktree for the commit that is about to run.
+      expect(await settledWithin(stopPromise, 100)).toBe(false);
+      expect(await readFile(join(cwd, "code.txt"), "utf8")).toBe("kept experiment\n");
+
+      releaseCommit();
+      const kept = await keepPromise;
+      const stopped = await stopPromise;
+
+      // The keep finished first: its commit holds the experiment, the log
+      // records it, and the stop that followed found nothing pending to revert.
+      expect(contentText(kept)).toMatch(/^Kept \(commit [0-9a-f]+\)/);
+      const shown = await execFileAsync(
+        "git",
+        ["show", "--name-only", "--pretty=format:", "HEAD"],
+        gitOpts(cwd),
+      );
+      expect(shown.stdout.split("\n").filter(Boolean)).toEqual(["code.txt"]);
+      expect(await readFile(join(cwd, "code.txt"), "utf8")).toBe("kept experiment\n");
+      expect((await readLog(cwd)).map((entry) => entry.status)).toEqual(["baseline", "keep"]);
+      expect(existsSync(join(cwd, CONFIG_DIR_NAME, "autoresearch", "pending.json"))).toBe(false);
+      expect(stopped.details.active).toBe(false);
+      expect((await loadConfig(cwd))?.stopped).toBe(true);
+    } finally {
+      commitSpy.mockRestore();
+    }
+  });
+
+  it("a keep queued behind a foreign stop re-reads the config and refuses instead of committing", async () => {
+    const measure = await import("../../extensions/autoresearch/src/measure.ts");
+    const realDiscard = measure.discardExperiment;
+    let releaseDiscard!: () => void;
+    const discardGate = new Promise<void>((resolve) => {
+      releaseDiscard = resolve;
+    });
+    let reachedDiscard!: () => void;
+    const discardReached = new Promise<void>((resolve) => {
+      reachedDiscard = resolve;
+    });
+    const discardSpy = vi
+      .spyOn(measure, "discardExperiment")
+      .mockImplementation(async (...args) => {
+        reachedDiscard();
+        await discardGate;
+        return realDiscard(...args);
+      });
+    try {
+      mockCtx.sessionManager.getSessionId = vi.fn(() => "session-A");
+      await initSession();
+      await writeFile(join(cwd, "code.txt"), "kept experiment\n");
+      await executeTool({ action: "run", description: "kept run" });
+
+      const foreignCtx = createMockContext();
+      (foreignCtx as { cwd: string }).cwd = cwd;
+      foreignCtx.sessionManager.getSessionId = vi.fn(() => "session-B");
+      const tool = mockPi.registerTool.mock.calls[0][0];
+      const stopPromise = tool.execute(
+        "foreign-stop",
+        { action: "stop" } as never,
+        undefined,
+        undefined,
+        foreignCtx,
+      );
+      await discardReached;
+
+      // The keep queues on the run lock; it must read the stopped config
+      // again once it gets in, instead of committing work the stop reverted.
+      const keepPromise = executeTool({ action: "log", status: "keep", description: "kept run" });
+      releaseDiscard();
+      await stopPromise;
+      await expect(keepPromise).rejects.toThrow(/is stopped/i);
+
+      expect(await readFile(join(cwd, "code.txt"), "utf8")).toBe("v1\n");
+      // No commit was created behind the stop's back: the campaign's only
+      // commit is still the repository's initial one.
+      const count = await execFileAsync("git", ["rev-list", "--count", "HEAD"], gitOpts(cwd));
+      expect(count.stdout.trim()).toBe("1");
+      expect((await readLog(cwd)).map((entry) => entry.status)).toEqual(["baseline"]);
+    } finally {
+      discardSpy.mockRestore();
+    }
+  });
+
+  it("a run refuses to report when a foreign writer stops the campaign mid-measure", async () => {
+    await initSession({ measure: "sleep 0.3; cat metric.txt" });
+    await writeFile(join(cwd, "code.txt"), "mid-measure foreign stop\n");
+    const pendingPath = join(cwd, CONFIG_DIR_NAME, "autoresearch", "pending.json");
+    const runPromise = executeTool({ action: "run", description: "racing writer" });
+    // A writer that does not hold the run lock — a hand edit of config.json,
+    // or an instance from before the lock existed — can still stop the
+    // campaign mid-measure. The run must not resurrect pending.json behind it.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const config = await loadConfig(cwd);
+    await writeFile(
+      join(cwd, CONFIG_DIR_NAME, "autoresearch", "config.json"),
+      JSON.stringify({ ...config, stopped: true }, null, 2),
+    );
+
     await expect(runPromise).rejects.toThrow(/stopped/);
     expect(existsSync(pendingPath)).toBe(false);
   });

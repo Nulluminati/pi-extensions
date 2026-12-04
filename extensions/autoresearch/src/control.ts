@@ -57,7 +57,9 @@ export async function statusAction(
 
 /** Any session may stop a campaign: stop is the release exit for one whose
  *  owner session ended, and the owner's continuation loop then stops on the
- *  next turn because the config reads as stopped. */
+ *  next turn because the config reads as stopped. The caller holds the run
+ *  lock for the whole revert, so a stop can never land inside the owner's
+ *  run or keep. */
 export async function stopAction(
   state: InstanceState,
   ctx: ExtensionContext,

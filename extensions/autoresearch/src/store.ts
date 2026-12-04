@@ -77,6 +77,30 @@ export function withConfigLock<T>(cwd: string, fn: () => Promise<T>): Promise<T>
   return withFileLock(configLockPath(cwd), fn);
 }
 
+/** Lock that serializes the actions which mutate the experiment tree. */
+function runLockPath(cwd: string): string {
+  return join(autoDir(cwd), "run.lock");
+}
+
+/**
+ * Serialize one tree-mutating action (run, log, stop) against the others.
+ * Run, log, and stop all revert, commit, or measure the same worktree, so a
+ * stop that arrives from another session must wait for the owner's keep to
+ * finish instead of reverting the tree under the commit.
+ *
+ * The lock covers a whole run, including its checks and measure command, so
+ * a waiter can block for minutes: the holder refreshes the lock while it
+ * works, and a waiter that gives up reports the conflict instead of entering
+ * the middle of another action. A lock left by a session that ended is
+ * reclaimed once the stale window passes, so an abandoned campaign stays
+ * stoppable.
+ */
+export function withRunLock<T>(cwd: string, fn: () => Promise<T>): Promise<T> {
+  return withFileLock(runLockPath(cwd), fn, {
+    timeoutMessage: `Timed out waiting for another autoresearch action (run, log, or stop) to finish: it holds ${projectStateRelative("autoresearch")}/run.lock. Retry when it returns.`,
+  });
+}
+
 /**
  * Stop the active campaign under the config lock, re-reading the file so
  * two racing stoppers (a budget cap in one window, a stall stop in another)
