@@ -288,6 +288,64 @@ describe("delegate-preflight", () => {
       if (result) await result.runningWorker.done;
     }
   });
+
+  it("a second spawn cannot pass the cap while the first running record's persist is in flight", async () => {
+    // The reservation releases before the running record persists, so the
+    // first worker is briefly invisible to the limit check. The gate holds
+    // that persist open; the second spawn must still be refused.
+    const repo = await makeDirtySetupRepo();
+    const state = emptyState();
+    const firstPlan = makePlan({ workerId: "w-first", name: "first", maxWorkers: 1 });
+    let releaseGate: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      releaseGate = resolve;
+    });
+    let reachedGate: () => void = () => {};
+    const reached = new Promise<void>((resolve) => {
+      reachedGate = resolve;
+    });
+    const persist = vi.fn(async (record: WorkerRecord) => {
+      if (record.id === "w-first" && record.status === "running") {
+        reachedGate();
+        await gate;
+      }
+      return true;
+    });
+
+    const first = startDelegatedWorker({
+      cwd: repo,
+      plan: firstPlan,
+      state,
+      events: testEvents(),
+      persist,
+    });
+    await reached;
+    try {
+      // The child is live (state.running) and neither reserved nor on the
+      // branch: the cap of one must still hold.
+      expect(state.running.has("w-first")).toBe(true);
+      expect(state.reserved.size).toBe(0);
+      await expect(
+        startDelegatedWorker({
+          cwd: repo,
+          plan: makePlan({
+            workerId: "w-second",
+            name: "second",
+            maxWorkers: 1,
+            wantIsolate: false,
+          }),
+          state,
+          events: testEvents(),
+          persist,
+        }),
+      ).rejects.toThrow(/Worker limit reached \(1\/1\)\./);
+      expect(state.running.size).toBe(1); // no second child started
+    } finally {
+      releaseGate();
+      const result = await first.catch(() => undefined);
+      if (result) await result.runningWorker.done;
+    }
+  });
 });
 
 // --- Cleanup ---

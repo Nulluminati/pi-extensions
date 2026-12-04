@@ -970,6 +970,34 @@ sleep 30
     expect(() => assertWorkerLimits(state, "Fix", 4, ["fix"], false)).not.toThrow();
   });
 
+  it("assertWorkerLimits counts a live child whose running record is not persisted yet", () => {
+    const state: WorkerSessionState = {
+      running: new Map(),
+      branchWorkers: new Map(),
+      reserved: new Map(),
+    };
+    // The slot reservation releases before the running record persists, so
+    // in that window the child lives only in state.running. It must hold
+    // its slot and name there: otherwise a parallel spawn passes the cap
+    // and reuses the child's messenger name.
+    state.running.set("w-live", {
+      record: makeWorkerRecord({ id: "w-live", name: "scout" }),
+      child: undefined,
+      done: new Promise<WorkerRecord>(() => {}),
+      cancel: async () => {},
+    });
+
+    expect(() => assertWorkerLimits(state, "other", 1, [])).toThrow(/limit reached \(1\/1\)/);
+    expect(() => assertWorkerLimits(state, "scout", 4, [])).toThrow(/already running/);
+    expect(() => assertWorkerLimits(state, "other", 4, [])).not.toThrow();
+
+    // Once the running record is persisted, the branch map already counts
+    // the child: counting it again would double-count one worker.
+    state.branchWorkers.set("w-live", makeWorkerRecord({ id: "w-live", name: "scout" }));
+    expect(() => assertWorkerLimits(state, "other", 1, [])).toThrow(/limit reached \(1\/1\)/);
+    expect(() => assertWorkerLimits(state, "other", 2, [])).not.toThrow();
+  });
+
   it("workers status reads a finished worker's report", async () => {
     const fixture = await writeFixture(fixtureDir, "ok-worker.sh", SUCCESS_WORKER);
     setEnv("PI_WORKER_COMMAND", fixture);

@@ -398,6 +398,9 @@ async function foreignLiveNames(cwd: string, state: WorkerSessionState): Promise
  *  small race window) because names route mail, not correctness. Runs before
  *  the provision preflight so a limit or name refusal cannot leave a setup
  *  commit behind. The slot is reserved synchronously after this check.
+ *  The cap counts every phase of a slot: reservations, branch running
+ *  records, and live children whose running record has not persisted yet
+ *  (the reservation releases before that save).
  *  `caseInsensitiveFs` folds name comparison: on a folding volume (APFS)
  *  case-variant names share one presence shard, so they cannot coexist. */
 export function assertWorkerLimits(
@@ -413,6 +416,16 @@ export function assertWorkerLimits(
     if (record.status !== "running") continue;
     runningCount += 1;
     takenNames.add(record.name);
+  }
+  // Live children without a persisted running record yet hold their slot
+  // too: the reservation releases before the running-record save, so a
+  // child whose persist is slow or failed would otherwise be invisible to
+  // a parallel spawn. Ids the branch map already knows are counted above,
+  // so one worker never counts twice.
+  for (const [id, runningWorker] of state.running) {
+    if (state.branchWorkers.has(id)) continue;
+    runningCount += 1;
+    takenNames.add(runningWorker.record.name);
   }
   runningCount += state.reserved.size;
   const isTaken = caseInsensitiveFs
@@ -430,13 +443,15 @@ export function assertWorkerLimits(
 
 /**
  * Reserve a worker slot, create the worktree when wanted, and spawn the
- * child session. The cap is per session and enforced in-process: the check
- * plus the reservation are synchronous (no await between them), so parallel
- * spawn_worker calls in one session cannot both cross the limit. The temporary
- * reservation precedes provision preflight, which can commit dirty setup
- * files. A refused preflight releases that slot without a worker record.
- * If worktree creation or spawn fails after preflight, the worker is
- * recorded failed.
+ * child session. The cap is per session and enforced in-process: a slot is
+ * held through its whole lifecycle — reservation (set synchronously after
+ * the check), live child (state.running, set before the reservation
+ * releases), branch running record (the persist) — so parallel
+ * spawn_worker calls in one session cannot both cross the limit. The
+ * temporary reservation precedes provision preflight, which can commit
+ * dirty setup files. A refused preflight releases that slot without a
+ * worker record. If worktree creation or spawn fails after preflight, the
+ * worker is recorded failed.
  */
 export async function startDelegatedWorker(
   options: StartDelegatedWorkerOptions,
@@ -453,7 +468,9 @@ export async function startDelegatedWorker(
   const parentProcessStartedAt = await currentProcessStartTime();
 
   // Check and reserve without an await between them. A second spawn_worker
-  // cannot take this slot while preflight commits setup files.
+  // cannot take this slot while preflight commits setup files; before the
+  // reservation releases, the child is in state.running, which the limit
+  // check also counts.
   const foreignNames = await foreignLiveNames(cwd, state);
   assertNotAborted(signal);
   // The fold decision must be resolved synchronously: the check plus the
