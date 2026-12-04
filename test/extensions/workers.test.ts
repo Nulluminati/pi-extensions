@@ -886,6 +886,42 @@ sleep 30
     expect(record?.deadlineAt).toBe((record?.startedAt ?? 0) + 5_000);
   });
 
+  it("spawn_worker refuses a timeout_seconds above setTimeout's armable ceiling at plan time", async () => {
+    // 3_600_000 (ms meant as seconds) resolves to 3.6e9 ms; Node clamps a
+    // setTimeout delay above 2^31-1 ms to 1 ms, killing the worker at spawn.
+    const error = await executeTool("spawn_worker", {
+      task: "hourly",
+      timeout_seconds: 3_600_000,
+    }).then(
+      () => null,
+      (e: Error) => e,
+    );
+
+    expect(error?.message).toContain("timeout_seconds");
+    expect(error?.message).toContain("2147483647 ms");
+    // Plan-time refusal: no slot was reserved and no record exists.
+    expect((await listRecordFiles(cwd)).length).toBe(0);
+  });
+
+  it("a timeout_seconds within the armable ceiling plans with its full duration", async () => {
+    const plan = await planDelegate({ task: "long lived", timeout_seconds: 2_147_483 }, mockCtx);
+    expect(plan.timeoutMs).toBe(2_147_483_000);
+  });
+
+  it("a timeout_seconds past the armable ceiling is refused", async () => {
+    await expect(
+      planDelegate({ task: "long lived", timeout_seconds: 2_147_484 }, mockCtx),
+    ).rejects.toThrow(/2147483647 ms/);
+  });
+
+  it("PI_WORKER_TIMEOUT_S above the armable ceiling is refused", async () => {
+    setEnv("PI_WORKER_TIMEOUT_S", "3600000");
+    await expect(planDelegate({ task: "long lived" }, mockCtx)).rejects.toThrow(
+      /PI_WORKER_TIMEOUT_S/,
+    );
+    await expect(planDelegate({ task: "long lived" }, mockCtx)).rejects.toThrow(/2147483647 ms/);
+  });
+
   it("enforces the worker concurrency limit", async () => {
     const fixture = await writeFixture(fixtureDir, "slow-worker.sh", SLOW_WORKER);
     setEnv("PI_WORKER_COMMAND", fixture);

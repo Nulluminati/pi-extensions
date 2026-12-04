@@ -38,7 +38,7 @@ You will be woken when a worker exits; read its report with `workers (action=sta
 | `PI_WORKER_EXTENSIONS` | Comma-separated extension names for workers; wins over `worker-extensions.json` |
 | `PI_WORKER_EXTENSIONS_CONFIG` | Alternative worker-extensions config-file path |
 | `PI_MAX_WORKERS` | Concurrent worker cap (default 4) |
-| `PI_WORKER_TIMEOUT_S` | Hard per-worker timeout (default 900) |
+| `PI_WORKER_TIMEOUT_S` | Hard per-worker timeout (default 900); a value resolving above 2147483647 ms is refused — Node cannot arm a larger setTimeout |
 | `PI_WORKER_COMMAND` | Worker binary override (testing) |
 | `PI_MESSENGER_PROJECT_ROOT` | Internal child-process setting. The parent sets it to the parent project's absolute path for worker sessions, overriding any inherited value. |
 | `PI_WORKER_APPROVAL_FD` | Internal child-process setting. The runner sets it to descriptor `3` for the dedicated parent approval pipe. |
@@ -79,7 +79,7 @@ The main-session model label remains unchanged.
 |---------|---------|---------|
 | Worker model | None | Model for spawned workers |
 | Worker thinking | `high` | Thinking level, clamped to the selected model's capabilities |
-| `PI_WORKER_TIMEOUT_S` | `900` | Hard per-worker timeout |
+| `PI_WORKER_TIMEOUT_S` | `900` | Hard per-worker timeout (a value resolving above 2147483647 ms is refused) |
 | `PI_MAX_WORKERS` | `4` | Concurrent worker cap |
 
 ## Pi APIs Used
