@@ -346,12 +346,16 @@ function everyPathEntryAbsolute(): boolean {
 }
 
 /**
- * An echo stage: any literal words. `echo` is a shell builtin with no PATH
- * lookup, and the scanner already refused expansions, globs, and redirections
- * beyond the safe sinks.
+ * An echo stage: plain words only. Option flags and backslashes stay judgeable,
+ * because echo -e writes terminal control sequences, and the scanner's quote
+ * and escape handling keeps their spelling inside the word. `echo` is a shell
+ * builtin with no PATH lookup, and the scanner already refused expansions,
+ * globs, and redirections beyond the safe sinks.
  */
 function isEchoStage(segment: string, options: ScanOptions): boolean {
-  return commandWords(segment, options)?.[0] === "echo";
+  const words = commandWords(segment, options);
+  if (words?.[0] !== "echo") return false;
+  return words.slice(1).every((word) => !word.startsWith("-") && !word.includes("\\"));
 }
 
 /** A head or tail stage: bare names, a compact `-<count>`, or `-n <count>`. */

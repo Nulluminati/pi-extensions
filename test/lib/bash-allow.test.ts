@@ -28,6 +28,19 @@ describe("commandWords", () => {
   ])("refuses unsafe or composed command %j", (command) => {
     expect(commandWords(command)).toBeUndefined();
   });
+
+  it("keeps quoted and escaped digit words before safe redirections", () => {
+    // The shell passes '2' and \2 as the argument 2; only a plain digit word
+    // reads as an fd number.
+    expect(commandWords(`f '2'>/dev/null x`, { safeRedirects: true })).toEqual(["f", "2", "x"]);
+    expect(commandWords(`f "2">/dev/null x`, { safeRedirects: true })).toEqual(["f", "2", "x"]);
+    expect(commandWords(String.raw`f \2>/dev/null x`, { safeRedirects: true })).toEqual([
+      "f",
+      "2",
+      "x",
+    ]);
+    expect(commandWords(`f 2>/dev/null x`, { safeRedirects: true })).toEqual(["f", "x"]);
+  });
 });
 
 describe("parseAllowList", () => {

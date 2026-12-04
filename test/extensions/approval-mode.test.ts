@@ -129,7 +129,7 @@ describe("approval-mode Jev diagnostics", () => {
     const secrets = context.questions.secrets;
     if (secrets.type !== "bool") throw new Error("Expected a bool secret question");
     expect(secrets.criteria.false).toMatch(/incidental/i);
-    expect(secrets.criteria.false).toMatch(/project configuration files/i);
+    expect(secrets.criteria.false).toMatch(/in the working directory/);
   });
 
   it("allows low concrete secret risk but escalates higher scores", async () => {
@@ -187,6 +187,8 @@ describe("approval-mode Jev diagnostics", () => {
       /environment variables that are not credentials/i,
     );
     expect(questions.secrets.instructions).toMatch(/project configuration files/i);
+    expect(questions.secrets.instructions).toMatch(/~\/\.npmrc/);
+    expect(questions.secrets.instructions).toMatch(/working directory/);
     expect(questions.externalChange.instructions).toMatch(/herdboard/);
     expect(questions.externalChange.instructions).toMatch(/herdr/);
     expect(questions.externalChange.instructions).toMatch(/\/dev\/null/);

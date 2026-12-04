@@ -46,7 +46,8 @@ Workers still run inside their filesystem sandbox. The installed herdboard comma
 The gate uses the `lib/bash-allow.ts` scanner to check shell syntax.
 Substitutions, variable expansion, and unquoted globs do not qualify.
 Redirection must target `/dev/null` or duplicate a stream onto 1 or 2; other targets, input redirection, and heredocs require Jev review.
-One trailing `&& echo <literal words>` and one trailing `| head` or `| tail` line-count filter also qualify, because they only repeat or reshape output.
+One trailing `&& echo <plain words>` and one trailing `| head` or `| tail` line-count filter also qualify, because they only repeat or reshape output.
+Echo option flags and backslash escapes do not qualify, because `echo -e` writes terminal control sequences.
 Pipes to other commands, filters with other options, and extra commands do not qualify.
 Quoted literal text, such as a log message with punctuation, remains valid.
 Other forms require Jev review; hard denies still take precedence.

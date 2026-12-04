@@ -46,6 +46,9 @@ function scanCommand(command: string, options: ScanOptions = {}): ScannedCommand
   let start = 0;
   let token = "";
   let inToken = false;
+  // True while the word in progress holds no quoted or escaped characters, so
+  // it can be read as an fd number by a following redirection.
+  let tokenPlain = true;
   let tokens: string[] = [];
   const refuse = (refusal: string): ScannedCommand => ({
     segments: [],
@@ -57,6 +60,7 @@ function scanCommand(command: string, options: ScanOptions = {}): ScannedCommand
     if (inToken) tokens.push(token);
     token = "";
     inToken = false;
+    tokenPlain = true;
   };
   const finishSegment = (end: number) => {
     finishToken();
@@ -73,7 +77,10 @@ function scanCommand(command: string, options: ScanOptions = {}): ScannedCommand
     const next = command[i + 1];
     if (quote === "'") {
       if (char === "'") quote = "";
-      else token += char;
+      else {
+        token += char;
+        tokenPlain = false;
+      }
       continue;
     }
     if (char === "\\") {
@@ -90,9 +97,13 @@ function scanCommand(command: string, options: ScanOptions = {}): ScannedCommand
         if (next !== "\n") {
           token += next;
           inToken = true;
+          tokenPlain = false;
         }
         i++;
-      } else token += char;
+      } else {
+        token += char;
+        tokenPlain = false;
+      }
       continue;
     }
     if (char === "$" || char === "`") {
@@ -102,12 +113,16 @@ function scanCommand(command: string, options: ScanOptions = {}): ScannedCommand
     }
     if (quote === '"') {
       if (char === '"') quote = "";
-      else token += char;
+      else {
+        token += char;
+        tokenPlain = false;
+      }
       continue;
     }
     if (char === "'" || char === '"') {
       quote = char;
       inToken = true;
+      tokenPlain = false;
       continue;
     }
     // Comments can hide quotes from the shell but not from this scanner.
@@ -129,7 +144,7 @@ function scanCommand(command: string, options: ScanOptions = {}): ScannedCommand
           `This command uses shell redirection (${char === "&" ? "&>" : char}). Use a command without redirection.`,
         );
       }
-      const clause = parseSafeRedirectClause(command, i, token);
+      const clause = parseSafeRedirectClause(command, i, token, tokenPlain);
       if (!clause) {
         return refuse(
           "This command uses shell redirection (>) to a file or another stream. Only /dev/null targets and stream duplicates to 1 or 2 qualify.",
@@ -172,18 +187,20 @@ function scanCommand(command: string, options: ScanOptions = {}): ScannedCommand
 /**
  * Parses one redirection clause whose sink is /dev/null or an output-stream
  * duplicate, at scanner position `start` with `token` as the word in progress.
- * POSIX attaches an output fd number only when the whole word is digits, so
- * `2>/dev/null` drops the digit but `a2>/dev/null` keeps the word `a2`. The
- * clause contributes no word. Input redirections, heredocs, and every other
- * target return undefined and leave the refusal to the caller.
+ * The shell attaches an output fd number only when the whole word is unquoted
+ * and unescaped digits, so `2>/dev/null` drops the digit, while `a2>/dev/null`,
+ * `'2'>/dev/null`, and `\2>/dev/null` keep the word `2`. The clause contributes
+ * no word. Input redirections, heredocs, and every other target return
+ * undefined and leave the refusal to the caller.
  */
 function parseSafeRedirectClause(
   source: string,
   start: number,
   token: string,
+  tokenPlain: boolean,
 ): { token: string; nextIndex: number } | undefined {
   let i = start;
-  const base = /^\d+$/.test(token) ? "" : token;
+  const base = tokenPlain && /^\d+$/.test(token) ? "" : token;
   let duplicates = false;
   if (source[i] === "&" && source[i + 1] === ">") {
     i += 2;

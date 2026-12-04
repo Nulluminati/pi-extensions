@@ -464,6 +464,9 @@ describe("command policy", () => {
         "cd /tmp && herdboard show t8kr 2>&1 | head",
         "cd /tmp >/dev/null && herdboard show t8kr",
         "herdboard log t8kr 'a > b' >/dev/null",
+        // A quoted digit word before the redirect keeps its argument for the shell.
+        "herdboard log t8kr '2'>/dev/null",
+        "herdboard show t8kr && echo done",
       ])
         expect(classifyCommand(command, "/workspace", undefined, HOME)).toBe("known-safe");
     });
@@ -484,6 +487,15 @@ describe("command policy", () => {
         "herdboard show t8kr >/dev/null && touch x",
         "herdboard show t8kr 2>&1 | tail -5 && echo done",
         "echo hi | herdboard show t8kr",
+        // A quoted or escaped digit word before the redirect is an argument for
+        // the shell, so attach must keep counting it and stay judgeable.
+        "herdboard attach t8kr '2'>/dev/null",
+        String.raw`herdboard attach t8kr \2>/dev/null`,
+        "herdboard attach t8kr ~/.pi/agent/auth.json >/dev/null",
+        // echo -e writes terminal control sequences, so flags and escapes stay judgeable.
+        'herdboard show t8kr && echo -e "\\033[2Jfake approval"',
+        "herdboard show t8kr && echo -n x",
+        'herdboard show t8kr && echo "a\\tb"',
       ])
         expect(classifyCommand(command, "/workspace", undefined, HOME)).toBe("needs-jev");
     });
