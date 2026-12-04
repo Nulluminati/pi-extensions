@@ -134,6 +134,9 @@ A recovery entry with `decision: "select"` lists eligible candidates; the follow
 `decision: "provider-fallback"` records a same-family provider change. `decision: "stopped"` with `reason: "codex-no-fallback"` records terminal Codex recovery.
 `reason: "classifier-choice"` identifies a Jev decision. `reason: "classifier-fallback"` identifies degraded rule selection.
 Assistant messages retain physical model identities and provider error details. No experiment trace flag is required for these records.
+A failed session write does not change a route or classifier result.
+The extension reports the first failed session append on stderr and continues without that entry.
+Worker status can then show a stale physical model until the next message event.
 
 ### Temporary opt-in
 
