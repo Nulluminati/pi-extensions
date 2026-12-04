@@ -43,6 +43,7 @@ import {
   STREAM_SUMMARY_CHARS,
   summarizeStreamValue,
 } from "./stream-values.ts";
+import { MAX_TIMEOUT_MS } from "./timeout.ts";
 
 import type { WorkerActivity, WorkerEvents, WorkerRecord, WorkerUsage } from "./types.ts";
 import { accumulateWorkerUsage } from "./usage.ts";
@@ -636,7 +637,10 @@ export function armAdoptedTimeout(
   options: AdoptedTimeoutOptions,
 ): () => void {
   if (record.deadlineAt === undefined) return () => {};
-  const remaining = Math.max(0, record.deadlineAt - Date.now());
+  // Clamp to the armable ceiling: a pre-fix record, a backwards clock step,
+  // or a clock-ahead host can leave a remaining delay above 2^31-1 ms, which
+  // Node would clamp to 1 ms and kill the worker right after adoption.
+  const remaining = Math.min(MAX_TIMEOUT_MS, Math.max(0, record.deadlineAt - Date.now()));
   const timer = setTimeout(() => {
     // Synchronous, before any signal: from here on the exit poller must be
     // out of the way, or its natural-death inference could terminalize the

@@ -35,7 +35,7 @@ export const DELEGATE_PARAMETERS = {
     timeout_seconds: {
       type: "number",
       description:
-        "Hard timeout for the worker in seconds (default 900; a request resolving above 2147483647 ms is refused — setTimeout cannot arm it).",
+        "Hard timeout for the worker in seconds (default 900; a request above 2147483 s is refused — setTimeout cannot arm it).",
     },
   },
   required: ["task"],

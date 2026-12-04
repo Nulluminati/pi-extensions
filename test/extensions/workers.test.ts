@@ -69,6 +69,7 @@ import {
   WORKER_RETENTION_MS,
   writeRecordFile,
 } from "../../extensions/workers/src/store.ts";
+import { MAX_TIMEOUT_MS } from "../../extensions/workers/src/timeout.ts";
 import type { WorkerEvents, WorkerRecord } from "../../extensions/workers/src/types.ts";
 import { resolveWorkerExtensions } from "../../extensions/workers/src/worker-extensions.ts";
 import {
@@ -898,7 +899,8 @@ sleep 30
     );
 
     expect(error?.message).toContain("timeout_seconds");
-    expect(error?.message).toContain("2147483647 ms");
+    expect(error?.message).toContain("2147483 s");
+    expect(error?.message).toContain("milliseconds instead of seconds");
     // Plan-time refusal: no slot was reserved and no record exists.
     expect((await listRecordFiles(cwd)).length).toBe(0);
   });
@@ -911,7 +913,7 @@ sleep 30
   it("a timeout_seconds past the armable ceiling is refused", async () => {
     await expect(
       planDelegate({ task: "long lived", timeout_seconds: 2_147_484 }, mockCtx),
-    ).rejects.toThrow(/2147483647 ms/);
+    ).rejects.toThrow(/2147483 s/);
   });
 
   it("PI_WORKER_TIMEOUT_S above the armable ceiling is refused", async () => {
@@ -919,7 +921,14 @@ sleep 30
     await expect(planDelegate({ task: "long lived" }, mockCtx)).rejects.toThrow(
       /PI_WORKER_TIMEOUT_S/,
     );
-    await expect(planDelegate({ task: "long lived" }, mockCtx)).rejects.toThrow(/2147483647 ms/);
+    await expect(planDelegate({ task: "long lived" }, mockCtx)).rejects.toThrow(/2147483 s/);
+  });
+
+  it("PI_WORKER_TIMEOUT_S accepts a normal value and the exact ceiling", async () => {
+    setEnv("PI_WORKER_TIMEOUT_S", "120");
+    expect((await planDelegate({ task: "long lived" }, mockCtx)).timeoutMs).toBe(120_000);
+    setEnv("PI_WORKER_TIMEOUT_S", "2147483");
+    expect((await planDelegate({ task: "long lived" }, mockCtx)).timeoutMs).toBe(2_147_483_000);
   });
 
   it("enforces the worker concurrency limit", async () => {
@@ -6034,6 +6043,42 @@ describe("worker session scoping", () => {
       disarm();
     } finally {
       if (sleeper.pid !== undefined) await killPidTree(sleeper.pid);
+    }
+  });
+
+  it("an adopted worker's remaining deadline is clamped to the armable ceiling", async () => {
+    // A pre-fix record, a backwards clock step, or a clock-ahead host can
+    // persist a deadline whose remaining time exceeds 2^31-1 ms. Node clamps
+    // such a setTimeout delay to 1 ms, so adoption would kill the worker
+    // about 1 ms after adopting it. The arming site must clamp instead.
+    vi.useFakeTimers();
+    let disarm: (() => void) | undefined;
+    try {
+      const now = Date.now();
+      // status "completed": the deadline callback fires beforeKill before its
+      // status gate, so the armed delay is observable without any kill IO.
+      const record = makeWorkerRecord({
+        id: "w-overflow-deadline",
+        name: "overflow-deadline",
+        pid: 999_999_999,
+        parentPid: 999_999_999,
+        status: "completed",
+        startedAt: now,
+        deadlineAt: now + 3_600_000_000,
+      });
+      const beforeKill = vi.fn();
+      disarm = armAdoptedTimeout(record, { cwd, beforeKill });
+
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(beforeKill).not.toHaveBeenCalled(); // no 1 ms clamp-kill
+
+      // Armed at the clamped ceiling: the unclamped remaining delay (3.6e9 ms)
+      // would not have fired yet.
+      await vi.advanceTimersByTimeAsync(MAX_TIMEOUT_MS - 1_000);
+      expect(beforeKill).toHaveBeenCalledTimes(1);
+    } finally {
+      disarm?.();
+      vi.useRealTimers();
     }
   });
 

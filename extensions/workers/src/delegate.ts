@@ -21,6 +21,7 @@ import { assertSetupHook, runSetupHook, SetupHookCancelled } from "./provision/h
 import type { ProvisionStatus } from "./provision/types.ts";
 import { type RunningWorker, startWorker } from "./runner.ts";
 import { generateWorkerId, sweepWorkerArtifacts, workersDir } from "./store.ts";
+import { assertArmableTimeoutMs } from "./timeout.ts";
 import type { WorkerEvents, WorkerRecord } from "./types.ts";
 import { resolveWorkerExtensions } from "./worker-extensions.ts";
 import { PROVISION_HOOK_RELATIVE, WORKER_SANDBOX_RELATIVE } from "./worker-sandbox-config.ts";
@@ -29,11 +30,6 @@ import { createWorktree, DirtyWorktreeError, isGitRepo, removeWorktree } from ".
 // --- Constants ---
 
 const DEFAULT_TIMEOUT_MS = 900_000;
-
-/** Node clamps a setTimeout delay above 2^31-1 ms down to 1 ms
- *  (TimeoutOverflowWarning), so a larger timeout would kill the worker right
- *  after spawn. Requests above this ceiling are refused at plan time. */
-const MAX_TIMEOUT_MS = 2_147_483_647;
 
 /** Fixed message for the path-limited setup-file commit (review D2). */
 const SETUP_COMMIT_MESSAGE = "chore(provision): update worktree setup files";
@@ -57,16 +53,6 @@ function envTimeoutMs(): number {
     return timeoutMs;
   }
   return DEFAULT_TIMEOUT_MS;
-}
-
-/** Refuse a timeout Node cannot arm: setTimeout clamps delays above
- *  MAX_TIMEOUT_MS to 1 ms, which would kill the worker immediately. */
-function assertArmableTimeoutMs(timeoutMs: number, source: string): void {
-  if (timeoutMs > MAX_TIMEOUT_MS) {
-    throw new Error(
-      `${source} exceeds the ${MAX_TIMEOUT_MS} ms timeout ceiling (the largest delay setTimeout can arm); lower it.`,
-    );
-  }
 }
 
 // --- Provisioning (worktree environment) ---
@@ -307,11 +293,13 @@ export async function planDelegate(
   // The global environment/config selection is authoritative. Individual
   // spawn_worker calls cannot silently substitute another model.
   const { model, thinkingLevel } = await resolveWorkerModelSpec();
-  const timeoutMs =
-    typeof params.timeout_seconds === "number" && params.timeout_seconds > 0
-      ? params.timeout_seconds * 1000
-      : envTimeoutMs();
-  assertArmableTimeoutMs(timeoutMs, `timeout_seconds ${params.timeout_seconds}`);
+  let timeoutMs: number;
+  if (typeof params.timeout_seconds === "number" && params.timeout_seconds > 0) {
+    timeoutMs = params.timeout_seconds * 1000;
+    assertArmableTimeoutMs(timeoutMs, `timeout_seconds ${params.timeout_seconds}`);
+  } else {
+    timeoutMs = envTimeoutMs();
+  }
   const readOnly = params.read_only === true;
   if (readOnly && params.isolate === true) {
     throw new Error("read_only=true cannot request an isolated write worktree.");
