@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanGitEnv, excludeFromGit, runGit } from "../../lib/git.ts";
+import { cleanGitEnv, excludeFromGit, runGit, runGitBytes } from "../../lib/git.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -46,6 +46,20 @@ describe("runGit", () => {
       code: "GIT_BINARY_MISSING",
       message: expect.stringMatching(/git not found on PATH/),
     });
+  });
+
+  it("returns raw stdout bytes without UTF-8 replacement", async () => {
+    const repo = await tempDir("git-bytes-");
+    await initRepo(repo);
+    await writeFile(join(repo, "notes.txt"), Buffer.from("caf\xe9\n", "latin1"));
+    await git(repo, ["add", "notes.txt"]);
+
+    const bytes = await runGitBytes(repo, ["diff", "--cached"]);
+
+    expect(bytes.includes(0xe9)).toBe(true);
+    expect(bytes.includes(Buffer.from([0xef, 0xbf, 0xbd]))).toBe(false);
+    // The text helper still decodes for its callers; only the byte read is lossless.
+    expect(await runGit(repo, ["diff", "--cached"])).toContain("\uFFFD");
   });
 
   it("keeps git's own failure for a non-repository directory", async () => {

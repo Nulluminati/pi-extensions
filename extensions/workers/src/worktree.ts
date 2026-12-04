@@ -17,7 +17,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { runGit } from "../../../lib/git.ts";
+import { runGit, runGitBytes } from "../../../lib/git.ts";
 import { isProjectStatePath, projectStateDir } from "../../../lib/paths.ts";
 import { assertWorkerId } from "./ids.ts";
 import type { WorkerRecord } from "./types.ts";
@@ -186,10 +186,12 @@ async function parentWorktreePath(worktreePath: string): Promise<string | undefi
  * directly, and untracked files stage only where the project's Git ignore
  * policy permits them, minus extension runtime state under the config dir.
  * Artifact directories the project ignores (`.npm-cache`, `node_modules`,
- * build output) therefore never enter the patch. The diff is binary-safe so
- * legitimate binary changes stay applicable, and the patch is validated with
- * `git apply --check` against the parent working tree before being stored —
- * an inapplicable patch refuses at capture, while the worktree still exists,
+ * build output) therefore never enter the patch. The diff is read and stored
+ * as raw bytes: `--binary` armours content Git calls binary (a NUL byte), while
+ * a byte read keeps text in another encoding (latin-1, cp1252, shift-jis)
+ * verbatim instead of replacing its bytes with U+FFFD. The patch is validated
+ * with `git apply --check` against the parent working tree before being stored
+ * — an inapplicable patch refuses at capture, while the worktree still exists,
  * instead of surfacing at collect.
  */
 export async function captureWorktreePatch(worktreePath: string, outFile: string): Promise<void> {
@@ -218,7 +220,15 @@ export async function captureWorktreePatch(worktreePath: string, outFile: string
   }
 
   const base = await worktreeBaseCommit(worktreePath);
-  const diff = await runGit(worktreePath, ["diff", "--binary", "--full-index", "--cached", base]);
+  // Never decode the diff: one invalid byte would become U+FFFD and the stored
+  // patch would no longer match the tree it was taken from.
+  const diff = await runGitBytes(worktreePath, [
+    "diff",
+    "--binary",
+    "--full-index",
+    "--cached",
+    base,
+  ]);
 
   const parent = await parentWorktreePath(worktreePath);
   await mkdir(join(outFile, ".."), { recursive: true });
@@ -226,8 +236,8 @@ export async function captureWorktreePatch(worktreePath: string, outFile: string
   // leaves neither a broken patch for collect to trip over nor a validation
   // leftover behind.
   const staged = `${outFile}.tmp`;
-  await writeFile(staged, diff, "utf8");
-  if (parent !== undefined && diff.trim() !== "") {
+  await writeFile(staged, diff);
+  if (parent !== undefined && diff.length > 0) {
     try {
       await runGit(parent, ["apply", "--check", resolve(staged)]);
     } catch (error) {

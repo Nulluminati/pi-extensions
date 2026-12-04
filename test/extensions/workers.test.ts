@@ -3817,6 +3817,36 @@ describe("workers-units", () => {
     }
   });
 
+  it("captureWorktreePatch keeps non-UTF-8 text bytes byte for byte", async () => {
+    const repo = await mkdtemp(join(tmpdir(), "workers-wt-latin1-"));
+    try {
+      await initGitRepo(repo);
+      // Git calls a file binary only at a NUL byte, so a latin-1 file stays a
+      // text diff and only byte-exact capture keeps its 0xe9 byte: UTF-8
+      // decoding would turn it into U+FFFD and the patch would stop applying.
+      const original = Buffer.from("line one\nline two\ncaf\xe9 latin-1 comment\n", "latin1");
+      await writeFile(join(repo, "notes.txt"), original);
+      await execFileAsync("git", ["add", "notes.txt"], gitOpts(repo));
+      await execFileAsync("git", ["commit", "-qm", "latin-1 notes"], gitOpts(repo));
+
+      const wt = await createWorktree(repo, "w-latin1");
+      const edited = Buffer.from("line one\nline two edited\ncaf\xe9 latin-1 comment\n", "latin1");
+      await writeFile(join(wt.path, "notes.txt"), edited);
+
+      const patchPath = join(repo, "latin1.patch.diff");
+      await captureWorktreePatch(wt.path, patchPath);
+      const patch = await readFile(patchPath);
+      expect(patch.includes(0xe9)).toBe(true);
+      expect(patch.includes(Buffer.from([0xef, 0xbf, 0xbd]))).toBe(false);
+      expect(patch.includes(Buffer.from("line two edited\n", "latin1"))).toBe(true);
+
+      await applyPatch(repo, patchPath);
+      expect(await readFile(join(repo, "notes.txt"))).toEqual(edited);
+    } finally {
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+
   it.each([false, true])(
     "captureWorktreePatch validates the actual linked source (parent drift: %s)",
     async (drift) => {

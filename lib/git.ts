@@ -32,26 +32,52 @@ export function cleanGitEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.Proces
 
 export const gitExecFile = promisify(execFile);
 
-/** Run a git command with a clean git environment and a bounded buffer.
- *  A missing git binary (ENOENT — e.g. a GUI-launched process whose PATH
- *  lacks Homebrew's prefix) is tagged GIT_BINARY_MISSING so callers can
- *  report "git not found" instead of misreading it as repo absence. */
+/** A missing git binary (ENOENT — e.g. a GUI-launched process whose PATH lacks
+ *  Homebrew's prefix) becomes GIT_BINARY_MISSING so callers can report "git not
+ *  found" instead of misreading it as repo absence. Every other failure
+ *  rethrows unchanged. */
+function tagMissingGit(error: unknown): unknown {
+  if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+    const missing: NodeJS.ErrnoException = new Error("git not found on PATH");
+    missing.code = "GIT_BINARY_MISSING";
+    return missing;
+  }
+  return error;
+}
+
+/** Options shared by both stdout reads: clean git environment and a bounded
+ *  buffer. */
+function gitExecOptions(cwd: string, timeoutMs: number) {
+  return { cwd, env: cleanGitEnv(), maxBuffer: 16 * 1024 * 1024, timeout: timeoutMs };
+}
+
+/** Run a git command with a clean git environment and a bounded buffer. */
 export async function runGit(cwd: string, args: string[], timeoutMs = 60_000): Promise<string> {
   try {
+    const { stdout } = await gitExecFile("git", args, gitExecOptions(cwd, timeoutMs));
+    return stdout;
+  } catch (error) {
+    throw tagMissingGit(error);
+  }
+}
+
+/** Run a git command and return stdout as raw bytes. A diff carries file content
+ *  in each file's own encoding, so decoding it as UTF-8 replaces every invalid
+ *  byte with U+FFFD and a stored patch no longer matches the tree it came from.
+ *  Callers that persist or replay diff output must use this read. */
+export async function runGitBytes(
+  cwd: string,
+  args: string[],
+  timeoutMs = 60_000,
+): Promise<Buffer> {
+  try {
     const { stdout } = await gitExecFile("git", args, {
-      cwd,
-      env: cleanGitEnv(),
-      maxBuffer: 16 * 1024 * 1024,
-      timeout: timeoutMs,
+      ...gitExecOptions(cwd, timeoutMs),
+      encoding: "buffer",
     });
     return stdout;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      const missing: NodeJS.ErrnoException = new Error("git not found on PATH");
-      missing.code = "GIT_BINARY_MISSING";
-      throw missing;
-    }
-    throw error;
+    throw tagMissingGit(error);
   }
 }
 
