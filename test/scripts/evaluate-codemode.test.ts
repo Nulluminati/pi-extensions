@@ -171,6 +171,9 @@ setTimeout(() => process.exit(0), 60_000);
     expect(result.stderr).toBe("");
   }, 60_000);
 
+  // The check starts a second Vitest runner in a temporary workspace, so its
+  // start-up cost grows with machine load and does not fit the default 10 s test
+  // budget while the full suite runs.
   it("reads the real Vitest JSON report instead of its stdout notice", async () => {
     const root = await mkdtemp(join(tmpdir(), "codemode-report-test-"));
     cleanups.push(() => rm(root, { recursive: true, force: true }));
@@ -182,7 +185,7 @@ setTimeout(() => process.exit(0), 60_000);
       'import { expect, it } from "vitest"; it.each([1, 2])("sample %i", (value) => { expect(value).toBeGreaterThan(0); });',
     );
     expect(await referenceTestCount(root)).toBe(2);
-  });
+  }, 60_000);
 
   it("keeps dependencies available after every clean reset and isolates arm settings", async () => {
     const root = await mkdtemp(join(tmpdir(), "codemode-eval-test-"));
