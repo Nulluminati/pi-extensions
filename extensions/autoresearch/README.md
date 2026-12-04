@@ -21,6 +21,7 @@ The agent then loops: edit code → `action=run` → `action=log` with `status=k
 - **Spread score**: after 3+ measured runs the tool reports `|best − baseline|` relative to observed run-to-run variation (1.4826 × MAD over baseline and kept runs). This is a descriptive number, not a confidence measure — every run comes from a different code revision, so the spread mixes treatment effects with variation. Below 1x the delta is small relative to the observed spread and the agent is told to re-measure before trusting it.
 - **Runaway guards**: iteration cap (`maxIterations`) stops the loop; two consecutive prompts without a newly logged experiment stop the loop and hand control back.
 - **Keeps are commits**: only the current experiment's changes are staged and committed with the metric in the message; discards restore only those changes. Work that predates the experiment is never consumed. Untracked project state under `.pi/` written by other extensions while the campaign runs is treated as infrastructure: init ignores it, keeps never stage it, and discards never remove it.
+- **Requires git 2.26+**: keeps and discards hand path lists to git on stdin (`--pathspec-from-file`), and `git restore` grew that option in git 2.26 (2020).
 
 ## Pi APIs Used
 

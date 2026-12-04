@@ -32,6 +32,7 @@ import {
   loadConfig,
   loadUntrackedSnapshot,
   readLog,
+  saveUntrackedSnapshot,
 } from "../../extensions/autoresearch/src/store.ts";
 import type { RunEntry } from "../../extensions/autoresearch/src/types.ts";
 import { cleanGitEnv, runGitBytes } from "../../lib/git.ts";
@@ -42,6 +43,7 @@ import { createMockPi, type MockPi } from "../mocks/pi-mocks.ts";
 import { contentText } from "../mocks/test-helpers.ts";
 
 const execFileAsync = promisify(execFile);
+const execAsync = promisify(exec);
 const gitOpts = (cwd: string) => ({ cwd, env: cleanGitEnv() });
 
 // Pass-through spy on exec so tests can assert the options passed to child
@@ -342,6 +344,17 @@ describe("autoresearch-extension", () => {
     expect(exclude).not.toContain(`${projectStateRelative("autoresearch")}/`);
   });
 
+  it("init names a dirty UTF-8 file as the text the user wrote", async () => {
+    // Git reports the name as bytes; the error must decode a valid UTF-8
+    // name instead of showing its latin-1 mojibake form.
+    await writeFile(join(cwd, "café.txt"), "pre-existing\n");
+
+    const error = (await initSession().catch((error: unknown) => error)) as Error;
+    expect(error).toBeInstanceOf(Error);
+    expect(error.message).toContain("café.txt");
+    expect(error.message).not.toContain("cafÃ©");
+  });
+
   it("init rejects a tracked config-dir file that is dirty", async () => {
     // A tracked file under the config dir predates the campaign: letting init
     // proceed would let a later discard restore it from HEAD and destroy it.
@@ -547,6 +560,71 @@ describe("autoresearch-extension", () => {
     expect(await readFile(join(cwd, "code.txt"), "utf8")).toBe("v1\n");
   });
 
+  it("discard restores a tracked file with a non-UTF-8 name", async () => {
+    // A tracked file named with a raw 0xe9 byte must travel through the
+    // restore's stdin pathspec list byte for byte; the rm path never sees it.
+    const latinName = Buffer.concat([Buffer.from(cwd), Buffer.from("/caf\xe9.txt", "latin1")]);
+    await writeFile(latinName, "original\n");
+    await execAsync(
+      "printf 'caf\\351.txt' | git add --pathspec-from-file=- --pathspec-file-nul",
+      gitOpts(cwd),
+    );
+    await execAsync('git commit -qm "latin-1 tracked file"', gitOpts(cwd));
+    await initSession();
+
+    await writeFile(latinName, "experiment edit\n");
+    await executeTool({ action: "run", description: "edits a latin-1 named tracked file" });
+    await executeTool({
+      action: "log",
+      status: "discard",
+      description: "edits a latin-1 named tracked file",
+    });
+
+    expect((await readFile(latinName)).toString("latin1")).toBe("original\n");
+  });
+
+  it("discard protects a pre-existing UTF-8 name stored by an earlier version", async () => {
+    // Campaign state written before the byte-path change decoded git output
+    // as UTF-8: the snapshot holds café.txt, while changedFiles now reports
+    // the same C3 A9 bytes as latin-1 cafÃ©.txt. The baseline match must
+    // accept both spellings or the discard deletes the pre-existing file.
+    await initSession();
+    await writeFile(join(cwd, "café.txt"), "pre-existing work\n");
+    await writeFile(join(cwd, "code.txt"), "experiment edit\n");
+    await writeFile(join(autoDir(cwd), "untracked-snapshot.json"), JSON.stringify(["café.txt"]));
+
+    await executeTool({ action: "run", description: "edits code beside pre-existing work" });
+    await executeTool({
+      action: "log",
+      status: "discard",
+      description: "edits code beside pre-existing work",
+    });
+
+    expect(await readFile(join(cwd, "café.txt"), "utf8")).toBe("pre-existing work\n");
+    expect(await readFile(join(cwd, "code.txt"), "utf8")).toBe("v1\n");
+  });
+
+  it("the untracked snapshot round-trips a non-UTF-8 name and discard honors it", async () => {
+    // The baseline protection rides on JSON.stringify/parse preserving the
+    // latin-1 spelling; pin the round trip and the protection end to end.
+    await initSession();
+    await saveUntrackedSnapshot(cwd, ["caf\xe9.txt"]);
+    expect(await loadUntrackedSnapshot(cwd)).toEqual(["caf\xe9.txt"]);
+
+    const latinName = Buffer.concat([Buffer.from(cwd), Buffer.from("/caf\xe9.txt", "latin1")]);
+    await writeFile(latinName, "baselined before the run\n");
+    await writeFile(join(cwd, "code.txt"), "experiment edit\n");
+    await executeTool({ action: "run", description: "edits code beside a baselined file" });
+    await executeTool({
+      action: "log",
+      status: "discard",
+      description: "edits code beside a baselined file",
+    });
+
+    expect((await readFile(latinName)).toString("latin1")).toBe("baselined before the run\n");
+    expect(await readFile(join(cwd, "code.txt"), "utf8")).toBe("v1\n");
+  });
+
   it("discard keeps project state created mid-campaign", async () => {
     const emptyXdgConfig = await stubIsolatedGitEnv();
     try {
@@ -604,6 +682,25 @@ describe("autoresearch-extension", () => {
     expect(committed).toContain("experiment.txt");
     expect(committed).not.toContain("unrelated.txt");
     expect(existsSync(join(cwd, "unrelated.txt"))).toBe(true);
+  });
+
+  it("keep stages an experiment file whose name reads as pathspec magic", async () => {
+    // Git reads a leading ':' as pathspec magic; the stdin add runs with
+    // --literal-pathspecs, so the name must stage as the path it is.
+    await initSession();
+    await writeFile(join(cwd, ":!notes.txt"), "created by the experiment\n");
+    await executeTool({ action: "run", description: "creates a pathspec-magic name" });
+    const log = await executeTool({
+      action: "log",
+      status: "keep",
+      description: "creates a pathspec-magic name",
+    });
+    expect(contentText(log)).toContain("Kept (commit");
+
+    const tree = await runGitBytes(cwd, ["ls-tree", "-r", "--name-only", "-z", "HEAD"]);
+    expect(tree.toString("latin1")).toContain(":!notes.txt");
+    const status = await execFileAsync("git", ["status", "--porcelain"], gitOpts(cwd));
+    expect(status.stdout).toBe("");
   });
 
   it("keep commits an experiment file with a non-UTF-8 name", async () => {

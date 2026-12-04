@@ -3,7 +3,7 @@
  *  later keeps and discards. */
 
 import type { AgentToolResult, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { runGit } from "../../../lib/git.ts";
+import { displayPath, runGit } from "../../../lib/git.ts";
 import { isProjectStatePath, projectStateRelative } from "../../../lib/paths.ts";
 import { buildSummary, formatSummary } from "./format.ts";
 import {
@@ -108,7 +108,9 @@ export async function initAction(
     ...dirty.untracked.filter((path) => !isProjectStatePath(path)),
   ];
   if (blocking.length > 0) {
-    const shown = blocking.slice(0, 10).join("\n");
+    // Paths arrive as latin-1 byte strings; a valid UTF-8 name must read
+    // as the text the user wrote, not as mojibake.
+    const shown = blocking.slice(0, 10).map(displayPath).join("\n");
     const more = blocking.length > 10 ? `\n…and ${blocking.length - 10} more` : "";
     throw new Error(
       `autoresearch requires a clean worktree. Commit or stash these changes first:\n${shown}${more}`,

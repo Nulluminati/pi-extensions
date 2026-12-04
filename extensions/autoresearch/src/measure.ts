@@ -18,6 +18,21 @@ export const CHECKS_TIMEOUT_MS = 300_000;
 
 const NUL = Buffer.from([0]);
 
+// --- Path spelling ---
+
+/**
+ * Does a stored path spelling name the same file as a path read from git?
+ * Persisted campaign state holds paths in whatever spelling the writing
+ * version used, and git path bytes have two possible string forms: UTF-8
+ * (one character where the bytes are a valid sequence) and latin-1 (one
+ * character per byte). A stored entry matches the current path when either
+ * reading of it reproduces the current path's latin-1 bytes.
+ */
+function storedPathMatches(current: string, stored: string): boolean {
+  const bytes = Buffer.from(current, "latin1");
+  return bytes.equals(Buffer.from(stored, "latin1")) || bytes.equals(Buffer.from(stored, "utf8"));
+}
+
 // --- Metric parsing ---
 
 /**
@@ -183,15 +198,17 @@ export async function commitExperiment(
   dirtyAtInit?: string[],
 ): Promise<string> {
   const { tracked, untracked } = await changedFiles(cwd);
-  const baseline = new Set(baselineUntracked ?? []);
-  const preExisting = new Set(dirtyAtInit ?? []);
+  const baseline = baselineUntracked ?? [];
+  const preExisting = dirtyAtInit ?? [];
   const paths = [
     ...new Set([
-      ...tracked.filter((p) => !preExisting.has(p)),
+      ...tracked.filter((p) => !preExisting.some((s) => storedPathMatches(p, s))),
       // Project state created mid-campaign (.pi/...) is infrastructure, not
       // an experiment change; init already exempts it from the clean-tree
       // check, so a keep must not commit it either.
-      ...untracked.filter((p) => !baseline.has(p) && !isProjectStatePath(p)),
+      ...untracked.filter(
+        (p) => !baseline.some((s) => storedPathMatches(p, s)) && !isProjectStatePath(p),
+      ),
     ]),
   ];
   if (paths.length === 0) throw new Error("No experiment changes to commit.");
@@ -243,10 +260,12 @@ export async function discardExperiment(
   scope?: PendingChanges,
 ): Promise<void> {
   const { tracked, untracked } = await changedFiles(cwd);
-  const preExisting = new Set(dirtyAtInit ?? []);
-  const scopedTracked = scope ? new Set(scope.tracked) : undefined;
+  const preExisting = dirtyAtInit ?? [];
+  const scopedTracked = scope?.tracked;
   const restore = tracked.filter(
-    (p) => !preExisting.has(p) && (scopedTracked === undefined || scopedTracked.has(p)),
+    (p) =>
+      !preExisting.some((s) => storedPathMatches(p, s)) &&
+      (scopedTracked === undefined || scopedTracked.some((s) => storedPathMatches(p, s))),
   );
   if (restore.length > 0) {
     // Restore both index and worktree so an experiment that staged a new file
@@ -267,11 +286,12 @@ export async function discardExperiment(
     );
   }
   if (baselineUntracked === undefined) return;
-  const baseline = new Set(baselineUntracked);
-  const scopedUntracked = scope ? new Set(scope.untracked) : undefined;
+  const baseline = baselineUntracked;
+  const scopedUntracked = scope?.untracked;
   for (const rel of untracked) {
-    if (baseline.has(rel)) continue;
-    if (scopedUntracked !== undefined && !scopedUntracked.has(rel)) continue;
+    if (baseline.some((s) => storedPathMatches(rel, s))) continue;
+    if (scopedUntracked !== undefined && !scopedUntracked.some((s) => storedPathMatches(rel, s)))
+      continue;
     // Project state (.pi/...) is infrastructure, not an experiment change;
     // the recorded scope can contain it, so the check runs even when scoped.
     if (isProjectStatePath(rel)) continue;

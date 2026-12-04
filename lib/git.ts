@@ -122,6 +122,19 @@ export function splitNulPaths(output: Buffer): Buffer[] {
     .map((path) => Buffer.from(path, "latin1"));
 }
 
+// --- Path display ---
+
+/**
+ * The same path as display text: the bytes behind its latin-1 form, read as
+ * UTF-8. A name git reported as raw bytes travels as a latin-1 string; a
+ * valid UTF-8 name decodes back exactly, and an invalid byte shows as
+ * U+FFFD. Use only where a name is shown to a user — never compare or
+ * replay a display form.
+ */
+export function displayPath(path: string): string {
+  return Buffer.from(path, "latin1").toString("utf8");
+}
+
 // --- Local excludes ---
 
 /**
