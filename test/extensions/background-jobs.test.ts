@@ -388,6 +388,55 @@ describe("background-jobs-extension", () => {
       expect(wakes[0]).toContain("still running");
     });
 
+    it("anchors wake_on_pattern ^ at a line start inside a larger chunk", async () => {
+      const mockPi = createMockPi();
+      const mockCtx = createMockCommandContext();
+      await backgroundJobsExtension(mockPi);
+      const { child } = await startBackgroundJob(mockPi, mockCtx, {
+        command: "npm test",
+        wake_on_pattern: "^FAIL",
+      });
+
+      child.stdout.emit("data", Buffer.from("ok\nFAIL\n"));
+
+      const wakes = wakeTexts(mockPi);
+      expect(wakes).toHaveLength(1);
+      expect(wakes[0]).toContain("matched its wake_on_pattern");
+    });
+
+    it("anchors wake_on_pattern $ at a line end before later output", async () => {
+      const mockPi = createMockPi();
+      const mockCtx = createMockCommandContext();
+      await backgroundJobsExtension(mockPi);
+      const { child } = await startBackgroundJob(mockPi, mockCtx, {
+        command: "npm test",
+        wake_on_pattern: "FAIL$",
+      });
+
+      child.stdout.emit("data", Buffer.from("FAIL\nok\n"));
+
+      const wakes = wakeTexts(mockPi);
+      expect(wakes).toHaveLength(1);
+      expect(wakes[0]).toContain("matched its wake_on_pattern");
+    });
+
+    it("wakes when a wake_on_pattern match is split across two writes", async () => {
+      const mockPi = createMockPi();
+      const mockCtx = createMockCommandContext();
+      await backgroundJobsExtension(mockPi);
+      const { child } = await startBackgroundJob(mockPi, mockCtx, {
+        command: "printf 'BUILD'; printf '_DONE\\n'",
+        wake_on_pattern: "BUILD_DONE",
+      });
+
+      child.stdout.emit("data", Buffer.from("BUILD"));
+      child.stdout.emit("data", Buffer.from("_DONE\n"));
+
+      const wakes = wakeTexts(mockPi);
+      expect(wakes).toHaveLength(1);
+      expect(wakes[0]).toContain("matched its wake_on_pattern");
+    });
+
     it("spools output to disk and records the path in the session snapshot", async () => {
       const mockPi = createMockPi();
       const mockCtx = createMockCommandContext();

@@ -247,7 +247,10 @@ export default async function backgroundJobsExtension(pi: ExtensionAPI) {
       const patternRaw = params.wake_on_pattern ? String(params.wake_on_pattern) : undefined;
       if (patternRaw) {
         try {
-          wakeOnPattern = new RegExp(patternRaw);
+          // Multiline: the schema promises "any output line matches", so ^ and
+          // $ anchor at line boundaries inside the accumulated output buffer,
+          // not at chunk boundaries.
+          wakeOnPattern = new RegExp(patternRaw, "m");
         } catch (error) {
           return err(
             "invalid_pattern",
