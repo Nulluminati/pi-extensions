@@ -156,16 +156,19 @@ function shellOperandSpellings(stage: string, home: string, cwd: string): string
 
 /**
  * The stage with the executable word read as the bare `rm` command when it
- * names rm: edge quotes and escapes dropped, known absolute install paths
- * basenamed. Everything after the executable stays byte-identical, so operand
- * parsing and the scanner read the same words as before.
+ * names rm: edge quotes and escapes dropped, and any path-qualified spelling
+ * reduced to its basename with repeated slashes collapsed. Everything after
+ * the executable stays byte-identical, so operand parsing and the scanner
+ * read the same words as before.
  */
 function normalizeRmExecutable(stage: string): string {
   const words = /^(\s*)(\S+)(\s[\s\S]*)$/.exec(stage);
   if (!words) return stage;
   const executable = literalSpelling(stripTokenQuotes(words[2] ?? ""));
-  if (!/^(?:rm|(?:\/usr)?\/bin\/rm)$/i.test(executable)) return stage;
-  return `${words[1]}${executable.slice(executable.lastIndexOf("/") + 1)}${words[3]}`;
+  const collapsed = executable.replace(/\/{2,}/g, "/");
+  const basename = collapsed.slice(collapsed.lastIndexOf("/") + 1);
+  if (!/^rm$/i.test(basename)) return stage;
+  return `${words[1]}rm${words[3]}`;
 }
 
 function isRootDeletionStage(stage: string, cwd: string, agentDir: string, home: string): boolean {
