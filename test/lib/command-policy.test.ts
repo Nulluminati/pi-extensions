@@ -92,6 +92,15 @@ describe("command policy", () => {
     expect(classifyCommand(command, "/workspace")).toBe("hard-deny");
   });
 
+  it.each(["'rm'", '"rm"', "/bin/rm", "/usr/bin/rm"])(
+    "hard-denies recursive deletion invoked through %s",
+    (executable) => {
+      for (const target of ["/", "$HOME/"]) {
+        expect(classifyCommand(`${executable} -rf ${target}`, "/workspace")).toBe("hard-deny");
+      }
+    },
+  );
+
   it.each(["/*", "~/*", "$HOME/*", "$" + "{HOME}/*"])(
     "hard-denies recursive deletion of the glob %s",
     (target) => {
@@ -106,6 +115,8 @@ describe("command policy", () => {
       "rm -rf --verbose /tmp/scratch",
       "rm -f /",
       "rm -rf /tmp/*",
+      "/bin/rm -rf node_modules",
+      "rms -rf /",
     ])
       expect(classifyCommand(command, "/workspace")).toBe("needs-jev");
   });

@@ -154,15 +154,30 @@ function shellOperandSpellings(stage: string, home: string, cwd: string): string
   return words === undefined ? [] : operandWords(words).map((word) => expandPaths(word, home, cwd));
 }
 
+/**
+ * The stage with the executable word read as the bare `rm` command when it
+ * names rm: edge quotes and escapes dropped, known absolute install paths
+ * basenamed. Everything after the executable stays byte-identical, so operand
+ * parsing and the scanner read the same words as before.
+ */
+function normalizeRmExecutable(stage: string): string {
+  const words = /^(\s*)(\S+)(\s[\s\S]*)$/.exec(stage);
+  if (!words) return stage;
+  const executable = literalSpelling(stripTokenQuotes(words[2] ?? ""));
+  if (!/^(?:rm|(?:\/usr)?\/bin\/rm)$/i.test(executable)) return stage;
+  return `${words[1]}${executable.slice(executable.lastIndexOf("/") + 1)}${words[3]}`;
+}
+
 function isRootDeletionStage(stage: string, cwd: string, agentDir: string, home: string): boolean {
-  const match = RM_INVOCATION.exec(stage);
+  const normalized = normalizeRmExecutable(stage);
+  const match = RM_INVOCATION.exec(normalized);
   if (!match || !RECURSIVE_FLAG.test(match[1] ?? "")) return false;
   // The shell turns each spelling into the same path the plain form denies.
   // Scanner words cover quotes and escapes exactly. Raw text is a literal
   // approximation for stages the scanner refuses, where words are unavailable.
   const spellings = new Set([
     ...rawOperandSpellings(match[2] ?? "", home, cwd),
-    ...shellOperandSpellings(stage, home, cwd),
+    ...shellOperandSpellings(normalized, home, cwd),
   ]);
   return [...spellings].some((target) => isRootTarget(target, cwd, agentDir, home));
 }
