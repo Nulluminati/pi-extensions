@@ -81,6 +81,47 @@ export async function runGitBytes(
   }
 }
 
+/** Run a git command with raw bytes on stdin and return stdout as raw bytes.
+ *  Some inputs cannot travel through argv: Node passes arguments as strings,
+ *  so a path name that is not valid UTF-8 has no string form. Commands such as
+ *  `git add --pathspec-from-file=-` take that list as bytes on stdin instead. */
+export async function runGitInput(
+  cwd: string,
+  args: string[],
+  input: Buffer,
+  timeoutMs = 60_000,
+): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const child = execFile(
+      "git",
+      args,
+      { ...gitExecOptions(cwd, timeoutMs), encoding: "buffer" },
+      (error, stdout) => {
+        if (error) reject(tagMissingGit(error));
+        else resolve(stdout);
+      },
+    );
+    // Git can exit before it reads stdin (an unsupported option, a missing
+    // repository). The callback reports that same failure; the broken pipe is
+    // only its second signal, not news.
+    child.stdin?.on("error", () => {});
+    child.stdin?.end(input);
+  });
+}
+
+/** Split NUL-delimited git path output into raw byte paths. The bytes stay in a
+ *  Buffer for the same reason a diff does: a name that is not valid UTF-8 has
+ *  no string form, and a decode would replace its bytes with U+FFFD. */
+export function splitNulPaths(output: Buffer): Buffer[] {
+  // Latin-1 maps one byte to one character, so the split is byte-exact and the
+  // map back to a Buffer restores the original bytes.
+  return output
+    .toString("latin1")
+    .split("\0")
+    .filter((path) => path !== "")
+    .map((path) => Buffer.from(path, "latin1"));
+}
+
 // --- Local excludes ---
 
 /**

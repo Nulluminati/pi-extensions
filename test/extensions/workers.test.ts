@@ -85,7 +85,7 @@ import {
 } from "../../extensions/workers/src/worktree.ts";
 import workersExtension from "../../extensions/workers/workers.ts";
 import { withFileLock } from "../../lib/file-lock.ts";
-import { cleanGitEnv, runGit } from "../../lib/git.ts";
+import { cleanGitEnv, runGit, runGitBytes, runGitInput } from "../../lib/git.ts";
 import { projectStateRelative } from "../../lib/paths.ts";
 import { isProcessAlive } from "../../lib/presence-shards.ts";
 import { processStartTime } from "../../lib/process-identity.ts";
@@ -116,7 +116,12 @@ vi.mock("../../extensions/workers/src/provision/hook.ts", async (importOriginal)
 });
 vi.mock("../../lib/git.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../lib/git.ts")>();
-  return { ...actual, runGit: vi.fn(actual.runGit) };
+  return {
+    ...actual,
+    runGit: vi.fn(actual.runGit),
+    runGitBytes: vi.fn(actual.runGitBytes),
+    runGitInput: vi.fn(actual.runGitInput),
+  };
 });
 
 import { __resetWidgetStrip, STRIP_KEY_ABOVE } from "../../lib/widget-strip.ts";
@@ -2572,8 +2577,10 @@ sleep 30
     });
 
     afterEach(() => {
-      // Restore the call-through git spy so non-provision tests keep real git.
+      // Restore the call-through git spies so non-provision tests keep real git.
       vi.mocked(runGit).mockRestore();
+      vi.mocked(runGitBytes).mockRestore();
+      vi.mocked(runGitInput).mockRestore();
     });
 
     it("provision preflight refuses before any slot is reserved", async () => {
@@ -3900,6 +3907,29 @@ describe("workers-units", () => {
 
       await applyPatch(repo, patchPath);
       expect(await readFile(join(repo, "notes.txt"))).toEqual(edited);
+    } finally {
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+
+  it("captureWorktreePatch stages a file whose name is not valid UTF-8", async () => {
+    const repo = await mkdtemp(join(tmpdir(), "workers-wt-name-bytes-"));
+    try {
+      await initGitRepo(repo);
+      const wt = await createWorktree(repo, "w-name-bytes");
+      // Git prints path names as raw bytes. A latin-1 name has no UTF-8
+      // reading, so a decoded list turns into U+FFFD and `git add` refuses it.
+      const name = Buffer.from("caf\xe9.txt", "latin1");
+      await writeFile(Buffer.concat([Buffer.from(`${wt.path}/`), name]), "worker note\n");
+
+      const patchPath = join(repo, "name-bytes.patch.diff");
+      await captureWorktreePatch(wt.path, patchPath);
+      const patch = await readFile(patchPath);
+      expect(patch.includes(Buffer.from([0xef, 0xbf, 0xbd]))).toBe(false);
+
+      await applyPatch(repo, patchPath);
+      const applied = Buffer.concat([Buffer.from(`${repo}/`), name]);
+      expect((await readFile(applied)).toString("latin1")).toBe("worker note\n");
     } finally {
       await rm(repo, { recursive: true, force: true });
     }
@@ -6788,7 +6818,7 @@ function testEvents(): WorkerEvents {
  *  disk so provisioning has a real target. The committed provision config
  *  defaults to untracked so the D2 commit path runs. */
 function fakeWorktreeGit(opts: { configStatus?: string; commitError?: string } = {}): void {
-  vi.mocked(runGit).mockImplementation(async (repoCwd: string, args: string[]) => {
+  const fake = async (repoCwd: string, args: string[]): Promise<string> => {
     const [cmd, sub] = args;
     if (cmd === "rev-parse") {
       if (sub === "--is-inside-work-tree") return "true\n";
@@ -6880,5 +6910,13 @@ function fakeWorktreeGit(opts: { configStatus?: string; commitError?: string } =
       return results.map((rel) => `${rel}\0`).join("");
     }
     throw new Error(`fake git: unexpected command: ${args.join(" ")}`);
-  });
+  };
+  vi.mocked(runGit).mockImplementation(fake);
+  // Production reads path lists as bytes and stages them on stdin. The fake
+  // repository has no index, so the byte read serves the same output and
+  // staging is a no-op.
+  vi.mocked(runGitBytes).mockImplementation(async (repoCwd, args) =>
+    Buffer.from(await fake(repoCwd, args)),
+  );
+  vi.mocked(runGitInput).mockImplementation(async () => Buffer.alloc(0));
 }

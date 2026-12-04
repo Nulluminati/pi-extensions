@@ -17,7 +17,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { runGit, runGitBytes } from "../../../lib/git.ts";
+import { runGit, runGitBytes, runGitInput, splitNulPaths } from "../../../lib/git.ts";
 import { isProjectStatePath, projectStateDir } from "../../../lib/paths.ts";
 import { assertWorkerId } from "./ids.ts";
 import type { WorkerRecord } from "./types.ts";
@@ -28,10 +28,10 @@ import type { WorkerRecord } from "./types.ts";
 const BASE_COMMIT_FILE = "workers-base";
 /** Marker file naming the caller's source checkout, including linked worktrees. */
 const PARENT_WORKTREE_FILE = "workers-parent";
+/** Byte value Git separates `-z` path lists with. */
+const NUL = Buffer.from([0]);
 /** The project hook creates temporary paths with eight random characters. */
 const PROVISION_SCRATCH = /^provision-tmp-[A-Za-z0-9]{8}$/;
-/** Untracked paths per `git add` invocation, bounded for argv limits. */
-const UNTRACKED_ADD_BATCH = 64;
 /** Blocking paths named by the dirty-tree refusal before the rest collapse into a count. */
 const MAX_NAMED_BLOCKERS = 5;
 
@@ -189,10 +189,11 @@ async function parentWorktreePath(worktreePath: string): Promise<string | undefi
  * build output) therefore never enter the patch. The diff is read and stored
  * as raw bytes: `--binary` armours content Git calls binary (a NUL byte), while
  * a byte read keeps text in another encoding (latin-1, cp1252, shift-jis)
- * verbatim instead of replacing its bytes with U+FFFD. The patch is validated
- * with `git apply --check` against the parent working tree before being stored
- * — an inapplicable patch refuses at capture, while the worktree still exists,
- * instead of surfacing at collect.
+ * verbatim instead of replacing its bytes with U+FFFD. The untracked path list
+ * keeps its bytes the same way and reaches `git add` on stdin, because Node
+ * argv is text. The patch is validated with `git apply --check` against the
+ * parent working tree before being stored — an inapplicable patch refuses at
+ * capture, while the worktree still exists, instead of surfacing at collect.
  */
 export async function captureWorktreePatch(worktreePath: string, outFile: string): Promise<void> {
   // A killed setup hook cannot run its EXIT trap. Remove its temporary
@@ -212,11 +213,27 @@ export async function captureWorktreePatch(worktreePath: string, outFile: string
   // Tracked modifications and deletions stage regardless of ignore policy.
   await runGit(worktreePath, ["add", "-u"]);
   // Untracked files stage only where the project's ignore policy permits.
-  // Runtime state under the config dir is tooling, never worker work.
-  const others = await runGit(worktreePath, ["ls-files", "--others", "--exclude-standard", "-z"]);
-  const untracked = others.split("\0").filter((path) => path !== "" && !isProjectStatePath(path));
-  for (let i = 0; i < untracked.length; i += UNTRACKED_ADD_BATCH) {
-    await runGit(worktreePath, ["add", "--", ...untracked.slice(i, i + UNTRACKED_ADD_BATCH)]);
+  // Runtime state under the config dir is tooling, never worker work. The
+  // path list stays bytes and reaches git on stdin: Node argv is text, so a
+  // name that is not valid UTF-8 (latin-1, cp1252, shift-jis) cannot be named
+  // on the command line, and a decoded list would stage U+FFFD instead.
+  const others = await runGitBytes(worktreePath, [
+    "ls-files",
+    "--others",
+    "--exclude-standard",
+    "-z",
+  ]);
+  const untracked = splitNulPaths(others).filter(
+    // The config dir name is ASCII, so a latin-1 reading classifies the path
+    // byte for byte without touching the bytes that are staged.
+    (path) => !isProjectStatePath(path.toString("latin1")),
+  );
+  if (untracked.length > 0) {
+    await runGitInput(
+      worktreePath,
+      ["add", "--pathspec-from-file=-", "--pathspec-file-nul"],
+      Buffer.concat(untracked.flatMap((path) => [path, NUL])),
+    );
   }
 
   const base = await worktreeBaseCommit(worktreePath);

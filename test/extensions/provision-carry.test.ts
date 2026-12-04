@@ -82,6 +82,37 @@ describe("worktree include carry", () => {
     await expect(carryIncludedPaths(source, worktree)).rejects.toThrow(/invalid include path/);
   });
 
+  it("carries an ignore-included file whose name is not valid UTF-8", async () => {
+    const { source, worktree } = project();
+    mkdirSync(join(source, "cache"));
+    // The name is bytes, not text: a UTF-8 decode of the Git path list would
+    // replace 0xe9 with U+FFFD and lose the file.
+    const name = Buffer.from("caf\xe9.txt", "latin1");
+    writeFileSync(Buffer.concat([Buffer.from(`${source}/cache/`), name]), "BYTES");
+    // A directory name with the same byte must be created byte for byte too.
+    const dir = Buffer.concat([Buffer.from(`${source}/cache/`), Buffer.from("caf\xe9", "latin1")]);
+    mkdirSync(dir);
+    writeFileSync(Buffer.concat([dir, Buffer.from("/inner.txt")]), "NESTED");
+    writeFileSync(join(source, ".worktreeinclude"), "cache/\n");
+
+    const result = await carryIncludedPaths(source, worktree);
+
+    expect(result.carried).toHaveLength(2);
+    expect(readFileSync(Buffer.concat([Buffer.from(`${worktree}/cache/`), name]), "utf8")).toBe(
+      "BYTES",
+    );
+    expect(
+      readFileSync(
+        Buffer.concat([
+          Buffer.from(`${worktree}/cache/`),
+          Buffer.from("caf\xe9", "latin1"),
+          Buffer.from("/inner.txt"),
+        ]),
+        "utf8",
+      ),
+    ).toBe("NESTED");
+  });
+
   it("does not write through a destination symlink", async () => {
     const { source, worktree } = project();
     const outside = temporaryDirectory();

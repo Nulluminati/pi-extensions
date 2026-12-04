@@ -4,7 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanGitEnv, excludeFromGit, runGit, runGitBytes } from "../../lib/git.ts";
+import {
+  cleanGitEnv,
+  excludeFromGit,
+  runGit,
+  runGitBytes,
+  runGitInput,
+  splitNulPaths,
+} from "../../lib/git.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -62,6 +69,33 @@ describe("runGit", () => {
     expect(await runGit(repo, ["diff", "--cached"])).toContain("\uFFFD");
   });
 
+  it("stages a path name that is not valid UTF-8 from stdin", async () => {
+    const repo = await tempDir("git-input-");
+    await initRepo(repo);
+    const name = Buffer.from("caf\xe9.txt", "latin1");
+    await writeFile(Buffer.concat([Buffer.from(`${repo}/`), name]), "note\n");
+
+    // Node argv is text, so the byte path can only reach git on stdin.
+    await runGitInput(
+      repo,
+      ["add", "--pathspec-from-file=-", "--pathspec-file-nul"],
+      Buffer.concat([name, Buffer.from([0])]),
+    );
+
+    const staged = await runGitBytes(repo, ["diff", "--cached", "--name-only", "-z"]);
+    expect(splitNulPaths(staged).map((path) => path.toString("latin1"))).toEqual(["caf\xe9.txt"]);
+  });
+
+  it("tags the error when the git binary is missing from PATH", async () => {
+    const empty = await tempDir("git-input-missing-path-");
+    vi.stubEnv("PATH", empty);
+    const dir = await tempDir("git-input-anywhere-");
+
+    await expect(
+      runGitInput(dir, ["hash-object", "--stdin"], Buffer.from("x")),
+    ).rejects.toMatchObject({ code: "GIT_BINARY_MISSING" });
+  });
+
   it("keeps git's own failure for a non-repository directory", async () => {
     const dir = await tempDir("git-norepo-");
 
@@ -70,6 +104,17 @@ describe("runGit", () => {
     expect(error).toBeInstanceOf(Error);
     expect(error.code).not.toBe("GIT_BINARY_MISSING");
     expect(error.message).not.toMatch(/not found on PATH/);
+  });
+});
+
+describe("splitNulPaths", () => {
+  it("keeps raw path bytes and skips empty entries", () => {
+    const output = Buffer.from("a\0caf\xe9.txt\0\0", "latin1");
+
+    expect(splitNulPaths(output).map((path) => path.toString("latin1"))).toEqual([
+      "a",
+      "caf\xe9.txt",
+    ]);
   });
 });
 
