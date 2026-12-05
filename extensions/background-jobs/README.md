@@ -49,7 +49,7 @@ The model calls `monitor` with:
 | `satisfy_on` | yes | `exit_zero`, `exit_nonzero`, `stdout_matches`, or `stdout_not_matches` |
 | `pattern` | for `stdout_*` | Regexp the polled output must (not) match |
 | `interval_seconds` | no | Poll interval in seconds; default 10 (values below 1 fall back to the default) |
-| `timeout_seconds` | no | Give up after this many seconds; default 600 |
+| `timeout_seconds` | no | Give up after this many seconds; default 600, maximum 2147483 |
 | `label` | no | Short label for the monitor |
 
 The first poll runs immediately. Polls are scheduled only after the previous
@@ -59,6 +59,11 @@ poll is broken when the shell itself fails to run the command: exit code
 127 together with a not-found marker such as "command not found" in stderr.
 A poll that runs but reports a missing path ("No such file or directory")
 is a pending poll and keeps polling until the deadline.
+
+The timeout is exact: a deadline timer starts with the monitor, and no poll
+starts after the deadline. At the deadline the extension aborts a running
+poll. It keeps that poll's output in the job buffer, and the wake says that a
+poll was still running.
 
 ### Manage jobs
 
