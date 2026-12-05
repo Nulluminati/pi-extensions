@@ -45,6 +45,7 @@ import { renderModalFrame } from "../../../lib/tui-frame.ts";
 | Resolve where an extension stores config, state, cache, or project files | `agentConfigPath`, `agentStateDir`, `cacheDir`, `projectConfigPath`, `projectStateDir`, `projectStateRelative` | `lib/paths.ts` |
 | Point a user-facing message at Pi's auth file | `authPath` | `lib/paths.ts` |
 | Keep project-local state out of `git status` | `excludeFromGit` | `lib/git.ts` |
+| Read git output or pass path names as raw bytes | `runGitBytes`, `runGitInput`, `splitNulPaths` | `lib/git.ts` |
 | Format token counts with display-specific precision | `formatTokenCount` | `lib/token-count.ts` |
 | Build a `/smallmodel`-style model picker and config flow | `formatModelDescription`, `selectModelWithSearch`, `createModelConfigFlow` | `lib/model-picker.ts` |
 | Settle an abortable custom dialog once | `createSettleOnce` | `lib/settle-once.ts` |
@@ -343,6 +344,16 @@ messages that tell the user where a key belongs, so the path follows `PI_CODING_
 `cleanGitEnv()` / `runGit(cwd, args)` run git with inherited index and worktree variables
 stripped; use `runGit` instead of raw `execFile` so hooks like lint-staged cannot corrupt calls.
 
+`runGit` decodes stdout as UTF-8. Use the byte helpers when output or input can hold bytes that
+are not valid UTF-8, such as diffs or path names:
+
+- `runGitBytes(cwd, args)` returns stdout as a `Buffer`. Use it for a diff you store or apply.
+- `runGitInput(cwd, args, input)` writes a `Buffer` to stdin and returns stdout as a `Buffer`.
+  Use it with `--pathspec-from-file=- --pathspec-file-nul`, because argv cannot carry a
+  non-UTF-8 name. Add `--literal-pathspecs` so a name that starts with `:` is not pathspec magic.
+- `splitNulPaths(output)` splits `-z` output into byte-exact `Buffer` paths.
+- `displayPath(path)` shows a latin-1 path string as UTF-8 text. Use it only for display.
+
 `excludeFromGit(cwd, pattern)` appends a pattern to the repository's local exclude file
 (`.git/info/exclude`) without touching the tracked `.gitignore`. It is idempotent and a no-op
 outside a repository, so extensions can call it on `session_start` to keep their project state
@@ -400,7 +411,7 @@ cancel; fall back to `ctx.ui.select` outside TUI). The modal also reports Pi as 
 
 ## Provider helpers — hosted model catalogs
 
-`lib/provider-auth.ts` resolves a model-registry key first, then falls back to the provider's environment variable. It also builds Bearer and JSON-accept headers. `lib/provider-quota.ts` fetches authenticated quota JSON with a timeout and caller abort signal. `lib/provider-models.ts` formats static model capabilities and prices for a `/provider:models` command. Synthetic and Neuralwatt share these helpers; keep provider-specific endpoints, timeout values, and response types in their extensions.
+`lib/provider-auth.ts` resolves a model-registry key first, then falls back to the provider's environment variable. It also builds Bearer and JSON-accept headers. `lib/provider-quota.ts` fetches authenticated quota JSON with a timeout and caller abort signal. `lib/provider-models.ts` formats static model capabilities and prices for a `/provider:models` command. It also accepts classifier entries and labels them "decision". Synthetic and Neuralwatt share these helpers; keep provider-specific endpoints, timeout values, and response types in their extensions.
 
 ## `lib/presence-shards.ts` — sharded presence registry
 
