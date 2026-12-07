@@ -9,6 +9,8 @@ This repository publishes standalone TypeScript extensions for Pi. It is not a P
 - Do not use non-null assertions. Import Pi types from the SDK packages (`@earendil-works/pi-coding-agent`, `@earendil-works/pi-ai`, `@earendil-works/pi-agent-core`, `@earendil-works/pi-tui`). Put derived types that no public entry exports in `lib/pi-types.ts`.
 - Add or update tests in `test/extensions/<name>.test.ts` when extension behavior changes.
 - Run `npm run format` before committing. Run `npm run check` for format, lint, typecheck, validation, and tests.
+- Other worktrees share this machine. `npm test` waits for a machine-wide lock, so a full run can queue behind another worktree. The pre-commit hook skips the full check when the same tree already passed `npm run check`.
+- Do not create artificial CPU load (busy loops, many parallel test runs) to reproduce a flaky test. It slows every other worktree and makes their tests fail. Run the failing file alone instead.
 
 ## Task guides
 

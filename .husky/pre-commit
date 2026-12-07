@@ -13,4 +13,11 @@ else
   echo "gitleaks not installed — skipping local secret scan (CI will catch it)"
 fi
 
-npx --no-install lint-staged && npm run check
+# Skip the full check when this exact tree already passed `npm run check`.
+# scripts/check-stamp.sh records the tree after each passing check.
+npx --no-install lint-staged || exit 1
+if sh scripts/check-stamp.sh fresh; then
+  echo "This tree already passed npm run check. Skipping the repeat run."
+else
+  npm run check
+fi
