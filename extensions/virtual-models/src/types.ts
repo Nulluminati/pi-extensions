@@ -18,6 +18,8 @@ export interface RouteRecord {
   dispatched?: string;
   previous?: string;
   switched?: boolean;
+  /** Present only when a fresh choice used the Z.ai peak-hour provider order. */
+  peakHours?: boolean;
   reason: string;
   status: "routed" | "paused" | "error";
   latencyMs: number;

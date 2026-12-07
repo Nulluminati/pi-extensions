@@ -7,8 +7,15 @@ import type {
   ModelRouteRequest,
 } from "@earendil-works/pi-coding-agent";
 import { extractText } from "../../../lib/session-utils.ts";
+import type { ModelChoice } from "./policy.ts";
 import type { RouteRecord } from "./types.ts";
-import { FAMILY_FALLBACKS, WORKER_TARGETS, workerFamily } from "./worker-catalog.ts";
+import {
+  FAMILY_FALLBACKS,
+  providerOrder,
+  usesPeakOrder,
+  WORKER_TARGETS,
+  workerFamily,
+} from "./worker-catalog.ts";
 import { classifyWorkerModel } from "./worker-classifier.ts";
 import {
   approvedWorkerModel,
@@ -52,10 +59,10 @@ function eligibleModels(
   }
   return available;
 }
-function familyCandidates(available: Map<string, Model<Api>>): Map<string, Model<Api>> {
+function familyCandidates(available: Map<string, Model<Api>>, now: Date): Map<string, Model<Api>> {
   const families = new Map<string, Model<Api>>();
-  for (const targets of Object.values(WORKER_TARGETS)) {
-    const target = targets.find((modelSpec) => available.has(modelSpec));
+  for (const family of Object.keys(WORKER_TARGETS) as ModelChoice[]) {
+    const target = providerOrder(family, now).find((modelSpec) => available.has(modelSpec));
     const model = target ? available.get(target) : undefined;
     if (target && model) families.set(target, model);
   }
@@ -93,6 +100,7 @@ function createRouter(
 ) {
   return async (request: ModelRouteRequest, ctx: ExtensionContext): Promise<ModelRoute> => {
     const started = performance.now();
+    const now = new Date();
     const entry: RouteRecord = {
       policyVersion: policy.id,
       role,
@@ -145,9 +153,9 @@ function createRouter(
       if (preferred && family === "sol" && !model)
         throw new Error("GPT-6.1 Sol unavailable: Codex has no fallback; worker stops");
       const nextProvider = family
-        ? WORKER_TARGETS[family].find((modelSpec) => available.has(modelSpec))
+        ? providerOrder(family, now).find((modelSpec) => available.has(modelSpec))
         : undefined;
-      const candidates = familyCandidates(available);
+      const candidates = familyCandidates(available, now);
       if (model) entry.reason = "sticky";
       else if (nextProvider) {
         model = available.get(nextProvider);
@@ -168,7 +176,7 @@ function createRouter(
         model = classified.modelSpec ? candidates.get(classified.modelSpec) : undefined;
         entry.reason = model ? "classifier-choice" : "classifier-fallback";
         if (!model) {
-          const fallback = workerOrder(prompt).find((candidate) => candidates.has(candidate));
+          const fallback = workerOrder(prompt, now).find((candidate) => candidates.has(candidate));
           model = fallback ? candidates.get(fallback) : undefined;
         }
       }
@@ -185,6 +193,10 @@ function createRouter(
       if (preferred !== undefined) entry.previous = preferred;
       entry.switched = preferred !== undefined && preferred !== modelSpec;
       entry.effectiveThinking = thinkingLevel;
+      // Every reason except "sticky" is a fresh choice from the time-aware provider order.
+      const dispatchedFamily = workerFamily(modelSpec);
+      if (entry.reason !== "sticky" && dispatchedFamily && usesPeakOrder(dispatchedFamily, now))
+        entry.peakHours = true;
       return { model, thinkingLevel, state: { policyVersion: policy.id, modelSpec } };
     } catch (error) {
       entry.status = "error";
@@ -217,14 +229,17 @@ export function recoverVirtualModelRequest(
     return undefined;
   const failureKind = workerFailure(failed.message);
   if (!failureKind) return undefined;
+  const now = new Date();
   const candidates = eligibleModels(ctx, history, policy.family);
   const retry = candidates.get(failed.modelSpec);
   const family = workerFamily(failed.modelSpec);
   const stopped = family === "sol" && !retry;
   const nextProvider =
     !retry && family && !stopped
-      ? WORKER_TARGETS[family].find((modelSpec) => candidates.has(modelSpec))
+      ? providerOrder(family, now).find((modelSpec) => candidates.has(modelSpec))
       : undefined;
+  const peakHours =
+    nextProvider !== undefined && family !== undefined && usesPeakOrder(family, now);
   const nextSpec = retry ? spec(retry) : (nextProvider ?? null);
   const audit = {
     type: "custom" as const,
@@ -248,6 +263,7 @@ export function recoverVirtualModelRequest(
               ? "provider-fallback"
               : "select",
       ...(stopped ? { reason: "codex-no-fallback" } : {}),
+      ...(peakHours ? { peakHours: true } : {}),
       candidates: [...candidates.keys()].sort(),
       blockedProviders: [...history.blockedProviders].sort(),
       blockedModels: [...history.blockedModels].sort(),

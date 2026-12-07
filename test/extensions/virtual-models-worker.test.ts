@@ -145,6 +145,9 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.unstubAllEnvs();
   vi.stubEnv("PI_VIRTUAL_MODEL_TRACE", "");
+  // Pin the clock off-peak so Z.ai leads the GLM chain at any wall-clock time.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-07T12:00:00Z"));
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -338,6 +341,41 @@ describe("worker model families and provider priorities", () => {
       expect(ctx.modelRegistry.classify).not.toHaveBeenCalled();
     },
   );
+
+  describe("during Z.ai peak hours", () => {
+    // Monday 15:00 Singapore time.
+    beforeEach(() => vi.setSystemTime(new Date("2026-12-07T07:00:00Z")));
+
+    it("dispatches a rule-fallback GLM lookup to Synthetic when Jev is unavailable", async () => {
+      const { ctx, pi, router } = await boot();
+      providers(ctx);
+      const route = await router.route(request(), ctx);
+      expect(`${route.model.provider}/${route.model.id}`).toBe(syntheticGlm);
+      expect(pi.appendEntry).toHaveBeenCalledWith(
+        "virtual-models-route",
+        expect.objectContaining({
+          reason: "classifier-fallback",
+          dispatched: syntheticGlm,
+          peakHours: true,
+        }),
+      );
+    });
+
+    it("offers Jev the Synthetic GLM endpoint as the GLM candidate", async () => {
+      const { ctx, router } = await boot();
+      providers(ctx);
+      enableJev(ctx, classification("glm"));
+      const route = await router.route(request(), ctx);
+      expect(`${route.model.provider}/${route.model.id}`).toBe(syntheticGlm);
+      const context = ctx.modelRegistry.classify.mock.calls[0]?.[1];
+      expect(context?.state).toMatchObject({
+        candidates: expect.arrayContaining([expect.objectContaining({ model: syntheticGlm })]),
+      });
+      expect(context?.state).not.toMatchObject({
+        candidates: expect.arrayContaining([expect.objectContaining({ model: MODEL_POOL.glm })]),
+      });
+    });
+  });
 });
 
 describe("Jev-primary worker model routing", () => {

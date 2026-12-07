@@ -1,8 +1,8 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { isContextOverflow, isRetryableAssistantError } from "@earendil-works/pi-ai";
 import { extractText } from "../../../lib/session-utils.ts";
-import { ruleChoice, subscriptionExhausted } from "./policy.ts";
-import { WORKER_PHYSICAL_MODELS, WORKER_TARGETS } from "./worker-catalog.ts";
+import { type ModelChoice, ruleChoice, subscriptionExhausted } from "./policy.ts";
+import { providerOrder, WORKER_PHYSICAL_MODELS } from "./worker-catalog.ts";
 
 export const WORKER_POLICY_VERSION = "worker-auto-v1";
 const MAX_CONSECUTIVE_FAILURES = 2;
@@ -42,13 +42,15 @@ export function workerFailure(message: AssistantMessage): WorkerFailureKind | un
   return isRetryableAssistantError(message) ? "transient" : undefined;
 }
 
-export function workerOrder(prompt: string): string[] {
+export function workerOrder(prompt: string, now: Date): string[] {
   const choice = ruleChoice(prompt);
-  if (choice === "sol")
-    return [...WORKER_TARGETS.sol, ...WORKER_TARGETS.deepseek, ...WORKER_TARGETS.glm];
-  if (choice === "deepseek")
-    return [...WORKER_TARGETS.deepseek, ...WORKER_TARGETS.glm, ...WORKER_TARGETS.sol];
-  return [...WORKER_TARGETS.glm, ...WORKER_TARGETS.deepseek, ...WORKER_TARGETS.sol];
+  const families: ModelChoice[] =
+    choice === "sol"
+      ? ["sol", "deepseek", "glm"]
+      : choice === "deepseek"
+        ? ["deepseek", "glm", "sol"]
+        : ["glm", "deepseek", "sol"];
+  return families.flatMap((family) => providerOrder(family, now));
 }
 
 /**

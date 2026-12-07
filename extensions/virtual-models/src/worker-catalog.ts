@@ -10,6 +10,32 @@ export const WORKER_TARGETS = {
   glm: ["zai/glm-5.3-flash", "synthetic/hf:zai-org/GLM-5.3-Flash", "opencode-go/glm-5.3-flash"],
 } as const satisfies Record<ModelChoice, readonly string[]>;
 
+/**
+ * Z.ai charges more subscription quota during its peak hours: Monday to Friday, 14:00-18:00
+ * Singapore Standard Time (UTC+8, no daylight saving), per https://docs.z.ai/devpack/overview.
+ * In UTC this is Monday to Friday, from 06:00 inclusive to 10:00 exclusive.
+ */
+const ZAI_PEAK_UTC = { firstHour: 6, endHour: 10 } as const;
+
+export function isZaiPeakHours(now: Date): boolean {
+  const day = now.getUTCDay();
+  const hour = now.getUTCHours();
+  return day >= 1 && day <= 5 && hour >= ZAI_PEAK_UTC.firstHour && hour < ZAI_PEAK_UTC.endHour;
+}
+
+/** True when the peak-hour order differs from `WORKER_TARGETS` for this family. */
+export function usesPeakOrder(family: ModelChoice, now: Date): boolean {
+  return family === "glm" && isZaiPeakHours(now);
+}
+
+/** `WORKER_TARGETS` is the off-peak order. During Z.ai peak hours, GLM tries Z.ai last. */
+export function providerOrder(family: ModelChoice, now: Date): readonly string[] {
+  const targets: readonly string[] = WORKER_TARGETS[family];
+  if (!usesPeakOrder(family, now)) return targets;
+  const isZai = (modelSpec: string) => modelSpec.startsWith("zai/");
+  return [...targets.filter((modelSpec) => !isZai(modelSpec)), ...targets.filter(isZai)];
+}
+
 export const FAMILY_FALLBACKS = [
   { id: "glm-flash-fallback", name: "GLM Flash provider fallback", family: "glm" },
   {

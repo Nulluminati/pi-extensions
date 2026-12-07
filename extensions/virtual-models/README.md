@@ -25,6 +25,18 @@ Provider order is an explicit preference, not a rule-based model choice. Code en
 Only `worker-auto-v1` classifies families. Jev sees one eligible endpoint per family and cannot override provider order.
 The routers do not switch from planning to implementation models.
 
+### Z.ai peak hours
+
+Z.ai charges more subscription quota during its peak hours: Monday to Friday, 14:00–18:00 Singapore Standard Time (UTC+8), per the [Z.ai DevPack overview](https://docs.z.ai/devpack/overview).
+In UTC this is Monday to Friday, from 06:00 to 10:00. The routers ignore Singapore public holidays.
+During that window the GLM order is `synthetic/hf:zai-org/GLM-5.3-Flash` → `opencode-go/glm-5.3-flash` → `zai/glm-5.3-flash`.
+Z.ai stays in the chain as the last fallback. The DeepSeek and Sol orders do not change.
+The peak order applies only to a fresh provider choice: a first selection, a new `worker-auto-v1` assignment, a provider fallback, or a recovery.
+A healthy sticky session keeps its provider when the window starts or ends. A session that moved off Z.ai during peak hours does not move back.
+Jev sees the first eligible GLM endpoint in the peak order.
+When a fresh GLM choice uses the peak order, the `virtual-models-route` entry and the recovery audit data record `peakHours: true`.
+Other entries omit the field.
+
 The Synthetic `1017` snapshot uses the already-probed catalog definition from main commit `b9ce257`.
 The OpenCode Go DeepSeek identifier does not promise the same dated snapshot.
 

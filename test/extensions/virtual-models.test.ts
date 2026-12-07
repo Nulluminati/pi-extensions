@@ -122,8 +122,14 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.unstubAllEnvs();
   vi.stubEnv("PI_VIRTUAL_MODEL_TRACE", "");
+  // Pin the clock off-peak so Z.ai leads the GLM chain at any wall-clock time.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-07T12:00:00Z"));
 });
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+});
 
 describe("fixed-family fallback virtual models", () => {
   it("registers both families and worker-auto without retaining pilot routers or changing defaults", async () => {
@@ -408,6 +414,104 @@ describe("fixed-family fallback virtual models", () => {
           failed: { model: model(primary), message: stopped.message },
         }),
       ).rejects.toThrow(/does not retry this failure category/);
+    });
+  });
+
+  describe("during Z.ai peak hours", () => {
+    const zai = "zai/glm-5.3-flash";
+    const syntheticGlm = "synthetic/hf:zai-org/GLM-5.3-Flash";
+    const goGlm = "opencode-go/glm-5.3-flash";
+    const state = (modelSpec: string) => ({ policyVersion: "glm-flash-fallback", modelSpec });
+    // Monday 15:00 Singapore time.
+    beforeEach(() => vi.setSystemTime(new Date("2026-12-07T07:00:00Z")));
+
+    it("starts a new GLM session on Synthetic and records peakHours", async () => {
+      const { route, pi } = await boot();
+      const result = await route();
+      expect(`${result.model.provider}/${result.model.id}`).toBe(syntheticGlm);
+      expect(pi.appendEntry).toHaveBeenCalledWith(
+        "virtual-models-route",
+        expect.objectContaining({
+          dispatched: syntheticGlm,
+          reason: "provider-choice",
+          peakHours: true,
+        }),
+      );
+    });
+
+    it("starts a new GLM session on Z.ai off-peak without peakHours", async () => {
+      vi.setSystemTime(new Date("2026-12-07T12:00:00Z"));
+      const { route, pi } = await boot();
+      const result = await route();
+      expect(`${result.model.provider}/${result.model.id}`).toBe(zai);
+      const entry = pi.appendEntry.mock.calls.find(([type]) => type === "virtual-models-route");
+      expect(entry?.[1]).toMatchObject({ dispatched: zai });
+      expect(entry?.[1]).not.toHaveProperty("peakHours");
+    });
+
+    it("falls back to Z.ai when Synthetic and OpenCode Go have no quota", async () => {
+      const { route } = await boot("glm-flash-fallback", false, [
+        assistant("quota-synthetic", syntheticGlm, "weekly usage limit reached"),
+        assistant("quota-go", goGlm, "weekly usage limit reached"),
+      ]);
+      const result = await route({ reason: "continuation", state: state(goGlm) });
+      expect(`${result.model.provider}/${result.model.id}`).toBe(zai);
+    });
+
+    it.each(["user", "continuation"] as const)(
+      "keeps a healthy Z.ai session on Z.ai for %s requests",
+      async (reason) => {
+        const { route, pi } = await boot();
+        const result = await route({ reason, state: state(zai) });
+        expect(`${result.model.provider}/${result.model.id}`).toBe(zai);
+        const entry = pi.appendEntry.mock.calls.find(([type]) => type === "virtual-models-route");
+        expect(entry?.[1]).toMatchObject({ reason: "sticky" });
+        expect(entry?.[1]).not.toHaveProperty("peakHours");
+      },
+    );
+
+    it("keeps a healthy Synthetic session on Synthetic after peak hours end", async () => {
+      vi.setSystemTime(new Date("2026-12-07T10:00:00Z"));
+      const { route } = await boot();
+      const result = await route({ reason: "user", state: state(syntheticGlm) });
+      expect(`${result.model.provider}/${result.model.id}`).toBe(syntheticGlm);
+    });
+
+    it("recovers a Synthetic quota failure on OpenCode Go before Z.ai", async () => {
+      const { ctx, recover } = await boot("glm-flash-fallback", false, [
+        assistant("quota", syntheticGlm, "weekly usage limit reached"),
+      ]);
+      const recovery = await recover(boundary(), ctx);
+      expect(recovery).toMatchObject({
+        continue: true,
+        entries: expect.arrayContaining([
+          expect.objectContaining({
+            data: expect.objectContaining({ from: syntheticGlm, to: goGlm, peakHours: true }),
+          }),
+        ]),
+      });
+    });
+
+    it("routes a provider fallback to OpenCode Go before Z.ai", async () => {
+      const { route, pi } = await boot("glm-flash-fallback", false, [
+        assistant("quota", syntheticGlm, "weekly usage limit reached"),
+      ]);
+      const result = await route({ reason: "continuation", state: state(syntheticGlm) });
+      expect(`${result.model.provider}/${result.model.id}`).toBe(goGlm);
+      expect(pi.appendEntry).toHaveBeenCalledWith(
+        "virtual-models-route",
+        expect.objectContaining({ reason: "provider-fallback", peakHours: true }),
+      );
+    });
+
+    it("does not change the DeepSeek order", async () => {
+      const { route, pi } = await boot("deepseek-flash-fallback");
+      const result = await route();
+      expect(`${result.model.provider}/${result.model.id}`).toBe(
+        targets["deepseek-flash-fallback"][0],
+      );
+      const entry = pi.appendEntry.mock.calls.find(([type]) => type === "virtual-models-route");
+      expect(entry?.[1]).not.toHaveProperty("peakHours");
     });
   });
 
