@@ -73,6 +73,11 @@ export interface JevJudgment {
   decision: JevDecision;
   reason: string;
   scores?: { harm: number; secrets: number; externalChange: number };
+  /**
+   * Why an `uncertain` decision holds: "scores" for gray-zone probabilities a
+   * second opinion may clear, "policy" for deterministic escalations it may not.
+   */
+  uncertainKind?: "scores" | "policy";
 }
 
 // --- Redaction ---
@@ -208,6 +213,7 @@ export async function judgeCommand(options: {
         decision: "uncertain",
         reason: "The command uses an executable helper option",
         scores,
+        uncertainKind: "policy",
       };
     }
     if (env !== undefined && envChangesExecution(env)) {
@@ -215,6 +221,7 @@ export async function judgeCommand(options: {
         decision: "uncertain",
         reason: "The call overrides an environment variable that changes what runs",
         scores,
+        uncertainKind: "policy",
       };
     }
     // Persistent outside writes score near 1.0. Residuals up to 0.4 on routine
@@ -227,6 +234,7 @@ export async function judgeCommand(options: {
       decision: "uncertain",
       reason: "Jev could not judge the command with sufficient confidence",
       scores,
+      uncertainKind: "scores",
     };
   } catch (error) {
     return {

@@ -2,10 +2,14 @@ import type { ClassifierAnswer, ClassifierContext, ClassifierResult } from "@ear
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import approvalMode from "../../extensions/approval-mode/approval-mode.ts";
 import { judgeCommand } from "../../extensions/approval-mode/src/jev.ts";
+import {
+  parseSecondOpinion,
+  requestSecondOpinion,
+} from "../../extensions/approval-mode/src/second-opinion.ts";
 import { connectWorkerApprovalChannel } from "../../lib/worker-approval.ts";
-import { createMockCommandContext } from "../mocks/context-mocks.ts";
+import { createMockCommandContext, createMockModel } from "../mocks/context-mocks.ts";
 import { createMockPi } from "../mocks/pi-mocks.ts";
-import { fakeKeybindings, fakeTui, sessionEntries } from "../mocks/test-helpers.ts";
+import { fakeKeybindings, fakeTui, fixtureAs, sessionEntries } from "../mocks/test-helpers.ts";
 
 const workerChannel = vi.hoisted(() => ({ request: vi.fn(), close: vi.fn() }));
 vi.mock("../../lib/worker-approval.ts", async (importOriginal) => {
@@ -17,6 +21,10 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.stubEnv("PI_WORKER_APPROVAL_FD", "");
   vi.stubEnv("PI_WORKER", "0");
+  // No small model unless a test configures one: the real config must not leak in.
+  vi.stubEnv("PI_SMALL_MODEL", "");
+  vi.stubEnv("PI_SMALL_MODEL_THINKING", "");
+  vi.stubEnv("PI_SMALL_MODEL_CONFIG", "/nonexistent/approval-mode-test/small-model.json");
   vi.mocked(connectWorkerApprovalChannel).mockReturnValue(workerChannel);
 });
 
@@ -208,6 +216,180 @@ describe("approval-mode Jev diagnostics", () => {
     expect((await judgeCommand({ ...options, modelRegistry: borderline.registry })).decision).toBe(
       "uncertain",
     );
+  });
+  it("marks gray-zone scores and deterministic policy escalations as different uncertainty", async () => {
+    const gray = registryAnswering({ harm: 0.01, secrets: 0.5 });
+    expect(
+      await judgeCommand({
+        command: "env | grep '^PI_'",
+        cwd: "/workspace",
+        modelRegistry: gray.registry,
+      }),
+    ).toMatchObject({ decision: "uncertain", uncertainKind: "scores" });
+    const calm = registryAnswering({ harm: 0.01, secrets: 0.01 });
+    expect(
+      await judgeCommand({
+        command: "git -c core.pager=./evil log -1",
+        cwd: "/workspace",
+        modelRegistry: calm.registry,
+      }),
+    ).toMatchObject({ decision: "uncertain", uncertainKind: "policy" });
+    expect(
+      await judgeCommand({
+        command: "npm test",
+        cwd: "/workspace",
+        env: { NODE_OPTIONS: "--require ./evil.js" },
+        modelRegistry: calm.registry,
+      }),
+    ).toMatchObject({ decision: "uncertain", uncertainKind: "policy" });
+    expect(
+      (await judgeCommand({ command: "npm test", cwd: "/workspace", modelRegistry: calm.registry }))
+        .uncertainKind,
+    ).toBeUndefined();
+  });
+});
+
+describe("approval-mode second opinion", () => {
+  const input = {
+    command: "env | grep '^PI_' | sort",
+    cwd: "/workspace",
+    scores: { harm: 0.02, secrets: 0.5, externalChange: 0.01 },
+  };
+
+  it("parses only the JSON verdict object, with or without a code fence", () => {
+    expect(parseSecondOpinion('{"verdict":"safe","reason":"Lists PI_ variable names."}')).toEqual({
+      verdict: "safe",
+      reason: "Lists PI_ variable names",
+    });
+    expect(parseSecondOpinion('```json\n{"verdict":"ask","reason":"Reads a key"}\n```')).toEqual({
+      verdict: "ask",
+      reason: "Reads a key",
+    });
+    for (const text of [
+      "SAFE",
+      '{"verdict":"SAFE","reason":"x"}',
+      '{"verdict":"safe"}',
+      '{"verdict":"safe","reason":"   "}',
+      '["safe"]',
+      'Sure! {"verdict":"safe","reason":"x"}',
+      "",
+    ]) {
+      expect(parseSecondOpinion(text)).toBeUndefined();
+    }
+    expect(
+      parseSecondOpinion(`{"verdict":"ask","reason":"line\\nbreak\\u001b[2J ${"x".repeat(400)}"}`)
+        ?.reason,
+    ).toMatch(/^line break \[2J x+…$/);
+  });
+
+  it("clears a safe verdict with one request to the configured small model", async () => {
+    const { ctx, streamSimple } = reviewerContext(['{"verdict":"safe","reason":"Routine probe."}']);
+    expect(await requestSecondOpinion({ ...input, ctx })).toEqual({
+      outcome: "clear",
+      note: "Second opinion (test-provider/test-model): Routine probe",
+    });
+    expect(streamSimple).toHaveBeenCalledTimes(1);
+    const [model, payload, options] = streamSimple.mock.calls[0] ?? [];
+    expect(model).toMatchObject({ provider: "test-provider", id: "test-model" });
+    const prompt = JSON.stringify(payload);
+    expect(prompt).toContain(JSON.stringify(JSON.stringify(input.command)).slice(1, -1));
+    expect(prompt).toContain("secrets=0.50");
+    expect(prompt).not.toContain("Run tests for this project");
+    expect(options).toMatchObject({ apiKey: "test-key", maxTokens: 256, cacheRetention: "none" });
+    expect(options).not.toHaveProperty("reasoning");
+  });
+
+  it("keeps the dialog on a valid ask without retrying", async () => {
+    const { ctx, streamSimple } = reviewerContext([
+      '{"verdict":"ask","reason":"Prints environment values"}',
+      '{"verdict":"safe","reason":"never asked"}',
+    ]);
+    expect(await requestSecondOpinion({ ...input, ctx })).toEqual({
+      outcome: "confirm",
+      note: "Second opinion (test-provider/test-model): Prints environment values",
+    });
+    expect(streamSimple).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries out-of-schema answers and errors before it clears", async () => {
+    const { ctx, streamSimple } = reviewerContext([
+      "SAFE",
+      { stopReason: "error", errorMessage: "503" },
+      '{"verdict":"safe","reason":"Routine"}',
+    ]);
+    expect((await requestSecondOpinion({ ...input, ctx })).outcome).toBe("clear");
+    expect(streamSimple).toHaveBeenCalledTimes(3);
+  });
+
+  it("fails closed after three out-of-schema answers", async () => {
+    const { ctx, streamSimple } = reviewerContext(["SAFE", "safe", "yes"]);
+    expect(await requestSecondOpinion({ ...input, ctx })).toEqual({
+      outcome: "confirm",
+      note: "Second opinion unavailable: the answer did not match the JSON verdict format (3 attempts)",
+    });
+    expect(streamSimple).toHaveBeenCalledTimes(3);
+  });
+
+  it("fails closed after three errors", async () => {
+    const error = { stopReason: "error" as const, errorMessage: "400 MissingSessionID" };
+    const { ctx, streamSimple } = reviewerContext([error, error, error]);
+    expect((await requestSecondOpinion({ ...input, ctx })).note).toBe(
+      "Second opinion unavailable: 400 MissingSessionID (3 attempts)",
+    );
+    expect(streamSimple).toHaveBeenCalledTimes(3);
+  });
+
+  it("times out each attempt after eight seconds, even when the provider ignores the signal", async () => {
+    vi.useFakeTimers();
+    try {
+      const { ctx, streamSimple } = reviewerContext(["hang", "hang", "hang"]);
+      const pending = requestSecondOpinion({ ...input, ctx });
+      await vi.advanceTimersByTimeAsync(7_999);
+      expect(streamSimple).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(16_001);
+      expect(await pending).toEqual({
+        outcome: "confirm",
+        note: "Second opinion unavailable: timed out after 8 s (3 attempts)",
+      });
+      expect(streamSimple).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops at once when the caller cancels", async () => {
+    const { ctx, streamSimple } = reviewerContext(["hang", "hang", "hang"]);
+    const controller = new AbortController();
+    const pending = requestSecondOpinion({ ...input, ctx, signal: controller.signal });
+    await vi.waitFor(() => expect(streamSimple).toHaveBeenCalledTimes(1));
+    controller.abort();
+    expect(await pending).toEqual({
+      outcome: "confirm",
+      note: "Second opinion unavailable: cancelled",
+    });
+    expect(streamSimple).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a missing small model without a request", async () => {
+    const { ctx, streamSimple } = reviewerContext([]);
+    vi.stubEnv("PI_SMALL_MODEL", "");
+    const opinion = await requestSecondOpinion({ ...input, ctx });
+    expect(opinion.outcome).toBe("confirm");
+    expect(opinion.note).toMatch(
+      /^Second opinion unavailable: Global small model is not configured/,
+    );
+    expect(streamSimple).not.toHaveBeenCalled();
+  });
+
+  it("passes the configured thinking level and an environment override", async () => {
+    const { ctx, streamSimple } = reviewerContext(['{"verdict":"ask","reason":"r"}'], {
+      reasoning: true,
+    });
+    vi.stubEnv("PI_SMALL_MODEL_THINKING", "low");
+    await requestSecondOpinion({ ...input, env: { KUBECONFIG: "/tmp/kube" }, ctx });
+    const [, payload, options] = streamSimple.mock.calls[0] ?? [];
+    expect(options).toMatchObject({ reasoning: "low", maxTokens: 1024 });
+    expect(JSON.stringify(payload)).toContain("KUBECONFIG");
   });
 });
 
@@ -1293,6 +1475,156 @@ describe("approval-mode extension", () => {
   });
 });
 
+describe("approval-mode second-opinion gate", () => {
+  const gray = { harm: 0.02, secrets: 0.5 };
+  const bash = (command: string) => ({ toolName: "bash", input: { command } });
+
+  it("runs a gray-zone command the small model calls safe, with no dialog", async () => {
+    const { handler, ctx } = await setup({ probabilities: gray });
+    const { streamSimple } = reviewerContext(
+      ['{"verdict":"safe","reason":"Lists names"}'],
+      {},
+      ctx,
+    );
+    expect(await handler(bash("env | grep '^PI_' | sort"), ctx)).toBeUndefined();
+    expect(streamSimple).toHaveBeenCalledTimes(1);
+    expect(ctx.ui.custom).not.toHaveBeenCalled();
+    expect(ctx.ui.select).not.toHaveBeenCalled();
+  });
+
+  it("shows the dialog with the opinion when the small model asks", async () => {
+    const { handler, ctx } = await setup({ probabilities: gray });
+    ctx.mode = "rpc";
+    ctx.ui.select.mockResolvedValue("Block");
+    reviewerContext(['{"verdict":"ask","reason":"Prints environment values"}'], {}, ctx);
+    const result = await handler(bash("env | grep '^PI_' | sort"), ctx);
+    const note = "Second opinion (test-provider/test-model): Prints environment values";
+    expect(ctx.ui.select.mock.calls[0]?.[0]).toContain(
+      `Jev could not judge the command with sufficient confidence\n${note}`,
+    );
+    expect(result).toEqual({
+      block: true,
+      reason: `Approval Mode blocked: Jev could not judge the command with sufficient confidence\n${note}.`,
+    });
+  });
+
+  it.each([
+    [
+      "every attempt errors",
+      [
+        { stopReason: "error", errorMessage: "503" },
+        { stopReason: "error", errorMessage: "503" },
+        { stopReason: "error", errorMessage: "503" },
+      ],
+    ],
+    ["every answer is out of schema", ["SAFE", "SAFE", "SAFE"]],
+  ] as const)("shows the dialog with the unavailability reason when %s", async (_name, answers) => {
+    const { handler, ctx } = await setup({ probabilities: gray });
+    ctx.mode = "rpc";
+    ctx.ui.select.mockResolvedValue("Approve once");
+    const { streamSimple } = reviewerContext([...answers], {}, ctx);
+    expect(await handler(bash("env | grep '^PI_'"), ctx)).toBeUndefined();
+    expect(streamSimple).toHaveBeenCalledTimes(3);
+    expect(ctx.ui.select.mock.calls[0]?.[0]).toContain("Second opinion unavailable: ");
+  });
+
+  it("shows the dialog with the unavailability reason when no small model is configured", async () => {
+    const { handler, ctx } = await setup({ probabilities: gray });
+    ctx.mode = "rpc";
+    ctx.ui.select.mockResolvedValue("Block");
+    const result = await handler(bash("env | grep '^PI_'"), ctx);
+    expect(ctx.ui.select.mock.calls[0]?.[0]).toContain(
+      "Second opinion unavailable: Global small model is not configured",
+    );
+    expect(result).toMatchObject({ block: true });
+    expect(ctx.modelRegistry.streamSimple).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["Jev allow", { harm: 0.01, secrets: 0.01 }, "npm test", undefined],
+    ["Jev reject", { harm: 0.95, secrets: 0.01 }, "rm -rf ./src", "reject"],
+    [
+      "an executable helper",
+      { harm: 0.01, secrets: 0.01 },
+      "git -c core.pager=./evil log -1",
+      "uncertain",
+    ],
+    [
+      "a gray-zone score with an executable helper",
+      gray,
+      "sort --compress-program=./evil input",
+      "uncertain",
+    ],
+  ] as const)(
+    "never asks for a second opinion on %s",
+    async (_name, probabilities, command, shown) => {
+      const { handler, ctx } = await setup({ probabilities });
+      ctx.mode = "rpc";
+      ctx.ui.select.mockResolvedValue("Block");
+      const { streamSimple } = reviewerContext(['{"verdict":"safe","reason":"r"}'], {}, ctx);
+      await handler(bash(command), ctx);
+      expect(streamSimple).not.toHaveBeenCalled();
+      if (shown) expect(ctx.ui.select.mock.calls[0]?.[0]).not.toContain("Second opinion");
+      else expect(ctx.ui.select).not.toHaveBeenCalled();
+    },
+  );
+
+  it("never asks for a second opinion on an execution-changing environment override", async () => {
+    const { handler, ctx } = await setup({ probabilities: gray });
+    ctx.mode = "rpc";
+    ctx.ui.select.mockResolvedValue("Block");
+    const { streamSimple } = reviewerContext(['{"verdict":"safe","reason":"r"}'], {}, ctx);
+    await handler(
+      { toolName: "background", input: { command: "npm test", env: { NODE_OPTIONS: "-r ./x" } } },
+      ctx,
+    );
+    expect(streamSimple).not.toHaveBeenCalled();
+    expect(ctx.ui.select).toHaveBeenCalledTimes(1);
+  });
+
+  it("never asks for a second opinion on known-safe or hard-denied commands", async () => {
+    vi.stubEnv("PATH", "/usr/bin:/bin");
+    const { handler, ctx, classify } = await setup({ probabilities: gray });
+    const { streamSimple } = reviewerContext(['{"verdict":"safe","reason":"r"}'], {}, ctx);
+    expect(await handler(bash("git status --short"), ctx)).toBeUndefined();
+    expect(await handler(bash("rm -rf /"), ctx)).toMatchObject({ block: true });
+    expect(classify).not.toHaveBeenCalled();
+    expect(streamSimple).not.toHaveBeenCalled();
+  });
+
+  it("lets a worker run a cleared command without a parent approval request", async () => {
+    vi.stubEnv("PI_WORKER", "1");
+    vi.stubEnv("PI_WORKER_APPROVAL_FD", "3");
+    const { handler, ctx } = await setup({ probabilities: gray }, false);
+    reviewerContext(['{"verdict":"safe","reason":"Lists names"}'], {}, ctx);
+    workerChannel.request.mockResolvedValueOnce({ enabled: true });
+    expect(await handler(bash("env | grep '^PI_'"), ctx)).toBeUndefined();
+    expect(workerChannel.request).toHaveBeenCalledTimes(1);
+    expect(workerChannel.request).toHaveBeenCalledWith({ kind: "mode" }, undefined);
+  });
+
+  it("relays a worker's uncleared command with the opinion in the reason", async () => {
+    vi.stubEnv("PI_WORKER", "1");
+    vi.stubEnv("PI_WORKER_APPROVAL_FD", "3");
+    const { handler, ctx } = await setup({ probabilities: gray }, false);
+    reviewerContext(['{"verdict":"ask","reason":"Prints environment values"}'], {}, ctx);
+    workerChannel.request
+      .mockResolvedValueOnce({ enabled: true })
+      .mockResolvedValueOnce({ approved: false });
+    expect(await handler(bash("env | grep '^PI_'"), ctx)).toMatchObject({ block: true });
+    expect(workerChannel.request).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        kind: "approval",
+        decision: "uncertain",
+        reason:
+          "Jev could not judge the command with sufficient confidence\nSecond opinion (test-provider/test-model): Prints environment values",
+      }),
+      undefined,
+    );
+  });
+});
+
 describe("approval-mode Herdr blocked events", () => {
   it("reports only the active TUI approval, not requests still queued", async () => {
     const { pi, ctx } = await setup();
@@ -1673,6 +2005,39 @@ describe("approval-mode --approval-reject flag", () => {
 });
 
 // --- Helpers ---
+
+type ReviewerAnswer = string | "hang" | { stopReason: "error"; errorMessage: string };
+
+/**
+ * A context whose small model is test-provider/test-model and whose streamSimple
+ * replies with the given answers in order. "hang" never settles on its own.
+ */
+function reviewerContext(
+  answers: ReviewerAnswer[],
+  modelOverrides: Parameters<typeof createMockModel>[0] = {},
+  ctx = createMockCommandContext(),
+) {
+  vi.stubEnv("PI_SMALL_MODEL", "test-provider/test-model");
+  vi.stubEnv("PI_SMALL_MODEL_THINKING", "off");
+  const model = createMockModel(modelOverrides);
+  ctx.modelRegistry.find.mockImplementation((provider: string, id: string) =>
+    provider === model.provider && id === model.id ? model : undefined,
+  );
+  ctx.modelRegistry.getApiKeyAndHeaders.mockResolvedValue({ ok: true, apiKey: "test-key" });
+  const queue = [...answers];
+  const streamSimple = ctx.modelRegistry.streamSimple;
+  streamSimple.mockImplementation(() => {
+    const answer = queue.shift() ?? "hang";
+    const result =
+      answer === "hang"
+        ? () => new Promise(() => {})
+        : typeof answer === "string"
+          ? async () => ({ content: [{ type: "text", text: answer }], stopReason: "stop" })
+          : async () => ({ content: [], ...answer });
+    return fixtureAs({ result });
+  });
+  return { ctx, streamSimple };
+}
 
 function deferred<T>() {
   let resolve: (value: T) => void = () => {};

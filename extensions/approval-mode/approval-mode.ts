@@ -20,6 +20,7 @@ import {
 } from "../../lib/worker-approval.ts";
 import { type ApprovalReview, promptApproval } from "./src/dialog.ts";
 import { judgeCommand } from "./src/jev.ts";
+import { requestSecondOpinion } from "./src/second-opinion.ts";
 
 const STATE_EVENT = "approval-mode:state";
 const STATUS_KEY = "approval-mode";
@@ -186,6 +187,21 @@ export default async function approvalMode(pi: ExtensionAPI) {
     if (result.decision === "allow") return undefined;
     if (result.decision === "unavailable" || ctx.signal?.aborted) {
       return `Approval Mode blocked: ${result.reason}.`;
+    }
+    // A second opinion may clear gray-zone scores only. Policy escalations and
+    // rejects keep their dialog, and any failure keeps it too.
+    if (result.decision === "uncertain" && result.uncertainKind === "scores" && result.scores) {
+      const opinion = await requestSecondOpinion({
+        command,
+        cwd,
+        env,
+        scores: result.scores,
+        ctx,
+        signal: ctx.signal,
+      });
+      if (ctx.signal?.aborted) return `Approval Mode blocked: ${result.reason}.`;
+      if (opinion.outcome === "clear") return undefined;
+      result.reason = `${result.reason}\n${opinion.note}`;
     }
     if (worker) {
       const reply = await channel?.request(

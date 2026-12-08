@@ -169,6 +169,25 @@ describe("Approval Mode confirmation dialog", () => {
     expect(text).toContain("BAR=a\\x0db\\x09c");
   });
 
+  it("shows the second-opinion line under the Jev reason in the frame and the RPC title", async () => {
+    const reason =
+      "Jev could not judge the command with sufficient confidence\nSecond opinion (opencode-go/deepseek-v4.1-flash): Prints environment values";
+    const { component } = setup("env | grep '^PI_'", undefined, reason);
+    const lines = component.render(120);
+    const jevLine = lines.findIndex((line) => line.includes("Jev could not judge"));
+    expect(lines[jevLine + 1]).toContain(
+      "Second opinion (opencode-go/deepseek-v4.1-flash): Prints environment values",
+    );
+    expect(lines.every((line) => visibleWidth(line) <= 120)).toBe(true);
+    const ctx = createMockContext();
+    ctx.mode = "rpc";
+    ctx.ui.select.mockResolvedValue("Block");
+    await promptApproval(ctx, { command: "env | grep '^PI_'", reason, decision: "uncertain" });
+    expect(ctx.ui.select.mock.calls[0]?.[0]).toContain(
+      `could not confirm this command.\n${reason}\n\nenv | grep '^PI_'`,
+    );
+  });
+
   it("blocks on escape without requiring command review", () => {
     const { component, done } = setup(Array.from({ length: 13 }, (_, i) => `step ${i}`).join("\n"));
     component.render(70);
@@ -306,7 +325,11 @@ describe("promptApproval overlay capture", () => {
   });
 });
 
-function setup(command: string, env?: Record<string, string>) {
+function setup(
+  command: string,
+  env?: Record<string, string>,
+  reason = "The command changes resources outside the project",
+) {
   const done = vi.fn();
   const tui = fakeTui({ terminal: { rows: 40 } });
   const theme = {
@@ -326,7 +349,7 @@ function setup(command: string, env?: Record<string, string>) {
   const component = createApprovalDialog({
     command,
     env,
-    reason: "The command changes resources outside the project",
+    reason,
     decision: "reject",
     tui,
     theme,
