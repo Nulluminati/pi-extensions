@@ -50,6 +50,10 @@ While the summary is generating, a framed modal (`ctx.ui.custom`, the same `rend
 
 The modal is TUI-only. `ctx.hasUI` is also true in RPC mode, but RPC mode resolves `ctx.ui.custom()` to `undefined`, so the gate is `ctx.mode === "tui"`. RPC mode generates the summary without a modal and still opens the review editor. Print and JSON modes (`ctx.hasUI` false) stop at once with "handoff needs an interactive session" on stderr: they have no review editor or new session, and Pi forwards `process.stdout` to stderr in those modes, so the summary cannot reach stdout. A custom result that is not a summary result counts as a cancellation.
 
+### Session replacement
+
+A session switch while the handoff is running (`/new`, a host-driven switch, a fork, or `/reload`) cancels the handoff. For the lifetime of the command, `pi.on("session_before_switch")` and `pi.on("session_shutdown")` abort the summary request, settle the loading modal, and show "Handoff cancelled." while the old context is still valid; the handler then returns before the review editor. The modal also settles when Pi disposes it during teardown without calling `done()`. As a backstop, the session id captured at command start is re-checked after each dialog: a changed id or a stale context stops the run before it touches the old context again. The watchers are removed before the handoff's own `newSession` call so the deliberate replacement cannot cancel itself.
+
 ## Key Design Decisions
 
 - **Goal-guided summary** — A goal is part of the LLM prompt when given, not just metadata; without one the model infers the focus from the transcript. A good summary needs to know what it's summarizing *toward*.
@@ -66,6 +70,7 @@ The modal is TUI-only. `ctx.hasUI` is also true in RPC mode, but RPC mode resolv
 | API | Purpose |
 |-----|---------|
 | `pi.registerCommand("handoff")` | The `/handoff` slash command |
+| `pi.on("session_before_switch")` / `pi.on("session_shutdown")` | Cancels the handoff when the session is replaced mid-run |
 | `ctx.newSession({ parentSession, setup, withSession })` | Opens and names a parented session, then pre-fills its editor through the replacement context |
 | `ctx.ui.custom(factory)` | The framed loading modal shown while the summary generates (TUI mode only) |
 | `ctx.ui.editor(title, text)` | The review/edit step for the generated summary |

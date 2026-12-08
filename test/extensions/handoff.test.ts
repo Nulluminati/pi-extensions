@@ -1,8 +1,8 @@
 import { readdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
-import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import handoffExtension from "../../extensions/handoff/handoff.ts";
 import { generateSummary } from "../../extensions/handoff/src/summary.ts";
 import { createMockCommandContext, createMockModel } from "../mocks/context-mocks.ts";
@@ -12,7 +12,9 @@ import {
   fakeKeybindings,
   fakeTui,
   firstContentText,
+  fixtureAs,
   getCommandHandler,
+  getEventHandler,
   sessionEntries,
 } from "../mocks/test-helpers.ts";
 
@@ -729,20 +731,252 @@ describe("handoff-extension", () => {
 
     expect(mockCtx.ui.notify).toHaveBeenCalledWith("New session cancelled.", "info");
   });
+
+  describe("session replacement during handoff", () => {
+    // Pi fires session_before_switch / session_shutdown on the extension's pi.on
+    // handlers while the command handler is suspended on a dialog or request.
+    // The ctx passed to those handlers is still valid; the captured command ctx
+    // is invalidated moments later and every later ctx.ui.* access throws.
+    const STALE_CTX_ERROR = "This extension ctx is stale after session replacement or reload.";
+
+    async function fireSessionReplacement(
+      mockPi: ReturnType<typeof createMockPi>,
+      eventCtx: ExtensionContext,
+    ): Promise<void> {
+      const beforeSwitch = getEventHandler(mockPi, "session_before_switch");
+      await beforeSwitch({ type: "session_before_switch", reason: "new" }, eventCtx);
+      const shutdown = getEventHandler(mockPi, "session_shutdown");
+      await shutdown({ type: "session_shutdown", reason: "new" }, eventCtx);
+    }
+
+    function replacementEventCtx(): ExtensionContext {
+      return fixtureAs<ExtensionContext>({ ui: { notify: vi.fn() } });
+    }
+
+    async function pendUntilAborted(): Promise<void> {
+      const { completeSimple } = await import("@earendil-works/pi-ai/compat");
+      vi.mocked(completeSimple).mockImplementation(
+        (_model, _messages, options) =>
+          new Promise((resolve) => {
+            const settleAborted = () => {
+              resolve(fauxAssistantMessage([], { stopReason: "aborted" }));
+            };
+            // Real adapters check signal.aborted at call time; a listener on an
+            // already-aborted signal never fires.
+            if (options?.signal?.aborted) {
+              settleAborted();
+              return;
+            }
+            options?.signal?.addEventListener("abort", settleAborted);
+          }),
+      );
+    }
+
+    it("registers replacement watchers for the command lifetime and removes them before creating the new session", async () => {
+      const mockPi = createMockPi();
+      const offs: Array<Mock<() => void>> = [];
+      mockPi.on = mockFn(() => {
+        const off = vi.fn();
+        offs.push(off);
+        return off;
+      });
+      const mockCtx = createMockCommandContext();
+      mockCustomResolvesOnDone(mockCtx);
+      mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildBranch()));
+      mockCtx.sessionManager.getSessionFile = vi.fn(() => "/sessions/old.json");
+      mockCtx.ui.editor = vi.fn(() => Promise.resolve("edited summary"));
+
+      const { completeSimple } = await import("@earendil-works/pi-ai/compat");
+      vi.mocked(completeSimple).mockResolvedValue(
+        fauxAssistantMessage([{ type: "text", text: "summary text" }]),
+      );
+
+      await runHandoff(mockPi, mockCtx, "finish the refactor");
+
+      expect(mockPi.on).toHaveBeenCalledWith("session_before_switch", expect.any(Function));
+      expect(mockPi.on).toHaveBeenCalledWith("session_shutdown", expect.any(Function));
+      expect(offs).toHaveLength(2);
+      const firstUnsubCall = Math.min(...offs.map((off) => off.mock.invocationCallOrder[0]));
+      expect(firstUnsubCall).toBeLessThan(
+        vi.mocked(mockCtx.newSession).mock.invocationCallOrder[0],
+      );
+    });
+
+    it("cancels the handoff when the session is replaced while the summary modal is open", async () => {
+      const mockPi = createMockPi();
+      const mockCtx = createMockCommandContext();
+      mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildBranch()));
+      // Pi's resetExtensionUI disposes the inline dialog during teardown
+      // without calling done(). The mock holds the component so the test can
+      // dispose it at the same point in the sequence.
+      let modalComponent: { dispose?(): void } | undefined;
+      // biome-ignore lint/suspicious/noExplicitAny: test mock
+      mockCtx.ui.custom = mockFn((factory: any) => {
+        return new Promise((resolve) => {
+          modalComponent = factory(fakeTui(), mockCtx.ui.theme, {}, resolve);
+        });
+      });
+      const eventCtx = replacementEventCtx();
+      const { completeSimple } = await import("@earendil-works/pi-ai/compat");
+      await pendUntilAborted();
+
+      const handlerRun = runHandoff(mockPi, mockCtx, "finish the refactor");
+      await vi.waitFor(() => expect(modalComponent).toBeDefined());
+
+      // Pi's replacement sequence: extension events fire first, then
+      // resetExtensionUI disposes the dialog without done().
+      await fireSessionReplacement(mockPi, eventCtx);
+      modalComponent?.dispose?.();
+
+      // The watcher aborts the request instead of letting it run to the timeout.
+      const options = vi.mocked(completeSimple).mock.calls[0][2];
+      expect(options?.signal?.aborted).toBe(true);
+
+      await expect(handlerRun).resolves.toBeUndefined();
+
+      expect(eventCtx.ui.notify).toHaveBeenCalledWith("Handoff cancelled.", "info");
+      expect(mockCtx.ui.editor).not.toHaveBeenCalled();
+      expect(mockCtx.newSession).not.toHaveBeenCalled();
+    });
+
+    it("settles the modal when Pi disposes it without done() so the handler does not wait for the request", async () => {
+      const mockPi = createMockPi();
+      const mockCtx = createMockCommandContext();
+      mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildBranch()));
+      // Pi's resetExtensionUI: dispose the inline dialog, never call done().
+      // biome-ignore lint/suspicious/noExplicitAny: test mock
+      mockCtx.ui.custom = mockFn((factory: any) => {
+        return new Promise((resolve) => {
+          const component = factory(fakeTui(), mockCtx.ui.theme, {}, resolve);
+          component.dispose?.();
+        });
+      });
+      // The request never settles; the handler must not wait for it.
+      const { completeSimple } = await import("@earendil-works/pi-ai/compat");
+      vi.mocked(completeSimple).mockImplementation(() => new Promise(() => {}));
+
+      await expect(runHandoff(mockPi, mockCtx, "finish the refactor")).resolves.toBeUndefined();
+
+      expect(mockCtx.ui.notify).toHaveBeenCalledWith("Handoff cancelled.", "info");
+      expect(mockCtx.ui.editor).not.toHaveBeenCalled();
+      expect(mockCtx.newSession).not.toHaveBeenCalled();
+    });
+
+    it("cancels the handoff when the session is replaced while the review editor is open", async () => {
+      const mockPi = createMockPi();
+      const mockCtx = createMockCommandContext();
+      mockCtx.mode = "rpc";
+      mockCtx.ui.custom = mockFn(async () => undefined);
+      mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildBranch()));
+      mockCtx.sessionManager.getSessionFile = vi.fn(() => "/sessions/old.json");
+      // After the replacement the captured command ctx is stale: every later
+      // access throws instead of failing silently.
+      const staleError = new Error(STALE_CTX_ERROR);
+      mockCtx.ui.notify = vi.fn(() => {
+        throw staleError;
+      });
+      mockCtx.newSession = vi.fn(async () => {
+        throw staleError;
+      });
+      let resolveEditor: (value: string | undefined) => void = () => {};
+      mockCtx.ui.editor = vi.fn(
+        () =>
+          new Promise<string | undefined>((resolve) => {
+            resolveEditor = resolve;
+          }),
+      );
+      const eventCtx = replacementEventCtx();
+
+      const { completeSimple } = await import("@earendil-works/pi-ai/compat");
+      vi.mocked(completeSimple).mockResolvedValue(
+        fauxAssistantMessage([{ type: "text", text: "summary text" }]),
+      );
+
+      const handlerRun = runHandoff(mockPi, mockCtx, "finish the refactor");
+      await vi.waitFor(() => expect(mockCtx.ui.editor).toHaveBeenCalled());
+
+      // The client replaces the session, then answers the editor request.
+      await fireSessionReplacement(mockPi, eventCtx);
+      resolveEditor("EDITED HANDOFF PROMPT");
+
+      await expect(handlerRun).resolves.toBeUndefined();
+
+      expect(eventCtx.ui.notify).toHaveBeenCalledWith("Handoff cancelled.", "info");
+      expect(mockCtx.newSession).not.toHaveBeenCalled();
+    });
+
+    it("aborts the summary request when the session is replaced during generation", async () => {
+      const mockPi = createMockPi();
+      const mockCtx = createMockCommandContext();
+      mockCtx.mode = "rpc";
+      mockCtx.ui.custom = mockFn(async () => undefined);
+      mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildBranch()));
+      const eventCtx = replacementEventCtx();
+      const { completeSimple } = await import("@earendil-works/pi-ai/compat");
+      await pendUntilAborted();
+
+      const handlerRun = runHandoff(mockPi, mockCtx, "finish the refactor");
+      await vi.waitFor(() => expect(completeSimple).toHaveBeenCalled());
+
+      await fireSessionReplacement(mockPi, eventCtx);
+
+      const options = vi.mocked(completeSimple).mock.calls[0][2];
+      expect(options?.signal?.aborted).toBe(true);
+
+      await expect(handlerRun).resolves.toBeUndefined();
+
+      expect(eventCtx.ui.notify).toHaveBeenCalledWith("Handoff cancelled.", "info");
+      expect(mockCtx.ui.editor).not.toHaveBeenCalled();
+      expect(mockCtx.newSession).not.toHaveBeenCalled();
+    });
+
+    it("stops without using the session context when the session id changed without an event", async () => {
+      const mockPi = createMockPi();
+      const mockCtx = createMockCommandContext();
+      mockCustomResolvesOnDone(mockCtx);
+      mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildBranch()));
+      // First read captures the id at command start, the second re-checks it
+      // after the modal; the third read (after the review editor) sees a
+      // replacement the watchers missed.
+      let sessionIdReads = 0;
+      mockCtx.sessionManager.getSessionId = vi.fn(() => {
+        sessionIdReads += 1;
+        return sessionIdReads <= 2 ? "test-session" : "replaced-session";
+      });
+      mockCtx.ui.editor = vi.fn(() => Promise.resolve("edited summary"));
+      const staleError = new Error(STALE_CTX_ERROR);
+      mockCtx.newSession = vi.fn(async () => {
+        throw staleError;
+      });
+
+      const { completeSimple } = await import("@earendil-works/pi-ai/compat");
+      vi.mocked(completeSimple).mockResolvedValue(
+        fauxAssistantMessage([{ type: "text", text: "summary text" }]),
+      );
+
+      await expect(runHandoff(mockPi, mockCtx, "finish the refactor")).resolves.toBeUndefined();
+
+      expect(mockCtx.newSession).not.toHaveBeenCalled();
+      expect(mockCtx.ui.editor).toHaveBeenCalledWith("Review handoff prompt", "summary text");
+    });
+  });
 });
 
 /**
  * Mock ui.custom so the loading modal's factory runs immediately and the
  * modal promise resolves when the component calls done — i.e. when the
- * pending summary generation settles. dispose is invoked right away so the
- * spinner interval is cleared in tests (it is unref'd in the extension too).
+ * pending summary generation settles. Pi disposes the component when the
+ * dialog closes (done → restoreEditor → dispose), so the mock calls dispose
+ * after resolve; the spinner interval is cleared either way.
  */
 function mockCustomResolvesOnDone(mockCtx: ReturnType<typeof createMockCommandContext>): void {
   // biome-ignore lint/suspicious/noExplicitAny: test mock
   mockCtx.ui.custom = mockFn((factory: any) => {
     return new Promise((resolve) => {
-      const component = factory(fakeTui(), mockCtx.ui.theme, {}, resolve);
-      component?.dispose?.();
+      const component = factory(fakeTui(), mockCtx.ui.theme, {}, (result: unknown) => {
+        resolve(result);
+        component?.dispose?.();
+      });
     });
   });
 }

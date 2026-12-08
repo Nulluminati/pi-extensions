@@ -29,7 +29,9 @@ export type MockPi = Omit<DeepMocked<ExtensionAPI>, "on" | "registerTool"> & {
 
 export function createMockPi(): MockPi {
   return {
-    on: mockFn(),
+    // Real Pi's on() returns an unsubscribe function; tests read handlers back
+    // from .mock.calls.
+    on: mockFn(() => () => {}),
     registerTool: mockFn(),
     registerCommand: vi.fn(),
     registerShortcut: vi.fn(),
