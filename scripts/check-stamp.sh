@@ -16,11 +16,22 @@
 # exclude. The stamp lives in the worktree's own Git directory.
 
 # Print the tree hash of the working tree, as `git add -A` would stage it.
+#
+# The hash comes from file content, never from the stat data in the index. A
+# copy of the index keeps that stat data but not the index file's time, so
+# Git stops calling the entries racy and trusts a stale entry for an edit
+# that keeps the size and the timestamp. Reading the tree into a scratch
+# index clears the stat data, so `git add -A` hashes every file again.
 worktree_tree() {
-  index="${GIT_INDEX_FILE:-$(git rev-parse --git-path index)}" || return 1
+  base=${1-}
+  if [ -z "$base" ]; then
+    base=$(git write-tree) || return 1
+  fi
   scratch=$(mktemp) || return 1
-  cp "$index" "$scratch" 2>/dev/null || : >"$scratch"
-  GIT_INDEX_FILE="$scratch" git add -A && GIT_INDEX_FILE="$scratch" git write-tree
+  rm -f "$scratch"
+  GIT_INDEX_FILE="$scratch" git read-tree "$base" &&
+    GIT_INDEX_FILE="$scratch" git add -A &&
+    GIT_INDEX_FILE="$scratch" git write-tree
   status=$?
   rm -f "$scratch"
   return $status
@@ -48,8 +59,8 @@ case "$1" in
     ;;
   fresh)
     stamp=$(cat "$(stamp_file 2>/dev/null)" 2>/dev/null) || exit 1
-    current=$(worktree_tree 2>/dev/null) || exit 1
     staged=$(git write-tree 2>/dev/null) || exit 1
+    current=$(worktree_tree "$staged" 2>/dev/null) || exit 1
     [ -n "$stamp" ] && [ "$stamp" = "$current" ] && [ "$stamp" = "$staged" ]
     ;;
   *)

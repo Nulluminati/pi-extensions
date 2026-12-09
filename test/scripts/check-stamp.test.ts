@@ -7,7 +7,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -35,6 +35,16 @@ function cleanGitEnv(): NodeJS.ProcessEnv {
 function git(repo: string, ...args: string[]): void {
   const result = spawnSync("git", args, { cwd: repo, encoding: "utf8", env: cleanGitEnv() });
   if (result.status !== 0) throw new Error(result.stderr);
+}
+
+function gitPath(repo: string, name: string): string {
+  const result = spawnSync("git", ["rev-parse", "--git-path", name], {
+    cwd: repo,
+    encoding: "utf8",
+    env: cleanGitEnv(),
+  });
+  if (result.status !== 0) throw new Error(result.stderr);
+  return join(repo, result.stdout.trim());
 }
 
 function repoWithCommit(): string {
@@ -93,6 +103,28 @@ describe("check-stamp.sh", () => {
     expect(stamp(repo, "fresh").status).toBe(0);
     writeFileSync(join(repo, "a.txt"), "three\n");
     expect(stamp(repo, "fresh").status).toBe(1);
+  });
+
+  it("hashes the content of an edit that keeps the size and the timestamp", () => {
+    // A filesystem with coarse timestamps records the same stat for a
+    // same-size rewrite in the same second, so the hash must come from the
+    // file content and not from the stat data in the index.
+    const repo = repoWithCommit();
+    const past = new Date(Date.now() - 60_000);
+    git(repo, "config", "core.checkStat", "minimal");
+    utimesSync(join(repo, "a.txt"), past, past);
+    git(repo, "add", "a.txt");
+    // A coarse filesystem writes the index in the same tick as its entries,
+    // which keeps them racy: `git add` then hashes the file again.
+    utimesSync(gitPath(repo, "index"), past, past);
+
+    writeFileSync(join(repo, "a.txt"), "two\n");
+    utimesSync(join(repo, "a.txt"), past, past);
+    expect(stamp(repo, "run", "true").status).toBe(0);
+    // The content changed but the stat did not: the commit would not match.
+    expect(stamp(repo, "fresh").status).toBe(1);
+    git(repo, "add", "a.txt");
+    expect(stamp(repo, "fresh").status).toBe(0);
   });
 
   it("reports a stale tree when an untracked file appears", () => {
