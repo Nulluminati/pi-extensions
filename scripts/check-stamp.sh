@@ -34,7 +34,14 @@ case "$1" in
   run)
     shift
     before=$(worktree_tree 2>/dev/null)
-    "$@" || exit $?
+    # A hook exports GIT_DIR, GIT_INDEX_FILE and the other repository-local
+    # variables. The checked command must not inherit them: a test fixture
+    # that runs `git init` would re-initialize this repository and set
+    # core.bare = true on it.
+    (
+      unset $(git rev-parse --local-env-vars 2>/dev/null)
+      exec "$@"
+    ) || exit $?
     if [ -n "$before" ] && [ "$(worktree_tree 2>/dev/null)" = "$before" ]; then
       echo "$before" >"$(stamp_file)"
     fi

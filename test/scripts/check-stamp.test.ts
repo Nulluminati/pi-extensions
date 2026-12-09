@@ -9,7 +9,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 const SCRIPT = join(import.meta.dirname, "..", "..", "scripts", "check-stamp.sh");
@@ -19,8 +19,21 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
+/**
+ * The environment without the Git variables that a hook exports. Under the
+ * pre-commit hook they point at the outer repository, so fixture commands
+ * that inherit them write to it instead of the fixture.
+ */
+function cleanGitEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  delete env.GIT_INDEX_FILE;
+  delete env.GIT_DIR;
+  delete env.GIT_WORK_TREE;
+  return env;
+}
+
 function git(repo: string, ...args: string[]): void {
-  const result = spawnSync("git", args, { cwd: repo, encoding: "utf8" });
+  const result = spawnSync("git", args, { cwd: repo, encoding: "utf8", env: cleanGitEnv() });
   if (result.status !== 0) throw new Error(result.stderr);
 }
 
@@ -37,11 +50,7 @@ function repoWithCommit(): string {
 }
 
 function stamp(repo: string, ...args: string[]) {
-  const env = { ...process.env };
-  delete env.GIT_INDEX_FILE;
-  delete env.GIT_DIR;
-  delete env.GIT_WORK_TREE;
-  return spawnSync("sh", [SCRIPT, ...args], { cwd: repo, encoding: "utf8", env });
+  return spawnSync("sh", [SCRIPT, ...args], { cwd: repo, encoding: "utf8", env: cleanGitEnv() });
 }
 
 describe("check-stamp.sh", () => {
@@ -85,6 +94,37 @@ describe("check-stamp.sh", () => {
     stamp(repo, "run", "true");
     writeFileSync(join(repo, "b.txt"), "new\n");
     expect(stamp(repo, "fresh").status).toBe(1);
+  });
+
+  it("runs the command without the hook's Git location variables", () => {
+    // A commit in a linked worktree gives its hooks GIT_DIR and GIT_INDEX_FILE.
+    // A `git init` in the checked command must not re-initialize the outer
+    // repository, which would set core.bare = true on it.
+    const outer = repoWithCommit();
+    const worktree = mkdtempSync(join(tmpdir(), "check-stamp-wt-"));
+    dirs.push(worktree);
+    git(outer, "worktree", "add", "--quiet", worktree, "-b", "card");
+    const gitDir = join(outer, ".git", "worktrees", basename(worktree));
+    const scratch = mkdtempSync(join(tmpdir(), "check-stamp-init-"));
+    dirs.push(scratch);
+    const env = { ...cleanGitEnv(), GIT_DIR: gitDir, GIT_INDEX_FILE: join(gitDir, "index") };
+    const run = spawnSync(
+      "sh",
+      [SCRIPT, "run", "sh", "-c", `cd "${scratch}" && git init --quiet`],
+      {
+        cwd: worktree,
+        encoding: "utf8",
+        env,
+      },
+    );
+    expect(run.status, run.stderr).toBe(0);
+    const bare = spawnSync("git", ["config", "--get", "core.bare"], {
+      cwd: outer,
+      encoding: "utf8",
+      env: cleanGitEnv(),
+    });
+    expect(bare.stdout.trim()).toBe("false");
+    expect(spawnSync("sh", [SCRIPT, "fresh"], { cwd: worktree, env }).status).toBe(0);
   });
 
   it("runs the command outside a Git work tree and reports it stale", () => {
