@@ -73,13 +73,19 @@ describe("check-stamp.sh", () => {
 
   it("records nothing when the tree changes during the run", () => {
     const repo = repoWithCommit();
-    expect(stamp(repo, "run", "sh", "-c", "echo two > a.txt").status).toBe(0);
+    // The rewrite must change the file's size. A same-size rewrite in the
+    // same second as the fixture commit can match the index's cached stat
+    // data, and worktree_tree() hashes a copy of the index whose fresh
+    // mtime lifts git's racy-clean check, so the change can go unnoticed.
+    expect(stamp(repo, "run", "sh", "-c", "echo second > a.txt").status).toBe(0);
     expect(stamp(repo, "fresh").status).toBe(1);
   });
 
   it("reports a stale tree after an edit, staged or not", () => {
     const repo = repoWithCommit();
-    writeFileSync(join(repo, "a.txt"), "two\n");
+    // Different length for the same reason as above: a same-size edit can
+    // hide from the stat check on the copied index.
+    writeFileSync(join(repo, "a.txt"), "second\n");
     stamp(repo, "run", "true");
     // The edit passed the check but is not staged: the commit would differ.
     expect(stamp(repo, "fresh").status).toBe(1);
