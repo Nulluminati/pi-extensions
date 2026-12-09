@@ -18,15 +18,22 @@ export interface ExecOptions {
   timeoutMs: number;
   /** Maximum bytes captured from stdout and stderr (Node default: 1 MiB). */
   maxBuffer?: number;
+  /** Signal that cancels the command: the whole process group gets the same
+   *  SIGTERM-then-SIGKILL teardown as a timeout, and an already-aborted signal
+   *  ends the call without letting the command run to success. */
+  signal?: AbortSignal;
 }
 
 export interface ExecOutcome {
   ok: boolean;
   stdout: string;
   stderr: string;
-  /** Why the command failed: non-zero exit, timeout kill, buffer overflow,
-   *  or spawn error. Undefined on success. */
+  /** Why the command failed: non-zero exit, abort or timeout kill, buffer
+   *  overflow, or spawn error. Undefined on success. */
   error?: string;
+  /** The child's exit code. Undefined when the command had no exit of its
+   *  own: killed by a signal, or never spawned. */
+  code?: number;
   durationMs: number;
 }
 
@@ -47,14 +54,15 @@ const KILL_GRACE_MS = 1_000;
 /** Capture cap per stream when the caller sets none (matches Node's exec). */
 const DEFAULT_MAX_BUFFER = 1024 * 1024;
 
-/** Run one shell command with a timeout and a bounded capture buffer.
- *  The command runs under /bin/sh in its own process group. At the
- *  timeout the whole group gets SIGTERM, then SIGKILL after a short grace
- *  period, so descendants do not outlive the call. A command that outlives
- *  the timeout always fails, even when it later exits 0, and the call
- *  settles at most one grace period past the deadline even when a process
- *  outside the group keeps the output pipes open. Whatever the command
- *  produced before the kill or the buffer overflow is still returned. */
+/** Run one shell command with a timeout, an optional abort signal, and a
+ *  bounded capture buffer. The command runs under /bin/sh in its own process
+ *  group. At the timeout or the abort the whole group gets SIGTERM, then
+ *  SIGKILL after a short grace period, so descendants do not outlive the
+ *  call. A command that outlives the timeout or the abort always fails, even
+ *  when it later exits 0, and the call settles at most one grace period past
+ *  the deadline even when a process outside the group keeps the output pipes
+ *  open. Whatever the command produced before the kill or the buffer overflow
+ *  is still returned. */
 export function runExec(command: string, options: ExecOptions): Promise<ExecOutcome> {
   const started = Date.now();
   const maxBuffer = options.maxBuffer ?? DEFAULT_MAX_BUFFER;
@@ -62,15 +70,20 @@ export function runExec(command: string, options: ExecOptions): Promise<ExecOutc
   const ownGroup = process.platform !== "win32";
   return new Promise((resolve) => {
     let settled = false;
+    let aborted = false;
     let timedOut = false;
     let failure: string | undefined;
     let deadlineTimer: NodeJS.Timeout | undefined;
     let graceTimer: NodeJS.Timeout | undefined;
+    // Detaches the abort listener once the call settles; assigned after the
+    // spawn so the early settle paths can call it safely.
+    let detachAbort = (): void => {};
     const captured = { stdout: new Capture(maxBuffer), stderr: new Capture(maxBuffer) };
 
     const settle = (outcome: Omit<ExecOutcome, "stdout" | "stderr" | "durationMs">): void => {
       if (settled) return;
       settled = true;
+      detachAbort();
       clearTimeout(deadlineTimer);
       // The grace timer stays armed: the shell can exit on SIGTERM while a
       // descendant that ignores it keeps running, and only the group
@@ -120,6 +133,19 @@ export function runExec(command: string, options: ExecOptions): Promise<ExecOutc
       }, KILL_GRACE_MS);
     };
 
+    // Abort teardown matches the timeout teardown: the whole group dies, so
+    // a shell's grandchildren do not survive the caller's cancel.
+    const abortSignal = options.signal;
+    const onAbort = (): void => {
+      aborted = true;
+      terminate();
+    };
+    if (abortSignal) {
+      abortSignal.addEventListener("abort", onAbort, { once: true });
+      detachAbort = () => abortSignal.removeEventListener("abort", onAbort);
+      if (abortSignal.aborted) onAbort();
+    }
+
     for (const name of ["stdout", "stderr"] as const) {
       child[name]?.on("data", (chunk: Buffer) => {
         if (captured[name].push(chunk) || failure || timedOut) return;
@@ -134,18 +160,27 @@ export function runExec(command: string, options: ExecOptions): Promise<ExecOutc
       // The first cause wins: an overflow kill can finish after the deadline.
       if (failure) {
         settle({ ok: false, error: failure });
+      } else if (aborted) {
+        // Distinct from the timeout text: an aborted poll is not a slow one.
+        settle({ ok: false, error: `Command aborted: ${command}` });
       } else if (timedOut) {
         settle({ ok: false, error: `Command timed out after ${options.timeoutMs} ms: ${command}` });
       } else if (code === 0) {
-        settle({ ok: true });
+        settle({ ok: true, code });
       } else {
         const stderr = captured.stderr.text();
         const cause = sig ? ` (killed by ${sig})` : "";
-        settle({ ok: false, error: `Command failed${cause}: ${command}\n${stderr}`.trimEnd() });
+        settle({
+          ok: false,
+          error: `Command failed${cause}: ${command}\n${stderr}`.trimEnd(),
+          ...(code == null ? {} : { code }),
+        });
       }
     });
 
     deadlineTimer = setTimeout(() => {
+      // An abort already tore the group down; do not relabel it as a timeout.
+      if (aborted) return;
       timedOut = true;
       terminate();
     }, options.timeoutMs);

@@ -8,6 +8,7 @@
  * past it; each next poll is clamped to the remaining time.
  */
 
+import type { ExecOptions, ExecOutcome } from "../../../lib/exec.ts";
 import { appendBuffer, slugify } from "./format.ts";
 import { createJob, finalizeJob, type JobRegistry } from "./registry.ts";
 import type { Job, JobEvents, SatisfyOn } from "./types.ts";
@@ -33,22 +34,8 @@ export interface StartMonitorOptions {
   intervalSeconds?: number | undefined;
   timeoutSeconds?: number | undefined;
   label?: string | undefined;
-  exec: (
-    command: string,
-    args: string[],
-    options: { timeout?: number; cwd?: string; signal?: AbortSignal },
-  ) => Promise<{
-    stdout?: string;
-    stderr?: string;
-    code?: number | null;
-  }>;
+  exec: (command: string, options: ExecOptions) => Promise<ExecOutcome>;
   events: JobEvents;
-}
-
-interface ExecResult {
-  stdout?: string;
-  stderr?: string;
-  code?: number | null;
 }
 
 export function startMonitor(options: StartMonitorOptions): Job {
@@ -138,22 +125,23 @@ export function startMonitor(options: StartMonitorOptions): Job {
   const tick = async (): Promise<void> => {
     if (job.status !== "running" || job.polling) return;
     job.polling = true;
-    let result: ExecResult;
+    let result: ExecOutcome;
     try {
-      // Route through /bin/sh -c explicitly: exec uses spawn with shell:false,
-      // so anything with shell syntax (pipelines, redirects, &&) would fail.
-      result = (await options.exec("/bin/sh", ["-c", command], {
-        timeout: Math.max(5, intervalSeconds) * 1000,
+      // The exec seam shells the command itself and kills the whole process
+      // group on the timeout or the abort, so a shell's grandchildren cannot
+      // outlive the poll.
+      result = await options.exec(command, {
+        timeoutMs: Math.max(5, intervalSeconds) * 1000,
         cwd: options.cwd,
         ...(job.abortController ? { signal: job.abortController.signal } : {}),
-      })) as ExecResult;
+      });
     } catch (err) {
-      result = { stderr: (err as Error).message, code: null };
+      result = { ok: false, stdout: "", stderr: (err as Error).message, durationMs: 0 };
     }
     job.polling = false;
     // Keep the result even when the job went terminal mid-poll: the buffer
     // must show what the last poll produced and the exit code stays honest.
-    const out = `${result.stdout ?? ""}${result.stderr ?? ""}`;
+    const out = `${result.stdout}${result.stderr}`;
     appendBuffer(job, out);
     job.exitCode = result.code ?? undefined;
     if (job.status !== "running") return; // cancelled/timed out mid-poll; result kept above
@@ -166,8 +154,7 @@ export function startMonitor(options: StartMonitorOptions): Job {
     // "No such file or directory" when the command is a path that does not
     // exist yet, and that is a normal pending poll (waiting on a file that
     // appears later) which must keep polling until the deadline.
-    const commandMissing =
-      result.code === 127 && /(?:command )?not found/i.test(result.stderr ?? "");
+    const commandMissing = result.code === 127 && /(?:command )?not found/i.test(result.stderr);
     job.pollFailures = commandMissing ? (job.pollFailures ?? 0) + 1 : 0;
     if ((job.pollFailures ?? 0) >= MONITOR_POLL_FAIL_THRESHOLD) {
       clearTimers();
@@ -183,7 +170,7 @@ export function startMonitor(options: StartMonitorOptions): Job {
       return;
     }
 
-    if (evaluate(result.stdout ?? "", result.code)) {
+    if (evaluate(result.stdout, result.code)) {
       clearTimers();
       job.status = "satisfied";
       events.notify("info", `monitor #${job.id} "${label}" satisfied (${satisfyOn})`);

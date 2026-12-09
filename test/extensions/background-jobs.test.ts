@@ -12,6 +12,7 @@ import {
   SPOOL_MAX_FILES,
 } from "../../extensions/background-jobs/src/runner.ts";
 import type { Job } from "../../extensions/background-jobs/src/types.ts";
+import type { ExecOptions, ExecOutcome } from "../../lib/exec.ts";
 import { __resetWidgetStrip, STRIP_KEY_ABOVE } from "../../lib/widget-strip.ts";
 import { createMockCommandContext, type MockCommandContext } from "../mocks/context-mocks.ts";
 import { createMockPi, type MockPi } from "../mocks/pi-mocks.ts";
@@ -25,6 +26,16 @@ const spawnMock = vi.hoisted(() => vi.fn());
 vi.mock("node:child_process", async (importOriginal) => ({
   ...(await importOriginal<typeof import("node:child_process")>()),
   spawn: spawnMock,
+}));
+
+// The monitor poll seam. Monitor tests assert the call shape and feed canned
+// outcomes; the real-shell scheduling test installs its own minimal runner.
+const runExecMock = vi.hoisted(() =>
+  vi.fn<(command: string, options: ExecOptions) => Promise<ExecOutcome>>(),
+);
+vi.mock("../../lib/exec.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/exec.ts")>()),
+  runExec: runExecMock,
 }));
 
 const agentDirRef = vi.hoisted(() => ({ dir: "/tmp/background-jobs-unset" }));
@@ -634,29 +645,35 @@ describe("background-jobs-extension", () => {
       expect(contentText(result)).toContain("Invalid pattern");
     });
 
-    it("polls via /bin/sh and wakes when satisfied", async () => {
+    it("polls through the exec seam and wakes when satisfied", async () => {
       const mockPi = createMockPi();
       const mockCtx = createMockCommandContext();
       await backgroundJobsExtension(mockPi);
-      mockPi.exec.mockResolvedValue({
+      runExecMock.mockResolvedValue({
+        ok: true,
         stdout: "",
         stderr: "",
         code: 0,
-        killed: false,
-        truncated: false,
+        durationMs: 0,
       });
 
       const result = await startMonitor(mockPi, mockCtx, {
         command: "git merge --no-edit",
         satisfy_on: "exit_zero",
+        interval_seconds: 2,
       });
       await vi.advanceTimersByTimeAsync(0);
 
       expect(contentText(result)).toContain("Started monitor #1");
-      expect(mockPi.exec).toHaveBeenCalledWith(
-        "/bin/sh",
-        ["-c", "git merge --no-edit"],
-        expect.objectContaining({}),
+      expect(runExecMock).toHaveBeenCalledWith(
+        // The raw command: the seam shells it itself.
+        "git merge --no-edit",
+        expect.objectContaining({
+          // max(5, interval_seconds) seconds.
+          timeoutMs: 5_000,
+          cwd: mockCtx.cwd,
+          signal: expect.any(AbortSignal),
+        }),
       );
 
       const wakes = wakeTexts(mockPi);
@@ -672,20 +689,20 @@ describe("background-jobs-extension", () => {
       const mockPi = createMockPi();
       const mockCtx = createMockCommandContext();
       await backgroundJobsExtension(mockPi);
-      mockPi.exec
+      runExecMock
         .mockResolvedValueOnce({
+          ok: false,
           stdout: "pending\n",
           stderr: "",
           code: 1,
-          killed: false,
-          truncated: false,
+          durationMs: 0,
         })
         .mockResolvedValueOnce({
+          ok: true,
           stdout: "DONE\n",
           stderr: "",
           code: 0,
-          killed: false,
-          truncated: false,
+          durationMs: 0,
         });
 
       await startMonitor(mockPi, mockCtx, {
@@ -701,19 +718,19 @@ describe("background-jobs-extension", () => {
       const wakes = wakeTexts(mockPi);
       expect(wakes).toHaveLength(1);
       expect(wakes[0]).toContain("satisfied");
-      expect(mockPi.exec).toHaveBeenCalledTimes(2);
+      expect(runExecMock).toHaveBeenCalledTimes(2);
     });
 
     it("wakes with a timeout when the deadline passes unsatisfied", async () => {
       const mockPi = createMockPi();
       const mockCtx = createMockCommandContext();
       await backgroundJobsExtension(mockPi);
-      mockPi.exec.mockResolvedValue({
+      runExecMock.mockResolvedValue({
+        ok: false,
         stdout: "pending",
         stderr: "",
         code: 1,
-        killed: false,
-        truncated: false,
+        durationMs: 0,
       });
 
       await startMonitor(mockPi, mockCtx, {
@@ -737,12 +754,12 @@ describe("background-jobs-extension", () => {
       const mockPi = createMockPi();
       const mockCtx = createMockCommandContext();
       await backgroundJobsExtension(mockPi);
-      mockPi.exec.mockResolvedValue({
+      runExecMock.mockResolvedValue({
+        ok: false,
         stdout: "",
         stderr: "check: command not found",
         code: 127,
-        killed: false,
-        truncated: false,
+        durationMs: 0,
       });
 
       await startMonitor(mockPi, mockCtx, {
@@ -764,24 +781,24 @@ describe("background-jobs-extension", () => {
       const mockCtx = createMockCommandContext();
       await backgroundJobsExtension(mockPi);
       const pendingPoll = {
+        ok: false,
         stdout: "",
         stderr: "grep: /tmp/work/build.log: No such file or directory",
-        // bash exits 127 for a missing script path too; the stderr marker is
-        // what keeps this a pending poll instead of a broken one.
+        // bash exits 127 for a missing script path too; the stderr marker is,
+        // what keeps this a pending poll instead of a broken one.,
         code: 127,
-        killed: false,
-        truncated: false,
+        durationMs: 0,
       };
-      mockPi.exec
+      runExecMock
         .mockResolvedValueOnce(pendingPoll)
         .mockResolvedValueOnce(pendingPoll)
         .mockResolvedValueOnce(pendingPoll)
         .mockResolvedValue({
+          ok: true,
           stdout: "DONE\n",
           stderr: "",
           code: 0,
-          killed: false,
-          truncated: false,
+          durationMs: 0,
         });
 
       await startMonitor(mockPi, mockCtx, {
@@ -795,19 +812,19 @@ describe("background-jobs-extension", () => {
       const wakes = wakeTexts(mockPi);
       expect(wakes).toHaveLength(1);
       expect(wakes[0]).toContain("satisfied");
-      expect(mockPi.exec).toHaveBeenCalledTimes(4);
+      expect(runExecMock).toHaveBeenCalledTimes(4);
     });
 
     it("times out instead of aborting when every poll fails on a missing path", async () => {
       const mockPi = createMockPi();
       const mockCtx = createMockCommandContext();
       await backgroundJobsExtension(mockPi);
-      mockPi.exec.mockResolvedValue({
+      runExecMock.mockResolvedValue({
+        ok: false,
         stdout: "",
         stderr: "grep: /tmp/work/build.log: No such file or directory",
         code: 127,
-        killed: false,
-        truncated: false,
+        durationMs: 0,
       });
 
       await startMonitor(mockPi, mockCtx, {
@@ -828,12 +845,12 @@ describe("background-jobs-extension", () => {
       const mockPi = createMockPi();
       const mockCtx = createMockCommandContext();
       await backgroundJobsExtension(mockPi);
-      mockPi.exec.mockResolvedValue({
+      runExecMock.mockResolvedValue({
+        ok: false,
         stdout: "",
         stderr: "sh: line 1: check: command not found",
         code: 127,
-        killed: false,
-        truncated: false,
+        durationMs: 0,
       });
 
       await startMonitor(mockPi, mockCtx, {
@@ -860,12 +877,12 @@ describe("background-jobs-extension", () => {
       const mockPi = createMockPi();
       const mockCtx = createMockCommandContext();
       await backgroundJobsExtension(mockPi);
-      mockPi.exec.mockResolvedValue({
+      runExecMock.mockResolvedValue({
+        ok: false,
         stdout: "",
         stderr: "sh: build: command not found",
         code: 2,
-        killed: false,
-        truncated: false,
+        durationMs: 0,
       });
 
       await startMonitor(mockPi, mockCtx, {
@@ -887,20 +904,20 @@ describe("background-jobs-extension", () => {
       const mockCtx = createMockCommandContext();
       await backgroundJobsExtension(mockPi);
       const brokenPoll = {
+        ok: false,
         stdout: "",
         stderr: "sh: line 1: check: command not found",
         code: 127,
-        killed: false,
-        truncated: false,
+        durationMs: 0,
       };
       const pendingPoll = {
+        ok: false,
         stdout: "",
         stderr: "grep: /tmp/work/build.log: No such file or directory",
         code: 127,
-        killed: false,
-        truncated: false,
+        durationMs: 0,
       };
-      mockPi.exec
+      runExecMock
         .mockResolvedValueOnce(brokenPoll)
         .mockResolvedValueOnce(brokenPoll)
         .mockResolvedValueOnce(pendingPoll)
@@ -925,7 +942,7 @@ describe("background-jobs-extension", () => {
       // the deadline timer's expiry, and the deadline timer wins that race.
       // The counter reset still shows here: polls 4 and 5 never reach the
       // abort threshold, so the wake is a timeout, not an abort.
-      expect(mockPi.exec).toHaveBeenCalledTimes(5);
+      expect(runExecMock).toHaveBeenCalledTimes(5);
     });
 
     it("wakes at the deadline instead of one interval late", async () => {
@@ -934,12 +951,12 @@ describe("background-jobs-extension", () => {
       const mockPi = createMockPi();
       const mockCtx = createMockCommandContext();
       await backgroundJobsExtension(mockPi);
-      mockPi.exec.mockResolvedValue({
+      runExecMock.mockResolvedValue({
+        ok: true,
         stdout: "",
         stderr: "",
         code: 0,
-        killed: false,
-        truncated: false,
+        durationMs: 0,
       });
 
       await startMonitor(mockPi, mockCtx, {
@@ -957,7 +974,7 @@ describe("background-jobs-extension", () => {
       expect(wakes).toHaveLength(1);
       expect(wakes[0]).toContain("timed out after 1s");
       // Poll 2 runs 1ms inside the deadline; no poll may run at or past it.
-      expect(mockPi.exec).toHaveBeenCalledTimes(2);
+      expect(runExecMock).toHaveBeenCalledTimes(2);
       // The last completed poll's exit code survives onto the job.
       const jobsTool = getTool(mockPi, "jobs");
       const status = await jobsTool.execute(
@@ -974,22 +991,10 @@ describe("background-jobs-extension", () => {
       const mockPi = createMockPi();
       const mockCtx = createMockCommandContext();
       await backgroundJobsExtension(mockPi);
-      let releasePoll: (result: {
-        stdout: string;
-        stderr: string;
-        code: number;
-        killed: boolean;
-        truncated: boolean;
-      }) => void = () => {};
-      mockPi.exec.mockImplementation(
+      let releasePoll: (result: ExecOutcome) => void = () => {};
+      runExecMock.mockImplementation(
         () =>
-          new Promise<{
-            stdout: string;
-            stderr: string;
-            code: number;
-            killed: boolean;
-            truncated: boolean;
-          }>((resolve) => {
+          new Promise<ExecOutcome>((resolve) => {
             releasePoll = resolve;
           }),
       );
@@ -1002,7 +1007,7 @@ describe("background-jobs-extension", () => {
       });
 
       // The poll carries an abort signal wired to the job.
-      const execOpts = mockPi.exec.mock.calls[0]?.[2] as { signal?: AbortSignal } | undefined;
+      const execOpts = runExecMock.mock.calls[0]?.[1];
       expect(execOpts?.signal).toBeInstanceOf(AbortSignal);
 
       // The first poll never resolved before the deadline passed.
@@ -1018,7 +1023,7 @@ describe("background-jobs-extension", () => {
 
       // The late poll result must not produce a second wake, and its output
       // is kept in the job buffer.
-      releasePoll({ stdout: "DONE", stderr: "", code: 0, killed: false, truncated: false });
+      releasePoll({ ok: true, stdout: "DONE", stderr: "", code: 0, durationMs: 0 });
       await vi.advanceTimersByTimeAsync(0);
       expect(wakeTexts(mockPi)).toHaveLength(1);
       const jobsTool = getTool(mockPi, "jobs");
@@ -1036,12 +1041,12 @@ describe("background-jobs-extension", () => {
       const mockPi = createMockPi();
       const mockCtx = createMockCommandContext();
       await backgroundJobsExtension(mockPi);
-      mockPi.exec.mockResolvedValue({
+      runExecMock.mockResolvedValue({
+        ok: false,
         stdout: "",
         stderr: "",
         code: 1,
-        killed: false,
-        truncated: false,
+        durationMs: 0,
       });
 
       await startMonitor(mockPi, mockCtx, {
@@ -1062,7 +1067,7 @@ describe("background-jobs-extension", () => {
       );
 
       // Cancel aborts the poll signal even when no poll is in flight.
-      const execOpts = mockPi.exec.mock.calls[0]?.[2] as { signal?: AbortSignal } | undefined;
+      const execOpts = runExecMock.mock.calls[0]?.[1];
       expect(execOpts?.signal?.aborted).toBe(true);
       // The deadline timer must be gone before it would fire.
       expect(vi.getTimerCount()).toBe(0);
@@ -1074,12 +1079,12 @@ describe("background-jobs-extension", () => {
       const mockPi = createMockPi();
       const mockCtx = createMockCommandContext();
       await backgroundJobsExtension(mockPi);
-      mockPi.exec.mockResolvedValue({
+      runExecMock.mockResolvedValue({
+        ok: false,
         stdout: "",
         stderr: "",
         code: 1,
-        killed: false,
-        truncated: false,
+        durationMs: 0,
       });
 
       await startMonitor(mockPi, mockCtx, {
@@ -1119,12 +1124,12 @@ describe("background-jobs-extension", () => {
       const mockPi = createMockPi();
       const mockCtx = createMockCommandContext();
       await backgroundJobsExtension(mockPi);
-      mockPi.exec.mockResolvedValue({
+      runExecMock.mockResolvedValue({
+        ok: false,
         stdout: "",
         stderr: "",
         code: 1,
-        killed: false,
-        truncated: false,
+        durationMs: 0,
       });
 
       await startMonitor(mockPi, mockCtx, {
@@ -1153,31 +1158,33 @@ describe("background-jobs-extension", () => {
       await backgroundJobsExtension(mockPi);
       const root = await mkdtemp(join(tmpdir(), "background-jobs-real-sh-"));
       const file = join(root, "build.log");
-      // The real spawn needs an existing working directory; the mock default
+      // The real runner needs an existing working directory; the mock default
       // (/home/test) makes every poll fail with spawn ENOENT.
       mockCtx.cwd = root;
       const { spawn } =
         await vi.importActual<typeof import("node:child_process")>("node:child_process");
-      mockPi.exec.mockImplementation(
-        (command: string, args: string[], opts?: { cwd?: string }) =>
-          new Promise<{
-            stdout: string;
-            stderr: string;
-            code: number;
-            killed: boolean;
-            truncated: boolean;
-          }>((resolve) => {
-            const child = spawn(command, args, {
-              cwd: opts?.cwd,
+      // A minimal real runner behind the seam: this test is about real shell
+      // scheduling, and node:child_process is faked for the job tests.
+      runExecMock.mockImplementation(
+        (command, options) =>
+          new Promise<ExecOutcome>((resolve) => {
+            const child = spawn(command, {
+              cwd: options.cwd,
+              shell: true,
               stdio: ["ignore", "pipe", "pipe"],
             });
             let stdout = "";
             let stderr = "";
             child.stdout?.on("data", (chunk) => (stdout += chunk.toString()));
             child.stderr?.on("data", (chunk) => (stderr += chunk.toString()));
-            child.on("close", (code) =>
-              // The mock exec type narrows code to number; -1 marks a signal kill.
-              resolve({ stdout, stderr, code: code ?? -1, killed: false, truncated: false }),
+            child.on("close", (code, signal) =>
+              resolve({
+                ok: code === 0,
+                stdout,
+                stderr,
+                durationMs: 0,
+                ...(code == null ? { error: `killed by ${signal}` } : { code }),
+              }),
             );
           }),
       );
@@ -1839,12 +1846,12 @@ describe("background-jobs-extension", () => {
       const mockPi = createMockPi();
       const mockCtx = createMockCommandContext();
       await backgroundJobsExtension(mockPi);
-      mockPi.exec.mockResolvedValue({
+      runExecMock.mockResolvedValue({
+        ok: false,
         stdout: "pending",
         stderr: "",
         code: 1,
-        killed: false,
-        truncated: false,
+        durationMs: 0,
       });
       const monitorTool = getTool(mockPi, "monitor");
       await monitorTool.execute(
@@ -1965,7 +1972,7 @@ describe("background-jobs-extension", () => {
       expect(result.terminate).toBeUndefined();
       expect(contentText(result)).toContain("bash");
       expect(spawnMock).not.toHaveBeenCalled();
-      expect(mockPi.exec).not.toHaveBeenCalled();
+      expect(runExecMock).not.toHaveBeenCalled();
     });
   });
 

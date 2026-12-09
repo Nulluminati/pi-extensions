@@ -45,7 +45,7 @@ The model calls `monitor` with:
 
 | Parameter | Required | Meaning |
 |-----------|----------|---------|
-| `command` | yes | Shell command polled under `/bin/sh -c` on each tick |
+| `command` | yes | Shell command polled under `/bin/sh` on each tick |
 | `satisfy_on` | yes | `exit_zero`, `exit_nonzero`, `stdout_matches`, or `stdout_not_matches` |
 | `pattern` | for `stdout_*` | Regexp the polled output must (not) match |
 | `interval_seconds` | no | Poll interval in seconds; default 10 (values below 1 fall back to the default) |
@@ -64,6 +64,13 @@ The timeout is exact: a deadline timer starts with the monitor, and no poll
 starts after the deadline. At the deadline the extension aborts a running
 poll. It keeps that poll's output in the job buffer, and the wake says that a
 poll was still running.
+
+Each poll runs through `lib/exec.ts` (`runExec`), which starts the command in
+its own process group. The poll timeout or the monitor deadline sends SIGTERM
+to that group, then SIGKILL after 1 second. A shell's grandchildren, such as
+the `sleep` in `sleep 300; echo DONE`, die with the shell instead of running
+on as orphans. Each output stream is captured up to 1 MiB per poll; output
+past that cap is truncated and ends the poll.
 
 ### Manage jobs
 
@@ -162,7 +169,7 @@ removed when no jobs are active, and re-registered on `session_start`.
 | API | Purpose |
 |-----|---------|
 | `pi.registerTool()` | Registers `background`, `monitor`, and `jobs` |
-| `pi.exec()` | Runs each monitor poll under `/bin/sh -c` |
+| `lib/exec.ts` (`runExec`) | Runs each monitor poll under `/bin/sh` in its own process group, and kills the whole group on the poll timeout or the monitor deadline |
 | `pi.registerCommand("jobs")` | The `/jobs` panel command |
 | `pi.on("session_start")` | Resets the registry, prunes the spool, and deactivates wake tools in print and json modes |
 | `pi.getActiveTools()` / `pi.setActiveTools()` | Removes `background` and `monitor` in print and json modes |

@@ -34,6 +34,7 @@ import type {
   ExtensionContext,
   ExtensionUIContext,
 } from "@earendil-works/pi-coding-agent";
+import { runExec } from "../../lib/exec.ts";
 import { agentStateDir } from "../../lib/paths.ts";
 import { formatStatusLine } from "../../lib/ui-format.ts";
 import { setStripWidget, WIDGET_PRIORITY_JOBS } from "../../lib/widget-strip.ts";
@@ -362,7 +363,7 @@ export default async function backgroundJobsExtension(pi: ExtensionAPI) {
         intervalSeconds: params.interval_seconds ? Number(params.interval_seconds) : undefined,
         timeoutSeconds: rawTimeoutSeconds,
         label: params.label ? String(params.label) : undefined,
-        exec: (cmd, args, opts) => pi.exec(cmd, args, opts),
+        exec: (command, execOptions) => runExec(command, execOptions),
         events,
       });
 

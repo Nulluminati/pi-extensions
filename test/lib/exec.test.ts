@@ -58,6 +58,21 @@ async function waitUntil(check: () => boolean, timeoutMs: number): Promise<boole
   return check();
 }
 
+/** Wait for a command to write its descendant pid to `path`. */
+async function waitForPidFile(path: string): Promise<number> {
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
+    try {
+      const pid = Number((await readFile(path, "utf8")).trim());
+      if (Number.isInteger(pid) && pid > 0) return pid;
+    } catch {
+      // The file appears after the shell forks the descendant.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error(`no pid written to ${path}`);
+}
+
 describe("runExec", () => {
   it("captures stdout and stderr from a successful command", async () => {
     const out = await runExec("printf stdout-text; printf stderr-text >&2", {
@@ -160,6 +175,88 @@ describe("runExec", () => {
       expect(out.error).toContain("timed out after 300 ms");
       const descendantPid = Number((await readFile(pidFile, "utf8")).trim());
       expect(Number.isInteger(descendantPid) && descendantPid > 0).toBe(true);
+      const gone = await waitUntil(() => !isAlive(descendantPid), 3_000);
+      expect(gone).toBe(true);
+    },
+  );
+
+  it("reports the exit code on a normal exit and none on a signal kill", async () => {
+    const success = await runExec("exit 0", { cwd: process.cwd(), timeoutMs: 10_000 });
+    expect(success.ok).toBe(true);
+    expect(success.code).toBe(0);
+
+    const failed = await runExec("exit 7", { cwd: process.cwd(), timeoutMs: 10_000 });
+    expect(failed.ok).toBe(false);
+    expect(failed.code).toBe(7);
+
+    // A killed command exits by signal, so it has no exit code to report.
+    const killed = await runExec("sleep 30", { cwd: process.cwd(), timeoutMs: 200 });
+    expect(killed.ok).toBe(false);
+    expect(killed.code).toBeUndefined();
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "kills a sleep grandchild of the shell when the signal aborts",
+    async () => {
+      const dir = await tempDir("exec-abort-");
+      const pidFile = join(dir, "sleep.pid");
+      const controller = new AbortController();
+      const pending = runExec(`sleep 30 & echo $! > "${pidFile}"; wait`, {
+        cwd: dir,
+        timeoutMs: 30_000,
+        signal: controller.signal,
+      });
+
+      const descendantPid = await waitForPidFile(pidFile);
+      expect(isAlive(descendantPid)).toBe(true);
+      controller.abort();
+
+      const out = await pending;
+      expect(out.ok).toBe(false);
+      expect(out.error).toContain("aborted");
+      // The kill fires at the abort, not at the child's natural end.
+      expect(out.durationMs).toBeLessThan(5_000);
+      const gone = await waitUntil(() => !isAlive(descendantPid), 2_000);
+      expect(gone).toBe(true);
+    },
+  );
+
+  it("fails immediately when the signal is already aborted", async () => {
+    const dir = await tempDir("exec-preaborted-");
+    const marker = join(dir, "done");
+    const controller = new AbortController();
+    controller.abort();
+
+    const out = await runExec(`sleep 3; touch "${marker}"`, {
+      cwd: dir,
+      timeoutMs: 30_000,
+      signal: controller.signal,
+    });
+
+    expect(out.ok).toBe(false);
+    expect(out.error).toContain("aborted");
+    // A run to completion would take the 3 s sleep and exit 0.
+    expect(out.durationMs).toBeLessThan(3_000);
+    await expect(readFile(marker, "utf8")).rejects.toThrow();
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "kills a SIGTERM-ignoring descendant after the shell exits on abort",
+    async () => {
+      const dir = await tempDir("exec-abort-descendant-");
+      const pidFile = join(dir, "descendant.pid");
+      const controller = new AbortController();
+      const pending = runExec(
+        `( trap "" TERM; sleep 60 & echo $! > "${pidFile}"; wait ) >/dev/null 2>&1 & sleep 30`,
+        { cwd: dir, timeoutMs: 30_000, signal: controller.signal },
+      );
+
+      const descendantPid = await waitForPidFile(pidFile);
+      controller.abort();
+
+      const out = await pending;
+      expect(out.ok).toBe(false);
+      expect(out.error).toContain("aborted");
       const gone = await waitUntil(() => !isAlive(descendantPid), 3_000);
       expect(gone).toBe(true);
     },
