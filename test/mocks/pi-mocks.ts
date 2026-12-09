@@ -44,6 +44,7 @@ export function createMockPi(): MockPi {
     sendMessage: vi.fn(),
     sendUserMessage: vi.fn(),
     appendEntry: vi.fn(),
+    appendUsage: vi.fn(),
     setSessionName: vi.fn(),
     getSessionName: vi.fn(() => undefined),
     exec: vi.fn(),
