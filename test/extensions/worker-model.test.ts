@@ -260,6 +260,55 @@ describe("worker-model-extension", () => {
     expect(JSON.parse(readFileSync(path, "utf8"))).toEqual(saved);
   });
 
+  it("accepts a virtual model that resolves auth without an API key", async () => {
+    const path = configPath();
+    vi.stubEnv("PI_WORKER_MODEL_CONFIG", path);
+    vi.stubEnv("PI_WORKER_MODEL", "");
+    const pi = createMockPi();
+    const ctx = createMockCommandContext();
+    ctx.modelRegistry.find = findInList([
+      createMockModel({ provider: "virtual-models", id: "worker-auto-v1", api: "pi-virtual" }),
+    ]);
+    // A virtual model's auth resolves as { auth: {}, source: "virtual" }.
+    ctx.modelRegistry.getApiKeyAndHeaders = vi.fn(() => Promise.resolve({ ok: true }));
+    await workerModelExtension(pi);
+
+    await getCommandHandler(pi, "worker-model")("virtual-models/worker-auto-v1", ctx);
+
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({
+      provider: "virtual-models",
+      model: "worker-auto-v1",
+      thinkingLevel: "high",
+    });
+    expect(ctx.ui.notify).toHaveBeenCalledWith(
+      "Global worker model set to virtual-models/worker-auto-v1 (high).",
+      "info",
+    );
+  });
+
+  it("rejects a virtual model whose auth fails", async () => {
+    const path = configPath();
+    vi.stubEnv("PI_WORKER_MODEL_CONFIG", path);
+    vi.stubEnv("PI_WORKER_MODEL", "");
+    const pi = createMockPi();
+    const ctx = createMockCommandContext();
+    ctx.modelRegistry.find = findInList([
+      createMockModel({ provider: "virtual-models", id: "worker-auto-v1", api: "pi-virtual" }),
+    ]);
+    ctx.modelRegistry.getApiKeyAndHeaders = vi.fn(() =>
+      Promise.resolve({ ok: false, error: "Virtual model auth failed" }),
+    );
+    await workerModelExtension(pi);
+
+    await getCommandHandler(pi, "worker-model")("virtual-models/worker-auto-v1", ctx);
+
+    expect(ctx.ui.notify).toHaveBeenCalledWith(
+      "No credentials for global worker model virtual-models/worker-auto-v1. Configure its provider first.",
+      "error",
+    );
+    expect(() => readFileSync(path)).toThrow();
+  });
+
   it("rejects an unknown model when only the thinking level changes", async () => {
     const path = configPath();
     vi.stubEnv("PI_WORKER_MODEL_CONFIG", path);

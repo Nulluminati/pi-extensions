@@ -26,6 +26,9 @@ export const WORKER_MODEL_THINKING_ENV_VAR = "PI_WORKER_MODEL_THINKING";
 export const WORKER_MODEL_CONFIG_ENV_VAR = "PI_WORKER_MODEL_CONFIG";
 export const DEFAULT_WORKER_THINKING_LEVEL: ThinkingLevel = "high";
 
+/** API id pi assigns to a model registered with `registerVirtualModel`. */
+const VIRTUAL_MODEL_API = "pi-virtual";
+
 // --- Types ---
 
 export interface WorkerModelConfig {
@@ -182,8 +185,12 @@ export async function assertWorkerModelUsable(
     throw new Error(`Global worker model ${label} does not accept text. ${replaceAdvice}`);
   }
 
+  // A virtual model routes to physical models at request time, and pi resolves its auth as
+  // `{ auth: {}, source: "virtual" }`, so it has no API key of its own. The router skips the
+  // providers that have none.
+  const virtual = model.api === VIRTUAL_MODEL_API;
   const authResult = await ctx.modelRegistry.getApiKeyAndHeaders(model);
-  if (!authResult?.ok || !authResult.apiKey) {
+  if (!authResult?.ok || (!virtual && !authResult.apiKey)) {
     throw new Error(
       `No credentials for global worker model ${label}. Configure its provider first.`,
     );

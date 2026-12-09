@@ -13,7 +13,7 @@ Selects one global model for delegated worker sessions (`workers` extension). Th
 
 The workers extension resolves every spawn_worker call through `lib/worker-model.ts`. The config file supplies the selection and the environment variables override it; individual spawn_worker calls cannot override either source. Worker thinking defaults to `high` when an older config has no level.
 
-`/worker-model` resolves the model before it saves. A model that is not in the registry, does not accept text, or has no credentials is rejected with an error. The previous config stays in place.
+`/worker-model` resolves the model before it saves. A model that is not in the registry, does not accept text, or has no credentials is rejected with an error. A virtual model passes that check without credentials, because its router skips providers that have none. The previous config stays in place.
 
 `PI_WORKER_MODEL` replaces only the provider and model. The saved `thinkingLevel` stays in force. `PI_WORKER_MODEL_THINKING` sets the thinking level on its own, with or without `PI_WORKER_MODEL`. When both variables are set, the config file is not read.
 
