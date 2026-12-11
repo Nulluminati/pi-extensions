@@ -436,4 +436,21 @@ export const STATIC_CLASSIFIER_MODELS: ProviderClassifierModelConfig[] = [
     cost: { input: 0.18, output: 0, cacheRead: 0.018, cacheWrite: 0 },
     contextWindow: 32753,
   },
+
+  // bison-1 — Base Labs' 31B decision model: the same decision task and price
+  // as mammoth-1, with the same zero output billing. The catalog allows 64K
+  // tokens per question and 128K per request, so it gets its own context
+  // budget: contextWindow is the per-question limit (the catalog's
+  // max_context_length), not mammoth-1's 32K. The catalog also advertises
+  // image input, but this extension's System One path sends text state only
+  // (src/systemone.ts rejects images), so the entry lists text input.
+  {
+    type: "classifier",
+    id: "bison-1",
+    name: "bison-1",
+    api: "typesafe-system-one",
+    input: ["text"],
+    cost: { input: 0.18, output: 0, cacheRead: 0.018, cacheWrite: 0 },
+    contextWindow: 65521,
+  },
 ];

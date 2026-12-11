@@ -48,10 +48,10 @@ function decisionResponse(): Response {
 }
 
 describe("neuralwatt decision models in a real Pi session", () => {
-  it("registers mammoth-1 as a classifier model and classifies through /v1/systemone", async () => {
+  it("registers the decision models as classifiers and classifies through /v1/systemone", async () => {
     async function respond(url: string | URL | Request, _init?: RequestInit): Promise<Response> {
       const href = String(url);
-      if (href.endsWith("/models")) return catalogResponse(["mammoth-1", "nw-decision"]);
+      if (href.endsWith("/models")) return catalogResponse(["bison-1", "mammoth-1", "nw-decision"]);
       if (href.endsWith("/systemone")) return decisionResponse();
       throw new Error(`unexpected fetch: ${href}`);
     }
@@ -99,7 +99,8 @@ describe("neuralwatt decision models in a real Pi session", () => {
       extensions: [probe],
     });
 
-    expect(classifierIds.sort()).toEqual(["mammoth-1", "nw-decision"]);
+    expect(classifierIds.sort()).toEqual(["bison-1", "mammoth-1", "nw-decision"]);
+    expect(chatIds).not.toContain("bison-1");
     expect(chatIds).not.toContain("mammoth-1");
     expect(chatIds).not.toContain("nw-decision");
 

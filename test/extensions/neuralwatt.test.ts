@@ -58,7 +58,7 @@ const EXPECTED_MODEL_IDS = [
 
 // Decision-model ids the live catalog publishes. They register as classifier
 // models (POST /v1/systemone) and never appear in /model.
-const EXPECTED_CLASSIFIER_MODEL_IDS = ["mammoth-1", "nw-decision"];
+const EXPECTED_CLASSIFIER_MODEL_IDS = ["bison-1", "mammoth-1", "nw-decision"];
 
 describe("neuralwatt-extension", () => {
   let debugSpy: MockInstance<typeof console.debug>;
@@ -106,7 +106,7 @@ describe("neuralwatt-extension", () => {
     expect(ids).toEqual([...EXPECTED_CLASSIFIER_MODEL_IDS].sort());
   });
 
-  it("configures mammoth-1 and nw-decision from live metadata as classifiers", () => {
+  it("configures the decision models from live metadata as classifiers", () => {
     const byId = Object.fromEntries(STATIC_CLASSIFIER_MODELS.map((model) => [model.id, model]));
 
     // mammoth-1 is a decision model: the catalog marks task:decision, reports
@@ -121,6 +121,18 @@ describe("neuralwatt-extension", () => {
       input: ["text"],
       cost: { input: 0.18, output: 0, cacheRead: 0.018, cacheWrite: 0 },
       contextWindow: 32753,
+    });
+    // bison-1 is Base Labs' 31B decision model: the same decision task and
+    // pricing as mammoth-1, with 64K tokens per question instead of 32K, so it
+    // gets its own context budget.
+    expect(byId["bison-1"]).toEqual({
+      type: "classifier",
+      id: "bison-1",
+      name: "bison-1",
+      api: "typesafe-system-one",
+      input: ["text"],
+      cost: { input: 0.18, output: 0, cacheRead: 0.018, cacheWrite: 0 },
+      contextWindow: 65521,
     });
     // nw-decision is the decision tracking alias for the same model: identical
     // huggingface_id, capabilities, limits, and price.
@@ -172,6 +184,7 @@ describe("neuralwatt-extension", () => {
     expect(introduction).toContain("Kimi K3.1 Pro");
     expect(introduction).toContain("MiMo-V2.6-Pro");
     expect(introduction).toContain("mammoth-1");
+    expect(introduction).toContain("bison-1");
     expect(catalog).toContain("| kimi-k3.1-pro | 1M | yes | yes | $2.00 / $10.00 |");
     expect(catalog).toContain("| nw-large | 1M | yes | yes | $2.00 / $10.00 |");
     expect(catalog).toContain("| deepseek-v4.1-flash | 1M | yes | yes | $0.15 / $0.60 |");
@@ -179,6 +192,7 @@ describe("neuralwatt-extension", () => {
     expect(catalog).toContain("| mimo-v2.6-pro | 1M | yes | yes | $0.435 / $0.87 |");
     expect(decisions).toContain("| mammoth-1 | 32K | no | — | $0.18 / $0.00 |");
     expect(decisions).toContain("| nw-decision | 32K | no | — | $0.18 / $0.00 |");
+    expect(decisions).toContain("| bison-1 | 64K | no | — | $0.18 / $0.00 |");
     expect(decisions).toContain("/v1/systemone");
     expect(thinking).toContain("| kimi-k3.1-pro | none | minimal | low | medium | high | max |");
     expect(thinking).toContain(

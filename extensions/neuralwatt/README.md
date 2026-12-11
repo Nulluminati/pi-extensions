@@ -4,7 +4,7 @@ Registers [Neuralwatt](https://neuralwatt.com) as a Pi model provider using thei
 
 ## What It Does
 
-Registers the `neuralwatt` provider so you can use Neuralwatt's hosted open-source models (DeepSeek V4.1 Flash, DeepSeek V4.1 Flash (Speed), Gemma 4, GLM-5.3, Kimi K3.1 Pro, MiMo-V2.6-Pro, Qwen3.6/3.8, and the nw-large/nw-flash/nw-small tracking aliases) in Pi. It also registers Neuralwatt's decision models (mammoth-1 and the nw-decision alias) as Pi classifier models. It:
+Registers the `neuralwatt` provider so you can use Neuralwatt's hosted open-source models (DeepSeek V4.1 Flash, DeepSeek V4.1 Flash (Speed), Gemma 4, GLM-5.3, Kimi K3.1 Pro, MiMo-V2.6-Pro, Qwen3.6/3.8, and the nw-large/nw-flash/nw-small tracking aliases) in Pi. It also registers Neuralwatt's decision models (mammoth-1, bison-1, and the nw-decision alias) as Pi classifier models. It:
 
 1. Registers the provider at load time with a hardcoded catalog of public models, so Pi starts even when the API is unreachable or no key is configured.
 2. On `session_start`, fetches the public `/v1/models` view and warns when Neuralwatt publishes models the static list lacks.
@@ -78,8 +78,9 @@ Pi resolves `@earendil-works/pi-ai` imports in an extension to a fixed set of vi
 |-------|---------|-----------|--------|--------------------|
 | mammoth-1 | 32K | no | — | $0.18 / $0.00 |
 | nw-decision | 32K | no | — | $0.18 / $0.00 |
+| bison-1 | 64K | no | — | $0.18 / $0.00 |
 
-Both entries bill no output tokens, because the model emits no generated tokens; cached input costs $0.018 per million. The catalog allows 32K tokens per question and 64K per request, so the registered context window is the per-question limit. `nw-decision` is a tracking alias for the decision tier: the catalog reports the same huggingface id (`baselabs/mammoth-1`), capabilities, limits, and price.
+No decision entry bills output tokens, because the models emit no generated tokens; cached input costs $0.018 per million. The registered context window is the catalog's per-question limit: mammoth-1 and nw-decision allow 32K tokens per question and 64K per request, while bison-1 (Base Labs' 31B model) allows 64K per question and 128K per request. The catalog advertises image input for bison-1, but the System One path here sends text state only, so the entry lists text input. `nw-decision` is a tracking alias for the decision tier: the catalog reports the same huggingface id (`baselabs/mammoth-1`), capabilities, limits, and price.
 
 ### Startup staleness check
 
