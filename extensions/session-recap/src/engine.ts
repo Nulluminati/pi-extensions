@@ -106,7 +106,7 @@ export async function generateAndShow(
   state.activeReason = opts.reason;
 
   try {
-    const recap = await generateRecap(transcript, ctx, controller.signal);
+    const recap = await generateRecap(transcript, ctx, controller.signal, pi);
     if (!recap || controller.signal.aborted) {
       if (!recap && !controller.signal.aborted && opts.reason === "manual" && ctx.hasUI) {
         ctx.ui.notify("Recap generation returned no output.", "warning");

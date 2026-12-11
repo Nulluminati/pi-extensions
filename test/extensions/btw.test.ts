@@ -614,6 +614,46 @@ describe("btw-extension", () => {
       expect(rendered).toContain("Found it.");
     });
 
+    it("records each side-agent request's usage in the session", async () => {
+      vi.mocked(stream)
+        .mockReturnValueOnce(
+          makeEventStream([
+            {
+              type: "toolcall_end",
+              contentIndex: 0,
+              toolCall: { type: "toolCall", id: "tc1", name: "read", arguments: { path: "a.ts" } },
+              partial: { content: [] },
+            },
+            {
+              type: "done",
+              reason: "toolUse",
+              message: assistantMessage(
+                [{ type: "toolCall", id: "tc1", name: "read", arguments: { path: "a.ts" } }],
+                "toolUse",
+              ),
+            },
+            // biome-ignore lint/suspicious/noExplicitAny: test mock
+          ]) as any,
+        )
+        // biome-ignore lint/suspicious/noExplicitAny: test mock
+        .mockReturnValueOnce(makeEventStream(textDoneEvents("Found it.")) as any);
+      setupTools();
+      // biome-ignore lint/suspicious/noExplicitAny: test mock
+      const mockPi = createMockPi() as any;
+      const { mockCtx } = setupContext();
+      await registerAll(mockPi);
+      await getCommandHandler(mockPi, "btw")("what is in a.ts?", mockCtx);
+      await flush();
+
+      expect(mockPi.appendUsage).toHaveBeenCalledTimes(2);
+      expect(mockPi.appendUsage).toHaveBeenCalledWith({
+        kind: "btw",
+        provider: "test-provider",
+        model: "test-model",
+        usage: expect.objectContaining({ input: 10, output: 20, totalTokens: 30 }),
+      });
+    });
+
     it("persist each exchange as hidden session state", async () => {
       // biome-ignore lint/suspicious/noExplicitAny: test mock
       vi.mocked(stream).mockReturnValue(makeEventStream(textDoneEvents("answer")) as any);
@@ -837,6 +877,28 @@ describe("btw-extension", () => {
       const [content] =
         mockPi.sendUserMessage.mock.calls[mockPi.sendUserMessage.mock.calls.length - 1];
       expect(content).toContain("Decision: use option A");
+    });
+
+    it("/btw:summarize records the summary request's usage in the session", async () => {
+      vi.mocked(completeSimple).mockResolvedValue(
+        // biome-ignore lint/suspicious/noExplicitAny: test mock
+        assistantMessage([{ type: "text", text: "- Decision: use option A" }], "stop") as any,
+      );
+      // biome-ignore lint/suspicious/noExplicitAny: test mock
+      const mockPi = createMockPi() as any;
+      const { mockCtx } = setupContext();
+      await registerAll(mockPi);
+      await getCommandHandler(mockPi, "btw")("should we use A or B?", mockCtx);
+      await flush();
+      mockPi.appendUsage.mockClear();
+
+      await getCommandHandler(mockPi, "btw:summarize")("", mockCtx);
+      await flush();
+
+      expect(mockPi.appendUsage).toHaveBeenCalledOnce();
+      expect(mockPi.appendUsage).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: "btw_summary", model: "test-model" }),
+      );
     });
 
     it("/btw:summarize steers the summary prompt with the user instructions", async () => {

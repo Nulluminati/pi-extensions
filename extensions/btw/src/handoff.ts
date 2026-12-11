@@ -2,6 +2,7 @@ import type { TextContent } from "@earendil-works/pi-ai";
 import { completeSimple } from "@earendil-works/pi-ai/compat";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { resolveSmallModel } from "../../../lib/small-model.ts";
+import { recordModelUsage } from "../../../lib/usage-record.ts";
 import { SUMMARIZE_GUIDANCE } from "./constants.ts";
 import type { BtwLiveState, BtwThreadState } from "./types.ts";
 
@@ -50,7 +51,7 @@ export function buildHandoffContent(
 }
 
 export async function runSummarize(
-  _pi: ExtensionAPI,
+  pi: ExtensionAPI,
   ctx: ExtensionContext,
   state: BtwLiveState,
   instructions: string,
@@ -84,6 +85,12 @@ export async function runSummarize(
         ...(signal ? { signal } : {}),
       },
     );
+    recordModelUsage(pi, {
+      kind: "btw_summary",
+      provider: response.provider,
+      model: response.model,
+      usage: response.usage,
+    });
     const text = response.content
       .filter((c): c is { type: "text"; text: string } => c.type === "text")
       .map((c) => c.text)

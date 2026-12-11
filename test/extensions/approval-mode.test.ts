@@ -1625,6 +1625,79 @@ describe("approval-mode second-opinion gate", () => {
   });
 });
 
+describe("approval-mode usage records", () => {
+  const usage = {
+    input: 120,
+    output: 3,
+    cacheRead: 0,
+    cacheWrite: 0,
+    totalTokens: 123,
+    cost: { input: 0.0001, output: 0.00001, cacheRead: 0, cacheWrite: 0, total: 0.00011 },
+  };
+  const bash = (command: string) => ({ toolName: "bash", input: { command } });
+
+  /** A classify mock that reports usage, with gray-zone scores when `gray` is set. */
+  function classifyWithUsage(gray = false): ClassifyMock {
+    const classify = allowing(gray ? { harm: 0.02, secrets: 0.5 } : undefined);
+    const base = classify.getMockImplementation();
+    classify.mockImplementation(async (...args) => ({
+      ...(await (base?.(...args) ?? Promise.reject(new Error("no implementation")))),
+      usage,
+    }));
+    return classify;
+  }
+
+  /** Small-model answers that report usage, one per request. */
+  function reviewerWithUsage(ctx: ReturnType<typeof createMockCommandContext>, texts: string[]) {
+    const { streamSimple } = reviewerContext([], {}, ctx);
+    const queue = [...texts];
+    streamSimple.mockImplementation(() =>
+      fixtureAs({
+        result: async () => ({
+          content: [{ type: "text", text: queue.shift() ?? "" }],
+          stopReason: "stop",
+          provider: "test-provider",
+          model: "test-model",
+          usage,
+        }),
+      }),
+    );
+    return streamSimple;
+  }
+
+  it("records the Jev request's usage in the session", async () => {
+    const { pi, handler, ctx } = await setup({ classify: classifyWithUsage() });
+    expect(await handler(bash("npm test"), ctx)).toBeUndefined();
+    expect(pi.appendUsage).toHaveBeenCalledOnce();
+    expect(pi.appendUsage).toHaveBeenCalledWith({
+      kind: "approval_jev",
+      provider: "typesafe",
+      model: "jev-latest",
+      usage,
+    });
+  });
+
+  it("records each second-opinion attempt's usage in the session", async () => {
+    const { pi, handler, ctx } = await setup({ classify: classifyWithUsage(true) });
+    reviewerWithUsage(ctx, ["SAFE", '{"verdict":"safe","reason":"Lists names"}']);
+    expect(await handler(bash("env | grep '^PI_' | sort"), ctx)).toBeUndefined();
+    const records = pi.appendUsage.mock.calls.map(([record]) => record);
+    expect(records).toEqual([
+      expect.objectContaining({ kind: "approval_jev" }),
+      { kind: "approval_second_opinion", provider: "test-provider", model: "test-model", usage },
+      { kind: "approval_second_opinion", provider: "test-provider", model: "test-model", usage },
+    ]);
+  });
+
+  it("judges without a usage sink outside a session", async () => {
+    const { registry } = registryAnswering({ harm: 0.03, secrets: 0.02 });
+    expect(
+      (await judgeCommand({ command: "npm test", cwd: "/workspace", modelRegistry: registry }))
+        .decision,
+    ).toBe("allow");
+  });
+});
+
 describe("approval-mode Herdr blocked events", () => {
   it("reports only the active TUI approval, not requests still queued", async () => {
     const { pi, ctx } = await setup();

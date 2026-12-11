@@ -405,6 +405,26 @@ describe("Jev-primary worker model routing", () => {
     );
   });
 
+  it("records the routing classifier's usage in the session", async () => {
+    const { ctx, pi, router } = await boot();
+    enableJev(ctx);
+    await router.route(request(), ctx);
+    expect(pi.appendUsage).toHaveBeenCalledOnce();
+    expect(pi.appendUsage).toHaveBeenCalledWith({
+      kind: "virtual_models_routing",
+      provider: "typesafe",
+      model: "jev-latest",
+      usage: classification().usage,
+    });
+  });
+
+  it("records no usage when routing needs no classifier", async () => {
+    const { ctx, pi, router } = await boot();
+    await router.route(request(), ctx);
+    expect(ctx.modelRegistry.classify).not.toHaveBeenCalled();
+    expect(pi.appendUsage).not.toHaveBeenCalled();
+  });
+
   it("uses Jev to select a replacement only from eligible physical models", async () => {
     const { ctx, router, recover } = await boot([
       assignment,

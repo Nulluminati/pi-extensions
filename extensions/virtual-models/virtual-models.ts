@@ -1,12 +1,14 @@
 /** Opt-in virtual-model routers. Never changes saved selections. */
 import { appendFile } from "node:fs/promises";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { recordModelUsage } from "../../lib/usage-record.ts";
 import { extractProviderUsage, installClassifierMeasurement } from "./src/measurement.ts";
 import {
   createFamilyRouter,
   createWorkerRouter,
   recoverVirtualModelRequest,
 } from "./src/router.ts";
+import type { RouteRecord } from "./src/types.ts";
 import { FAMILY_FALLBACKS } from "./src/worker-catalog.ts";
 import { WORKER_POLICY_VERSION } from "./src/worker-policy.ts";
 
@@ -51,6 +53,20 @@ export default async function (pi: ExtensionAPI) {
     await writeTrace(type, decision);
     return decision.routeId;
   }
+  // The routing classifier runs outside the session's messages, so its usage
+  // is recorded as a usage entry beside the route record.
+  async function recordRoute(entry: RouteRecord) {
+    const classifier = entry.classifier;
+    if (classifier) {
+      recordModelUsage(pi, {
+        kind: "virtual_models_routing",
+        provider: classifier.provider,
+        model: classifier.model,
+        usage: classifier.usage,
+      });
+    }
+    await record("route", entry);
+  }
   pi.on("provider_stream_event", async (event) => {
     if (!trace) return;
     const usage = extractProviderUsage(event.data);
@@ -89,9 +105,7 @@ export default async function (pi: ExtensionAPI) {
       contextWindow: 500000,
       maxTokens: 128000,
       input: ["text"],
-      route: createFamilyRouter(policy.family, role, async (entry) => {
-        await record("route", entry);
-      }),
+      route: createFamilyRouter(policy.family, role, recordRoute),
     });
   }
   pi.on("agent_before_settle", (event, ctx) => recoverVirtualModelRequest(event, ctx, role));
@@ -103,8 +117,6 @@ export default async function (pi: ExtensionAPI) {
     contextWindow: 500000,
     maxTokens: 128000,
     input: ["text"],
-    route: createWorkerRouter(role, async (entry) => {
-      await record("route", entry);
-    }),
+    route: createWorkerRouter(role, recordRoute),
   });
 }

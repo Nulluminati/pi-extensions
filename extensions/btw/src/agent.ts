@@ -14,6 +14,7 @@ import {
   createWriteTool,
 } from "@earendil-works/pi-coding-agent";
 import { resolveSmallModel } from "../../../lib/small-model.ts";
+import { recordModelUsage } from "../../../lib/usage-record.ts";
 import { modelLabel, thinkingLevelToReasoning } from "./model.ts";
 import {
   buildSystemPrompt,
@@ -189,6 +190,14 @@ async function runSideTurn(
     if (finalMessage) {
       totalTokens = finalMessage.usage?.totalTokens ?? totalTokens;
       modelName = finalMessage.model ?? modelName;
+      // The side thread is stored as a custom entry, so pi does not count
+      // its assistant messages. Record each request's usage here instead.
+      recordModelUsage(pi, {
+        kind: "btw",
+        provider: finalMessage.provider,
+        model: finalMessage.model,
+        usage: finalMessage.usage,
+      });
     } else if (sawStreamError) {
       // already tracked
     }

@@ -743,6 +743,40 @@ describe("session-recap-extension", () => {
     );
   });
 
+  it("records the recap request's usage in the session", async () => {
+    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
+    const usage = {
+      input: 300,
+      output: 30,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 330,
+      cost: { input: 0.003, output: 0.001, cacheRead: 0, cacheWrite: 0, total: 0.004 },
+    };
+    vi.mocked(completeSimple).mockResolvedValueOnce({
+      ...fauxAssistantMessage([{ type: "text", text: "recap: counted the usage" }]),
+      provider: "small-provider",
+      model: "small-model",
+      usage,
+    });
+    const mockPi = createMockPi();
+    const mockCtx = createMockCommandContext();
+    mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildMeaningfulBranch()));
+    mockCtx.sessionManager.getLeafId = vi.fn(() => "leaf-1");
+    await sessionRecapExtension(mockPi);
+
+    await getCommandHandler(mockPi, "recap")("", mockCtx);
+    await vi.waitFor(() => expect(mockPi.appendUsage).toHaveBeenCalled());
+
+    expect(mockPi.appendUsage).toHaveBeenCalledOnce();
+    expect(mockPi.appendUsage).toHaveBeenCalledWith({
+      kind: "session_recap",
+      provider: "small-provider",
+      model: "small-model",
+      usage,
+    });
+  });
+
   it("manual recap reports an unavailable global small model without falling back", async () => {
     const { completeSimple } = await import("@earendil-works/pi-ai/compat");
     const mockPi = createMockPi();

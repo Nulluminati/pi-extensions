@@ -1,5 +1,6 @@
 /** Token and cost roll-up from the usage fields on a worker's assistant messages. */
 
+import type { ModelUsageRecord } from "../../../lib/usage-record.ts";
 import type { WorkerRecord, WorkerUsage } from "./types.ts";
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -37,4 +38,33 @@ export function accumulateWorkerUsage(event: unknown, target: Pick<WorkerRecord,
   totals.cacheWriteTokens += num(usage.cacheWrite);
   totals.costUsd += num(cost?.total);
   target.usage = totals;
+}
+
+/**
+ * The parent session's usage record for a worker's totals. A worker runs in
+ * its own session, so the parent's messages never carry its spend. The
+ * physical model names the record when the stream reported one; a worker that
+ * changed models mid-run is attributed to the last one. Per-component costs
+ * are not kept on the roll-up, so only the total cost is set.
+ */
+export function workerUsageRecord(record: WorkerRecord): ModelUsageRecord | undefined {
+  const usage = record.usage;
+  if (usage === undefined) return undefined;
+  const spec = record.physicalModel ?? record.model;
+  const slash = spec.indexOf("/");
+  return {
+    kind: "subagent",
+    provider: slash === -1 ? "" : spec.slice(0, slash),
+    model: slash === -1 ? spec : spec.slice(slash + 1),
+    note: `worker ${record.id} (${record.name})`,
+    usage: {
+      input: usage.inputTokens,
+      output: usage.outputTokens,
+      cacheRead: usage.cacheReadTokens,
+      cacheWrite: usage.cacheWriteTokens,
+      totalTokens:
+        usage.inputTokens + usage.outputTokens + usage.cacheReadTokens + usage.cacheWriteTokens,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: usage.costUsd },
+    },
+  };
 }

@@ -1,8 +1,9 @@
 import type { SimpleStreamOptions } from "@earendil-works/pi-ai";
 import { completeSimple } from "@earendil-works/pi-ai/compat";
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createTimeoutController } from "../../../lib/fetch-timeout.ts";
 import { resolveSmallModel } from "../../../lib/small-model.ts";
+import { recordModelUsage } from "../../../lib/usage-record.ts";
 
 const SUMMARY_MAX_TOKENS = 2048;
 
@@ -61,6 +62,7 @@ export async function generateSummary(
   transcript: string,
   goal: string,
   ctx: ExtensionContext,
+  pi: Pick<ExtensionAPI, "appendUsage">,
   cancelSignal?: AbortSignal,
 ): Promise<SummaryResult> {
   // The timeout signal chains the caller's signal: aborting either one
@@ -97,6 +99,14 @@ export async function generateSummary(
       },
       options,
     );
+    // The request ran in this session, so its usage counts here, before the
+    // handoff replaces the session.
+    recordModelUsage(pi, {
+      kind: "handoff_summary",
+      provider: response.provider,
+      model: response.model,
+      usage: response.usage,
+    });
 
     // completeSimple resolves (does not throw) on provider failures, so the
     // error has to be read from the stop reason. An abort that came from the

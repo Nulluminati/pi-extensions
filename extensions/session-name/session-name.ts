@@ -124,7 +124,12 @@ export default async function sessionNameExtension(pi: ExtensionAPI) {
     const request = new AbortController();
     controller = request;
     // A title request runs beside the main turn and never enters model context.
-    void generateTitle(firstPrompt(ctx.sessionManager.getBranch()) ?? prompt, ctx, request.signal)
+    void generateTitle(
+      firstPrompt(ctx.sessionManager.getBranch()) ?? prompt,
+      ctx,
+      request.signal,
+      pi,
+    )
       .then((name) => {
         if (!current(expected, ctx, request)) return;
         state = { sessionId: expected.sessionId, name, phase: "generated" };

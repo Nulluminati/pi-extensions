@@ -223,6 +223,7 @@ export interface WorkerPersistence {
     appendEntry: (customType: string, data: unknown) => void,
     cwd: string,
     worker: WorkerRecord,
+    onFirstTerminal?: (worker: WorkerRecord) => void,
   ): Promise<boolean>;
   /** Persist a worker removal; see the returned function. */
   persistWorkerRemoval(
@@ -252,11 +253,16 @@ export function createWorkerPersistence(): WorkerPersistence {
    * false when a late running snapshot would clobber a terminal state, or
    * when the worker was removed in this instance — either way the caller
    * must not adopt the record into its in-memory cache.
+   *
+   * `onFirstTerminal` runs once per worker, after the save that first moves
+   * the durable record out of "running". Later terminal saves (collect, a
+   * competing finalizer) do not run it again.
    */
   function persistWorkerRecord(
     appendEntry: (customType: string, data: unknown) => void,
     cwd: string,
     worker: WorkerRecord,
+    onFirstTerminal?: (worker: WorkerRecord) => void,
   ): Promise<boolean> {
     const task = (persistQueues.get(cwd) ?? Promise.resolve())
       .then(async () => {
@@ -267,8 +273,13 @@ export function createWorkerPersistence(): WorkerPersistence {
         if (existing && existing.status !== "running" && worker.status === "running") {
           return false; // Terminal state already durable; a stale running snapshot loses.
         }
+        // Decide before the write: the caller may pass the live record, and
+        // the runner can mark it terminal while this save awaits.
+        const firstTerminal =
+          worker.status !== "running" && (existing === undefined || existing.status === "running");
         appendEntry(WORKER_RECORD_ENTRY, worker);
         await writeRecordFile(cwd, worker);
+        if (firstTerminal) onFirstTerminal?.(worker);
         return true;
       })
       .catch((error) => {

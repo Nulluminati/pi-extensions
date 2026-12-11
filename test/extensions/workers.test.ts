@@ -71,6 +71,7 @@ import {
 } from "../../extensions/workers/src/store.ts";
 import { MAX_TIMEOUT_MS } from "../../extensions/workers/src/timeout.ts";
 import type { WorkerEvents, WorkerRecord } from "../../extensions/workers/src/types.ts";
+import { workerUsageRecord } from "../../extensions/workers/src/usage.ts";
 import { resolveWorkerExtensions } from "../../extensions/workers/src/worker-extensions.ts";
 import {
   applyPatch,
@@ -2176,6 +2177,22 @@ sleep 30
       const stored = await loadWorker(cwd, worker.id);
       expect(stored?.usage?.costUsd).toBeCloseTo(0.041);
 
+      // The parent session counts the worker's spend once, as a subagent usage entry.
+      expect(mockPi.appendUsage).toHaveBeenCalledOnce();
+      expect(mockPi.appendUsage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: "subagent",
+          note: `worker ${worker.id} (${worker.name})`,
+          usage: expect.objectContaining({
+            input: 12000,
+            output: 2000,
+            cacheRead: 24000,
+            cacheWrite: 100,
+            cost: expect.objectContaining({ total: 0.041 }),
+          }),
+        }),
+      );
+
       // The status payload aggregates across all records on the next publish.
       await executeTool("workers", { action: "list" });
       const stateEvents = mockPi.events.emit.mock.calls.filter(
@@ -3301,6 +3318,55 @@ sleep 30
 });
 
 describe("workers-units", () => {
+  it("workerUsageRecord turns a worker's totals into a subagent usage record", () => {
+    const record = makeWorkerRecord({
+      id: "w-usage",
+      name: "scout",
+      model: "virtual-models/worker-auto-v1",
+      physicalModel: "deepseek/deepseek-v4.1-flash",
+      status: "completed",
+      usage: {
+        inputTokens: 1000,
+        outputTokens: 200,
+        cacheReadTokens: 3000,
+        cacheWriteTokens: 10,
+        costUsd: 0.05,
+      },
+    });
+    expect(workerUsageRecord(record)).toEqual({
+      kind: "subagent",
+      provider: "deepseek",
+      model: "deepseek-v4.1-flash",
+      note: "worker w-usage (scout)",
+      usage: {
+        input: 1000,
+        output: 200,
+        cacheRead: 3000,
+        cacheWrite: 10,
+        totalTokens: 4210,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.05 },
+      },
+    });
+  });
+
+  it("workerUsageRecord falls back to the requested model and skips a worker without usage", () => {
+    expect(workerUsageRecord(makeWorkerRecord({ status: "failed" }))).toBeUndefined();
+    const record = workerUsageRecord(
+      makeWorkerRecord({
+        model: "zai/glm-5.3-flash",
+        status: "failed",
+        usage: {
+          inputTokens: 1,
+          outputTokens: 1,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          costUsd: 0,
+        },
+      }),
+    );
+    expect(record).toMatchObject({ provider: "zai", model: "glm-5.3-flash" });
+  });
+
   it("extractAssistantText keeps the last assistant text", () => {
     let text = "";
     text = extractAssistantText("not json", text);
@@ -4331,6 +4397,26 @@ describe("worker store (session-scoped)", () => {
 
   afterEach(async () => {
     await rm(cwd, { recursive: true, force: true });
+  });
+
+  it("persistWorkerRecord reports only the first terminal save of a worker", async () => {
+    const persistence = createWorkerPersistence();
+    const onFirstTerminal = vi.fn();
+    const running = makeWorkerRecord({ id: "w-term", status: "running" });
+    const done = makeWorkerRecord({ id: "w-term", status: "completed", endedAt: 1 });
+    await persistence.persistWorkerRecord(vi.fn(), cwd, running, onFirstTerminal);
+    expect(onFirstTerminal).not.toHaveBeenCalled();
+    await persistence.persistWorkerRecord(vi.fn(), cwd, done, onFirstTerminal);
+    expect(onFirstTerminal).toHaveBeenCalledOnce();
+    expect(onFirstTerminal).toHaveBeenCalledWith(done);
+    // A later terminal save (e.g. collect) must not report it again.
+    await persistence.persistWorkerRecord(
+      vi.fn(),
+      cwd,
+      { ...done, collectedAt: 2 },
+      onFirstTerminal,
+    );
+    expect(onFirstTerminal).toHaveBeenCalledOnce();
   });
 
   it("loadWorkersFromBranch keeps the last entry per worker id", () => {

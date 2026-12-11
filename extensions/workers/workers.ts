@@ -32,6 +32,7 @@ import { excludeFromGit } from "../../lib/git.ts";
 import { projectStateRelative } from "../../lib/paths.ts";
 import { isProcessAlive } from "../../lib/presence-shards.ts";
 import { isRecycledPid } from "../../lib/process-identity.ts";
+import { recordModelUsage } from "../../lib/usage-record.ts";
 import { setStripWidget, WIDGET_PRIORITY_WORKERS } from "../../lib/widget-strip.ts";
 import { dispatchWorkerApproval } from "../../lib/worker-approval.ts";
 import {
@@ -83,6 +84,7 @@ import {
   writeRecordFile,
 } from "./src/store.ts";
 import type { WorkerEvents, WorkerRecord } from "./src/types.ts";
+import { workerUsageRecord } from "./src/usage.ts";
 import { discardWorktree, removeWorktree, worktreePath } from "./src/worktree.ts";
 
 // --- Constants ---
@@ -215,6 +217,11 @@ export default async function workersExtension(pi: ExtensionAPI) {
       (customType, data) => pi.appendEntry(customType, data),
       lastCwd,
       record,
+      // The worker's spend lives in its own session; count it once here.
+      (finalized) => {
+        const usage = workerUsageRecord(finalized);
+        if (usage) recordModelUsage(pi, usage);
+      },
     );
     if (persisted) state.branchWorkers.set(record.id, record);
     return persisted;

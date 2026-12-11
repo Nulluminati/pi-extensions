@@ -183,6 +183,7 @@ export default async function approvalMode(pi: ExtensionAPI) {
       env,
       modelRegistry: ctx.modelRegistry,
       ...(ctx.signal ? { signal: ctx.signal } : {}),
+      pi,
     });
     if (result.decision === "allow") return undefined;
     if (result.decision === "unavailable" || ctx.signal?.aborted) {
@@ -198,6 +199,7 @@ export default async function approvalMode(pi: ExtensionAPI) {
         scores: result.scores,
         ctx,
         signal: ctx.signal,
+        pi,
       });
       if (ctx.signal?.aborted) return `Approval Mode blocked: ${result.reason}.`;
       if (opinion.outcome === "clear") return undefined;

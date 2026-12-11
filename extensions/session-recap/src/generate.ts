@@ -1,7 +1,8 @@
 import type { SimpleStreamOptions } from "@earendil-works/pi-ai";
 import { completeSimple } from "@earendil-works/pi-ai/compat";
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { resolveSmallModel } from "../../../lib/small-model.ts";
+import { recordModelUsage } from "../../../lib/usage-record.ts";
 import { PROMPT_TRANSCRIPT_MAX_CHARS } from "./constants.ts";
 import { fitTranscriptTail } from "./transcript.ts";
 
@@ -9,6 +10,7 @@ export async function generateRecap(
   transcript: string,
   ctx: ExtensionContext,
   signal: AbortSignal | undefined,
+  pi: Pick<ExtensionAPI, "appendUsage">,
 ): Promise<string | undefined> {
   const resolved = await resolveSmallModel(ctx);
   const promptTranscript = fitTranscriptTail(transcript, PROMPT_TRANSCRIPT_MAX_CHARS);
@@ -59,6 +61,12 @@ ${promptTranscript}
     },
     options,
   );
+  recordModelUsage(pi, {
+    kind: "session_recap",
+    provider: response.provider,
+    model: response.model,
+    usage: response.usage,
+  });
 
   if (!response.content) return undefined;
   const text = response.content

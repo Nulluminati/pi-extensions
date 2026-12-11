@@ -189,6 +189,59 @@ describe("automatic Pi session names", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("records the title request's usage in the session", async () => {
+    const usage = {
+      input: 40,
+      output: 6,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 46,
+      cost: { input: 0.0004, output: 0.0001, cacheRead: 0, cacheWrite: 0, total: 0.0005 },
+    };
+    complete.mockResolvedValue({
+      content: [{ type: "text", text: "Fix authentication timeout" }],
+      stopReason: "stop",
+      provider: "title-provider",
+      model: "title-model",
+      usage,
+    });
+    const fixture = await setup();
+    await fixture.start();
+    await fixture.message();
+    await generated(fixture);
+    expect(fixture.pi.appendUsage).toHaveBeenCalledOnce();
+    expect(fixture.pi.appendUsage).toHaveBeenCalledWith({
+      kind: "session_name",
+      provider: "title-provider",
+      model: "title-model",
+      usage,
+    });
+  });
+
+  it("records usage for a title request that returns no title", async () => {
+    complete.mockResolvedValue({
+      content: [{ type: "thinking", thinking: "private" }],
+      stopReason: "stop",
+      provider: "title-provider",
+      model: "title-model",
+      usage: {
+        input: 40,
+        output: 6,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 46,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.0005 },
+      },
+    });
+    const fixture = await setup();
+    await fixture.start();
+    await fixture.message();
+    await vi.waitFor(() => expect(fixture.ctx.ui.notify).toHaveBeenCalled());
+    expect(fixture.pi.appendUsage).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "session_name", model: "title-model" }),
+    );
+  });
+
   it("leaves room for a title after the model's reasoning tokens", async () => {
     complete.mockImplementation((_model, _payload, options) =>
       Promise.resolve(

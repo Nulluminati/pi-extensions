@@ -25,6 +25,7 @@ import { renderModalFrame } from "../../../lib/tui-frame.ts";
 |---|---|---|
 | Read text / tool calls / tool results from `sessionManager.getBranch()` entries | `extractText`, `extractToolCallBlocks`, `extractToolResultBlocks`, `parseContentBlocks` | `lib/session-utils.ts` |
 | Calculate session token usage and cost | `sumSessionUsage` | `lib/session-usage.ts` |
+| Count a model call outside the session's messages (small-model call, classifier, subagent) in the session's cost | `recordModelUsage` | `lib/usage-record.ts` |
 | Format user, assistant, and tool-result entries for a summary prompt | `formatTranscriptEntry` | `lib/transcript-prompt.ts` |
 | Make a cheap one-off LLM call (summaries, side agents, recaps) | `resolveSmallModel` (+ `complete` / `completeSimple` from `@earendil-works/pi-ai`) | `lib/small-model.ts` |
 | Build a `/smallmodel`-style config command or read the user's saved small-model choice | `loadSmallModelConfig`, `saveSmallModelConfig`, `parseSmallModelSpec` | `lib/small-model.ts` |
@@ -273,9 +274,25 @@ const response = await completeSimple(resolved.model, payload, {
   maxTokens: SUMMARY_MAX_TOKENS,
   signal: ctx.signal,
 });
+recordModelUsage(pi, {
+  kind: "handoff_summary",
+  provider: response.provider,
+  model: response.model,
+  usage: response.usage,
+});
 ```
 
+Record the response's usage with `recordModelUsage` (see below). Pi does not count a direct call otherwise.
+
 In tests, drive configuration with `vi.stubEnv("PI_SMALL_MODEL", "provider/model")` and register a matching fake model on the mock `modelRegistry` — never stub the filesystem config path.
+
+## `lib/usage-record.ts` — usage of calls outside the session
+
+`recordModelUsage(pi, { kind, provider, model, usage, note? })` appends a pi usage entry. Pi counts usage entries in the footer cost, the session stats, and `/session`. Call it after every model request whose response does not become a session message: small-model calls, classifier requests, and subagent runs. Record failed and aborted responses too, because the provider still bills them.
+
+The helper skips missing or empty usage. It ignores the error that a stale extension API throws after a session replacement.
+
+Do not use it for usage that a tool returns on its `AgentToolResult.usage`. Pi stores that usage on the toolResult message and counts it there.
 
 ## `lib/editor-factory.ts` — layering custom editors
 

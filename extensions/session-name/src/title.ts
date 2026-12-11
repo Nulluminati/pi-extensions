@@ -1,9 +1,10 @@
 /** Provider-neutral, bounded topic-name generation using the global small model. */
 
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createTimeoutController } from "../../../lib/fetch-timeout.ts";
 import { extractText } from "../../../lib/session-utils.ts";
 import { resolveSmallModel } from "../../../lib/small-model.ts";
+import { recordModelUsage } from "../../../lib/usage-record.ts";
 
 export class TitleConfigurationError extends Error {
   constructor(cause: unknown) {
@@ -27,6 +28,7 @@ export async function generateTitle(
   prompt: string,
   ctx: ExtensionContext,
   signal: AbortSignal,
+  pi: Pick<ExtensionAPI, "appendUsage">,
 ): Promise<string> {
   const timeout = createTimeoutController({ timeoutMs: 15_000, signal });
   signal.addEventListener("abort", timeout.cleanup, { once: true });
@@ -60,6 +62,12 @@ export async function generateTitle(
         },
       )
       .result();
+    recordModelUsage(pi, {
+      kind: "session_name",
+      provider: response.provider,
+      model: response.model,
+      usage: response.usage,
+    });
     if (timeout.signal.aborted) throw new Error("Session naming timed out");
     if (response.stopReason === "error" || response.stopReason === "aborted")
       throw new Error(response.errorMessage || "Session title request failed");

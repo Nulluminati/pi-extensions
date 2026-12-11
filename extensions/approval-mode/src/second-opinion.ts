@@ -4,10 +4,15 @@
  */
 
 import type { Api, Model, SimpleStreamOptions } from "@earendil-works/pi-ai";
-import type { ExtensionContext, ModelRegistry } from "@earendil-works/pi-coding-agent";
+import type {
+  ExtensionAPI,
+  ExtensionContext,
+  ModelRegistry,
+} from "@earendil-works/pi-coding-agent";
 import { createTimeoutController } from "../../../lib/fetch-timeout.ts";
 import { extractText } from "../../../lib/session-utils.ts";
 import { resolveSmallModel, type SmallModelAuth } from "../../../lib/small-model.ts";
+import { recordModelUsage } from "../../../lib/usage-record.ts";
 
 // --- Constants ---
 
@@ -110,8 +115,9 @@ async function attempt(options: {
   reasoning: SimpleStreamOptions["reasoning"];
   prompt: string;
   signal?: AbortSignal | undefined;
+  pi?: Pick<ExtensionAPI, "appendUsage"> | undefined;
 }): Promise<string> {
-  const { registry, model, auth, reasoning, prompt, signal } = options;
+  const { registry, model, auth, reasoning, prompt, signal, pi } = options;
   const timeout = createTimeoutController({ timeoutMs: ATTEMPT_TIMEOUT_MS, signal });
   // A provider that ignores the signal must not hold the gate past the limit.
   const stopped = new Promise<never>((_, reject) => {
@@ -141,6 +147,14 @@ async function attempt(options: {
         .result(),
       stopped,
     ]);
+    if (pi) {
+      recordModelUsage(pi, {
+        kind: "approval_second_opinion",
+        provider: response.provider,
+        model: response.model,
+        usage: response.usage,
+      });
+    }
     if (response.stopReason === "error" || response.stopReason === "aborted") {
       throw new Error(response.errorMessage || `request ${response.stopReason}`);
     }
@@ -165,6 +179,8 @@ export async function askReviewer(options: {
   reasoning: SimpleStreamOptions["reasoning"];
   input: SecondOpinionInput;
   signal?: AbortSignal | undefined;
+  /** Records each attempt's usage in the session; absent outside a session. */
+  pi?: Pick<ExtensionAPI, "appendUsage"> | undefined;
 }): Promise<ReviewerResult> {
   const prompt = buildSecondOpinionPrompt(options.input);
   let lastError = "no attempt ran";
@@ -190,9 +206,13 @@ export async function askReviewer(options: {
 
 /** Resolve the global small model and ask it. Never throws; failures keep the dialog. */
 export async function requestSecondOpinion(
-  options: SecondOpinionInput & { ctx: ExtensionContext; signal?: AbortSignal | undefined },
+  options: SecondOpinionInput & {
+    ctx: ExtensionContext;
+    signal?: AbortSignal | undefined;
+    pi?: Pick<ExtensionAPI, "appendUsage"> | undefined;
+  },
 ): Promise<SecondOpinion> {
-  const { ctx, signal, ...input } = options;
+  const { ctx, signal, pi, ...input } = options;
   let resolved: Awaited<ReturnType<typeof resolveSmallModel>>;
   try {
     resolved = await resolveSmallModel(ctx);
@@ -208,6 +228,7 @@ export async function requestSecondOpinion(
     reasoning,
     input,
     signal,
+    pi,
   });
   if (result.verdict === "unavailable") {
     return { outcome: "confirm", note: `Second opinion unavailable: ${result.reason}` };

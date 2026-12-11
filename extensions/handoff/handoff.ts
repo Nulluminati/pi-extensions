@@ -137,7 +137,7 @@ export default async function handoffExtension(pi: ExtensionAPI) {
         if (ctx.mode === "tui") {
           // Escape aborts the request through this controller and closes the
           // modal, so a stalled provider cannot block the session.
-          const pending = generateSummary(transcript, goal, ctx, cancelController.signal);
+          const pending = generateSummary(transcript, goal, ctx, pi, cancelController.signal);
           summary = await ctx.ui.custom<SummaryResult | undefined>(
             (tui, theme, keybindings, done) => {
               // Session replacement and dispose() settle the modal through
@@ -195,7 +195,7 @@ export default async function handoffExtension(pi: ExtensionAPI) {
           );
           summary = toSummaryResult(summary);
         } else {
-          summary = await generateSummary(transcript, goal, ctx, cancelController.signal);
+          summary = await generateSummary(transcript, goal, ctx, pi, cancelController.signal);
         }
 
         if (sessionWasReplaced()) return;

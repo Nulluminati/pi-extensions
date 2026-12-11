@@ -1,7 +1,9 @@
 /** A bounded System One judgment through the model registry. Only complete, validated answers grant approval. */
 
 import type { ClassifierAnswer, ClassifierContext, ClassifierResult } from "@earendil-works/pi-ai";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { envChangesExecution, hasExecutionHook } from "../../../lib/command-policy.ts";
+import { recordModelUsage } from "../../../lib/usage-record.ts";
 
 // --- Constants ---
 
@@ -138,8 +140,10 @@ export async function judgeCommand(options: {
   env?: Record<string, string> | undefined;
   modelRegistry: ClassifierRegistry;
   signal?: AbortSignal;
+  /** Records the request's usage in the session; absent outside a session. */
+  pi?: Pick<ExtensionAPI, "appendUsage">;
 }): Promise<JevJudgment> {
-  const { command, cwd, env, modelRegistry, signal } = options;
+  const { command, cwd, env, modelRegistry, signal, pi } = options;
   if (command.length > MAX_COMMAND_LENGTH) {
     return { decision: "unavailable", reason: "Command is too long to judge without truncation" };
   }
@@ -181,6 +185,14 @@ export async function judgeCommand(options: {
       timeoutMs: TIMEOUT_MS,
       maxRetries: MAX_RETRIES,
     });
+    if (pi) {
+      recordModelUsage(pi, {
+        kind: "approval_jev",
+        provider: result.provider,
+        model: result.model,
+        usage: result.usage,
+      });
+    }
     if (result.stopReason !== "stop") {
       return {
         decision: "unavailable",

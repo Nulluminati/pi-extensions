@@ -356,6 +356,70 @@ describe("handoff-extension", () => {
     expect(mockPi.setSessionName).not.toHaveBeenCalled();
   });
 
+  it("records the summary request's usage in the old session before the new one starts", async () => {
+    const mockPi = createMockPi();
+    const mockCtx = createMockCommandContext();
+    mockCustomResolvesOnDone(mockCtx);
+    mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildBranch()));
+    mockCtx.ui.editor = vi.fn(() => Promise.resolve("edited summary"));
+    const usage = {
+      input: 900,
+      output: 120,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 1020,
+      cost: { input: 0.009, output: 0.003, cacheRead: 0, cacheWrite: 0, total: 0.012 },
+    };
+    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
+    vi.mocked(completeSimple).mockResolvedValue({
+      ...fauxAssistantMessage([{ type: "text", text: "summary text" }]),
+      provider: "small-provider",
+      model: "small-model",
+      usage,
+    });
+
+    await runHandoff(mockPi, mockCtx, "finish the refactor");
+
+    expect(mockPi.appendUsage).toHaveBeenCalledOnce();
+    expect(mockPi.appendUsage).toHaveBeenCalledWith({
+      kind: "handoff_summary",
+      provider: "small-provider",
+      model: "small-model",
+      usage,
+    });
+    expect(mockPi.appendUsage.mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(mockCtx.newSession).mock.invocationCallOrder[0] ?? 0,
+    );
+  });
+
+  it("records the usage of a summary request that returns no text", async () => {
+    const mockPi = createMockPi();
+    const mockCtx = createMockCommandContext();
+    mockCustomResolvesOnDone(mockCtx);
+    mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildBranch()));
+    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
+    vi.mocked(completeSimple).mockResolvedValue({
+      ...fauxAssistantMessage([]),
+      provider: "small-provider",
+      model: "small-model",
+      usage: {
+        input: 900,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 900,
+        cost: { input: 0.009, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.009 },
+      },
+    });
+
+    await runHandoff(mockPi, mockCtx, "finish the refactor");
+
+    expect(mockCtx.newSession).not.toHaveBeenCalled();
+    expect(mockPi.appendUsage).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "handoff_summary", model: "small-model" }),
+    );
+  });
+
   it("uses only replacement-session APIs after creating the new session", async () => {
     const mockPi = createMockPi();
     const mockCtx = createMockCommandContext();
@@ -605,7 +669,7 @@ describe("handoff-extension", () => {
         fauxAssistantMessage([{ type: "text", text: "summary text" }]),
       );
 
-      const result = await generateSummary("transcript", "goal", mockCtx);
+      const result = await generateSummary("transcript", "goal", mockCtx, createMockPi());
 
       expect(result).toEqual({ ok: true, text: "summary text" });
       const options = vi.mocked(completeSimple).mock.calls[0][2];
@@ -627,7 +691,7 @@ describe("handoff-extension", () => {
           }),
       );
 
-      const pending = generateSummary("transcript", "goal", mockCtx);
+      const pending = generateSummary("transcript", "goal", mockCtx, createMockPi());
       await vi.advanceTimersByTimeAsync(60_000);
       const result = await pending;
 
@@ -657,7 +721,7 @@ describe("handoff-extension", () => {
           }),
       );
 
-      const pending = generateSummary("transcript", "goal", mockCtx, cancel.signal);
+      const pending = generateSummary("transcript", "goal", mockCtx, createMockPi(), cancel.signal);
       cancel.abort();
       const result = await pending;
 
