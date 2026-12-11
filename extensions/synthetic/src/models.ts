@@ -35,7 +35,7 @@ const DISABLEABLE_THINKING_MAP: ThinkingLevelMap = {
 
 /**
  * Thinking map for models whose thinking cannot be disabled (gpt-oss-120b,
- * GLM-5.3, Kimi-K3.1-Pro, Inkling-2-Mini). Mapping off to null hides the off level in pi's UI
+ * GLM-5.3, Kimi-K3.1-Pro, Inkling-2-Mini, Amazon-FMR/Ergo). Mapping off to null hides the off level in pi's UI
  * rather than sending a value the model ignores.
  */
 const ALWAYS_ON_THINKING_MAP: ThinkingLevelMap = {
@@ -61,9 +61,9 @@ const ALWAYS_ON_THINKING_MAP: ThinkingLevelMap = {
  * reasoning model accepts none/minimal/low/medium/high/xhigh; the
  * GLM-5.3-Flash and Qwen3.8-27B probes returned HTTP 200 for the
  * non-OpenAI "max" sentinel (the identity map is kept either way — max is
- * not a pi thinking level and is never sent). Four models always think and
+ * not a pi thinking level and is never sent). Five models always think and
  * cannot be turned off (gpt-oss-120b, GLM-5.3, Kimi-K3.1-Pro,
- * Inkling-2-Mini), so off maps to null for them.
+ * Inkling-2-Mini, Amazon-FMR/Ergo), so off maps to null for them.
  *
  * Kimi-K2.7-Code, MiniMax-M3, GLM-5.2, Kimi-K3, Qwen3.6-27B,
  * NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4, and DeepSeek-V4.1-Flash no longer
@@ -277,6 +277,31 @@ export const STATIC_MODELS: ProviderChatModelConfig[] = [
     input: ["text", "image"],
     cost: { input: 0.08, output: 0.4, cacheRead: 0.02, cacheWrite: 0 },
     contextWindow: 1024000,
+    maxTokens: 65536,
+    compat: SYNTHETIC_COMPAT,
+  },
+
+  // --- Amazon FMR ---
+  // Amazon Ergo — medium-sized text model, described in the catalog as
+  // Fable-equivalent and especially good at coding. Catalog (checked
+  // 2026-11): 524,288 context, 65,536 output, $1/$3 per million with $0.03
+  // cache reads. Text-only input: a direct vision request returns HTTP 400
+  // "does not appear to support image inputs". Probed 2026-11: the gateway
+  // accepts every pi level and the catalog's `max` sentinel, but `none` still
+  // returns reasoning_tokens (79 on a math prompt, 24 on a trivial one), so
+  // thinking cannot be turned off and off is hidden. The thinking block
+  // arrives under `reasoning`, and usage reports reasoning_tokens under
+  // completion_tokens_details. The catalog lists efforts [low, medium, high,
+  // xhigh, max], which is a tier hint: minimal is accepted too.
+  {
+    id: "hf:Amazon-FMR/Ergo",
+    name: "Amazon Ergo",
+    api: "openai-completions",
+    reasoning: true,
+    thinkingLevelMap: ALWAYS_ON_THINKING_MAP,
+    input: ["text"],
+    cost: { input: 1.0, output: 3.0, cacheRead: 0.03, cacheWrite: 0 },
+    contextWindow: 524288,
     maxTokens: 65536,
     compat: SYNTHETIC_COMPAT,
   },

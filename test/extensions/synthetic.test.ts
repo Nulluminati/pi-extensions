@@ -41,6 +41,7 @@ const EXPECTED_MODEL_IDS = [
   "hf:Qwen/Qwen3.8-27B",
   "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017",
   "hf:thinkingmachines/Inkling-2-Mini",
+  "hf:Amazon-FMR/Ergo",
 ];
 
 // Ids Synthetic removed from /v1/models (checked 2026-11; same retirement
@@ -62,6 +63,7 @@ const ALWAYS_ON_IDS = [
   "hf:zai-org/GLM-5.3",
   "hf:moonshotai/Kimi-K3.1-Pro",
   "hf:thinkingmachines/Inkling-2-Mini",
+  "hf:Amazon-FMR/Ergo",
 ];
 
 describe("synthetic-extension", () => {
@@ -301,6 +303,35 @@ describe("synthetic-extension", () => {
     expect(STATIC_MODELS.some((m) => m.id === "hf:moonshotai/Kimi-K3")).toBe(false);
   });
 
+  it("configures Amazon Ergo as an always-on text reasoning model", () => {
+    // Live catalog (checked 2026-11): 524,288 context, 65,536 output,
+    // 1/3 per million with 0.03 cache reads, text-only input. Probed
+    // 2026-11: the gateway accepts every pi level plus the catalog's `max`
+    // sentinel, but `none` still produces reasoning tokens, so thinking
+    // cannot be disabled and off is hidden. The thinking block arrives under
+    // `reasoning` and usage reports reasoning_tokens under
+    // completion_tokens_details.
+    const ergo = STATIC_MODELS.find((m) => m.id === "hf:Amazon-FMR/Ergo");
+    expect(ergo).toMatchObject({
+      name: "Amazon Ergo",
+      api: "openai-completions",
+      reasoning: true,
+      input: ["text"],
+      cost: { input: 1.0, output: 3.0, cacheRead: 0.03, cacheWrite: 0 },
+      contextWindow: 524288,
+      maxTokens: 65536,
+      thinkingLevelMap: {
+        off: null,
+        minimal: "minimal",
+        low: "low",
+        medium: "medium",
+        high: "high",
+        xhigh: "xhigh",
+      },
+      compat: { supportsReasoningEffort: true },
+    });
+  });
+
   it("configures Inkling-2-Mini as an always-on vision reasoning model", () => {
     // Live catalog (checked 2026-12): 1,024,000 context, 65,536 output,
     // 0.08/0.40 per million with 0.02 cache reads. Probed 2026-12: the
@@ -345,6 +376,31 @@ describe("synthetic-extension", () => {
 
     expect(mockCtx.ui.notify).not.toHaveBeenCalledWith(
       expect.stringContaining("hf:thinkingmachines/Inkling-2-Mini"),
+      "warning",
+    );
+  });
+
+  it("startup check does not report Amazon Ergo as missing", async () => {
+    // Regression for the topf card: the live catalog publishes
+    // hf:Amazon-FMR/Ergo, so the static list must register it or the startup
+    // check warns at every session start.
+    const mockPi = createMockPi();
+    const mockCtx = createMockCommandContext();
+    await syntheticExtension(mockPi);
+
+    const live = EXPECTED_MODEL_IDS.map((id) => ({
+      id,
+      always_on: true,
+      supported_features: ["tools", "reasoning"],
+    }));
+    mockFetch.mockResolvedValueOnce(mockModelsResponse(live));
+
+    const handler = getEventHandler(mockPi, "session_start");
+    await handler({ type: "session_start", reason: "new" }, mockCtx);
+    await settleStartupChecks();
+
+    expect(mockCtx.ui.notify).not.toHaveBeenCalledWith(
+      expect.stringContaining("hf:Amazon-FMR/Ergo"),
       "warning",
     );
   });
