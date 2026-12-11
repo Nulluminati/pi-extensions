@@ -71,6 +71,10 @@ const ALWAYS_ON_THINKING_MAP: ThinkingLevelMap = {
  *
  * The syn:* ids are first-class selectable models in the Synthetic API (each
  * points at a concrete model behind the scenes) and are registered standalone.
+ * Each syn:* and infinite:* alias carries `label: "tracks <target name>"`, so
+ * /model search finds it by the tracked model, and `rank: 1`, so fuzzy matches
+ * prefer the concrete model. An exact alias id still resolves to the alias.
+ * Update the label when an alias moves.
  */
 export const STATIC_MODELS: ProviderChatModelConfig[] = [
   // --- syn: aliases (first-class selectable ids) ---
@@ -81,6 +85,8 @@ export const STATIC_MODELS: ProviderChatModelConfig[] = [
   {
     id: "syn:large:text",
     name: "syn:large:text",
+    label: "tracks DeepSeek-V4.1-Flash-1017",
+    rank: 1,
     api: "openai-completions",
     reasoning: true,
     thinkingLevelMap: DISABLEABLE_THINKING_MAP,
@@ -93,6 +99,8 @@ export const STATIC_MODELS: ProviderChatModelConfig[] = [
   {
     id: "syn:small:text",
     name: "syn:small:text",
+    label: "tracks GLM-4.7-Flash",
+    rank: 1,
     api: "openai-completions",
     reasoning: true,
     thinkingLevelMap: DISABLEABLE_THINKING_MAP,
@@ -105,6 +113,8 @@ export const STATIC_MODELS: ProviderChatModelConfig[] = [
   {
     id: "syn:large:vision",
     name: "syn:large:vision",
+    label: "tracks Kimi-K3.1-Pro",
+    rank: 1,
     api: "openai-completions",
     reasoning: true,
     thinkingLevelMap: DISABLEABLE_THINKING_MAP,
@@ -117,6 +127,8 @@ export const STATIC_MODELS: ProviderChatModelConfig[] = [
   {
     id: "syn:small:vision",
     name: "syn:small:vision",
+    label: "tracks DeepSeek-V4.1-Flash-1017",
+    rank: 1,
     api: "openai-completions",
     reasoning: true,
     thinkingLevelMap: DISABLEABLE_THINKING_MAP,
@@ -142,6 +154,8 @@ export const STATIC_MODELS: ProviderChatModelConfig[] = [
   {
     id: "infinite:small:vision",
     name: "infinite:small:vision",
+    label: "tracks DeepSeek-V4.1-Flash · Big plan",
+    rank: 1,
     api: "openai-completions",
     reasoning: true,
     thinkingLevelMap: DISABLEABLE_THINKING_MAP,

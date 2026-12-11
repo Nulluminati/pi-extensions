@@ -50,7 +50,7 @@ The extension calls `pi.registerProvider("synthetic", config)` at load time. The
 
 ### Static model catalog
 
-The extension ships a hardcoded list of always-on, tools-capable models with known pricing and capabilities (priced per million tokens, sourced from the live catalog). The table lists registered ids exactly as the live catalog reports them: `syn:` ids are first-class Synthetic catalog entries, the `infinite:` id is included with the Big subscription plan, and the rest carry the `hf:` prefix.
+The extension ships a hardcoded list of always-on, tools-capable models with known pricing and capabilities (priced per million tokens, sourced from the live catalog). The table lists registered ids exactly as the live catalog reports them: `syn:` ids are first-class Synthetic catalog entries, the `infinite:` id is included with the Big subscription plan, and the rest carry the `hf:` prefix. `/model` labels each `syn:` and `infinite:` alias `tracks <model>`, so a search for the tracked model also finds the alias. The aliases have rank 1, so a fuzzy `--model` pattern or a near-equal search match picks the concrete model first. An exact alias id still selects the alias.
 
 | Model | Context | Reasoning | Vision | Input/Output Cost |
 |-------|---------|-----------|--------|-------------------|

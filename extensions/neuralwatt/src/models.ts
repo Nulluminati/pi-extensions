@@ -127,6 +127,11 @@ const DISABLEABLE_BINARY_MAP: ThinkingLevelMap = {
  * records the underlying model its probe evidence is based on. Re-probe an
  * alias after Neuralwatt announces a move.
  *
+ * Each alias carries `label: "tracks <target id>"`, so /model search finds it
+ * by the tracked model, and `rank: 1`, so fuzzy matches prefer the concrete
+ * model. An exact alias id still resolves to the alias. Update the label when
+ * an alias moves.
+ *
  * The Qwen3.6 reasoning/fast pair shares pricing; its "-fast" variant is
  * non-reasoning. glm-5.3-flash and deepseek-v4.1-flash-speed are the
  * exceptions: reasoning fast/speed variants. The glm-5.3 family (gated glm-5.3 preview,
@@ -146,6 +151,8 @@ export const STATIC_MODELS: ProviderChatModelConfig[] = [
   {
     id: "nw-large",
     name: "Neuralwatt Large",
+    label: "tracks kimi-k3.1-pro",
+    rank: 1,
     api: "openai-completions",
     reasoning: true,
     thinkingLevelMap: DISABLEABLE_FULL_MAP,
@@ -166,6 +173,8 @@ export const STATIC_MODELS: ProviderChatModelConfig[] = [
   {
     id: "nw-flash",
     name: "Neuralwatt Flash",
+    label: "tracks deepseek-v4.1-flash",
+    rank: 1,
     api: "openai-completions",
     reasoning: true,
     thinkingLevelMap: DISABLEABLE_IDENTITY_MAP,
@@ -185,6 +194,8 @@ export const STATIC_MODELS: ProviderChatModelConfig[] = [
   {
     id: "nw-small",
     name: "Neuralwatt Small",
+    label: "tracks qwen-3.8-27b",
+    rank: 1,
     api: "openai-completions",
     reasoning: true,
     thinkingLevelMap: DISABLEABLE_IDENTITY_MAP,
@@ -431,6 +442,8 @@ export const STATIC_CLASSIFIER_MODELS: ProviderClassifierModelConfig[] = [
     type: "classifier",
     id: "nw-decision",
     name: "Neuralwatt Decision",
+    label: "tracks mammoth-1",
+    rank: 1,
     api: "typesafe-system-one",
     input: ["text"],
     cost: { input: 0.18, output: 0, cacheRead: 0.018, cacheWrite: 0 },

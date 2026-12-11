@@ -140,11 +140,38 @@ describe("neuralwatt-extension", () => {
       type: "classifier",
       id: "nw-decision",
       name: "Neuralwatt Decision",
+      label: "tracks mammoth-1",
+      rank: 1,
       api: "typesafe-system-one",
       input: ["text"],
       cost: { input: 0.18, output: 0, cacheRead: 0.018, cacheWrite: 0 },
       contextWindow: 32753,
     });
+  });
+
+  it("labels the nw-* tracking aliases with their target and ranks them below it", () => {
+    // Each alias duplicates a concrete model in the same catalog. The label
+    // names the target so /model search finds the alias, and rank 1 keeps the
+    // alias below the concrete model on fuzzy matches. An exact alias id still
+    // resolves to the alias.
+    const aliasTargets: Record<string, string> = {
+      "nw-large": "kimi-k3.1-pro",
+      "nw-flash": "deepseek-v4.1-flash",
+      "nw-small": "qwen-3.8-27b",
+      "nw-decision": "mammoth-1",
+    };
+    const all = [...STATIC_MODELS, ...STATIC_CLASSIFIER_MODELS];
+    const byId = Object.fromEntries(all.map((model) => [model.id, model]));
+
+    for (const [alias, target] of Object.entries(aliasTargets)) {
+      expect(byId[target], `${alias} target ${target} must be registered`).toBeDefined();
+      expect(byId[alias]?.label, `${alias} label`).toBe(`tracks ${target}`);
+      expect(byId[alias]?.rank, `${alias} rank`).toBe(1);
+    }
+    for (const model of all.filter((m) => !(m.id in aliasTargets))) {
+      expect(model.label, `${model.id} label`).toBeUndefined();
+      expect(model.rank, `${model.id} rank`).toBeUndefined();
+    }
   });
 
   it("keeps decision models out of the chat list", () => {
@@ -155,9 +182,11 @@ describe("neuralwatt-extension", () => {
       ).toBe(false);
     }
     // Decision models do not chat, so their entries carry no reasoning flag, no
-    // output limit, and no thinking map — only classifier fields.
+    // output limit, and no thinking map — only classifier fields. The list
+    // fields label and rank are checked by the alias test.
     for (const model of STATIC_CLASSIFIER_MODELS) {
-      expect(Object.keys(model).sort(), `${model.id} fields`).toEqual([
+      const fields = Object.keys(model).filter((key) => key !== "label" && key !== "rank");
+      expect(fields.sort(), `${model.id} fields`).toEqual([
         "api",
         "contextWindow",
         "cost",

@@ -243,6 +243,37 @@ describe("synthetic-extension", () => {
     expect(STATIC_MODELS.some((m) => m.id === "hf:deepseek-ai/DeepSeek-V4.1-Flash")).toBe(false);
   });
 
+  it("labels the syn:* and infinite:* aliases with their target and ranks them below it", () => {
+    // Each alias duplicates a concrete model. The label names the target so
+    // /model search finds the alias, and rank 1 keeps the alias below the
+    // concrete model on fuzzy matches. An exact alias id still resolves to the
+    // alias. infinite:small:vision targets a model that is no longer listed
+    // and needs the Big plan, so its label says so.
+    const aliasLabels: Record<string, string> = {
+      "syn:large:text": "tracks DeepSeek-V4.1-Flash-1017",
+      "syn:small:text": "tracks GLM-4.7-Flash",
+      "syn:large:vision": "tracks Kimi-K3.1-Pro",
+      "syn:small:vision": "tracks DeepSeek-V4.1-Flash-1017",
+      "infinite:small:vision": "tracks DeepSeek-V4.1-Flash · Big plan",
+    };
+    const names = new Set(STATIC_MODELS.filter((m) => m.id.startsWith("hf:")).map((m) => m.name));
+
+    for (const model of STATIC_MODELS) {
+      const label = aliasLabels[model.id];
+      if (label === undefined) {
+        expect(model.label, `${model.id} label`).toBeUndefined();
+        expect(model.rank, `${model.id} rank`).toBeUndefined();
+        continue;
+      }
+      expect(model.label, `${model.id} label`).toBe(label);
+      expect(model.rank, `${model.id} rank`).toBe(1);
+      if (model.id.startsWith("syn:")) {
+        const target = label.replace(/^tracks /, "");
+        expect(names.has(target), `${model.id} target ${target} must be registered`).toBe(true);
+      }
+    }
+  });
+
   it("keeps the syn:* alias rows in sync with the live catalog (checked 2026-11)", () => {
     // The live GET /openai/v1/models payload re-aliased the syn:* ids:
     // syn:large:text and syn:small:vision now point at
