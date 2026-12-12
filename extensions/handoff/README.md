@@ -34,6 +34,8 @@ A goal is optional but useful: it tells the model what the next session should p
 2. **Goal and transcript sent to the model** — When a goal is given, it opens the prompt; without one the goal line is omitted and the summary is steered by the transcript alone. `completeSimple` from `@earendil-works/pi-ai` is called with a system prompt that asks for a concise continuation prompt: original request, what's done, key decisions, files touched, what remains, concrete next steps. No greetings, no code fences, no meta-commentary.
 3. **Output validation** — Empty or unparseable responses surface as a notification; the handoff is cancelled. A provider error or an aborted request also cancels the handoff, and the notification gives the provider's error message. The request carries a 60-second timeout and its own abort signal, so a stalled provider closes the modal with an error instead of hanging the session.
 
+The summary request runs in the old session. Handoff records its usage there as a session usage entry before it replaces the session. Pi counts the entry in the footer cost, the session stats, and `/session`.
+
 ### Review and edit
 
 The summary is shown in `ctx.ui.editor("Review handoff prompt", summary)`. The user can rewrite, trim, or cancel. Cancellation surfaces a notification and the original session is untouched.
