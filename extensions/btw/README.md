@@ -102,6 +102,8 @@ The side agent is a real second agent, not just a one-off LLM call. It runs on i
 
 The side agent is told it's in an aside conversation. Main-session messages are background only because another agent is handling that work. This keeps it from racing the main thread.
 
+The side thread is stored as a custom entry, so Pi does not count its messages. BTW records the usage of each side-agent request and each summary as a session usage entry. Pi counts these entries in the footer cost, the session stats, and `/session`.
+
 ### Context isolation
 
 On every agent turn, the extension's `on("context")` handler filters out anything that came from BTW:
