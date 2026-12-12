@@ -58,7 +58,9 @@ Internal transport retries and response times remain separate from these limits.
 Authenticated `typesafe/jev-latest` chooses a model family.
 Jev receives the worker assignment, capped at 12,000 characters, eligible model metadata, and a sanitized failure category when relevant.
 It does not receive tool results or raw provider error text. One ten-second deadline covers classifier availability and inference.
-Classifier requests use no retries. The router validates the returned choice, probability distribution, and confidence range.
+Classifier requests use no retries.
+Each routing classifier request records its usage as a session usage entry. Pi counts it in the footer cost, the session stats, and `/session`.
+The router validates the returned choice, probability distribution, and confidence range.
 It does not treat low distribution concentration as proof that a preference is wrong.
 
 Rules choose only when Jev is unavailable, fails, times out, or returns an invalid choice.
