@@ -251,7 +251,7 @@ The helper accepts numeric strings. It treats missing and non-finite numbers as 
 
 ## `lib/small-model.ts` — cheap direct LLM calls
 
-Resolves the user's globally configured "small model" — a cheap, fast model used for background work (summaries, side questions, recaps) that shouldn't consume the main model's context or cost. Used by `btw`, `handoff`, and `session-recap`.
+Resolves the user's globally configured "small model" — a cheap, fast model used for background work (summaries, side questions, recaps) that shouldn't consume the main model's context or cost. Used by `approval-mode`, `btw`, `handoff`, `session-name`, and `session-recap`.
 
 - `resolveSmallModel(ctx)` → `{ model, auth, config, source, reasoning }`. Throws descriptive errors when unconfigured, unknown, or missing credentials — **catch and surface via `ctx.ui.notify(..., "error")`**, then abort the operation.
 - Feed `complete` / `completeSimple` from `@earendil-works/pi-ai` with `auth.apiKey`, optional `auth.headers`/`auth.env`, and `reasoning` (pass it through; it's already `undefined` for non-reasoning models). For OpenCode Zen/Go models, `auth.headers` includes Pi's current per-session routing headers and preserves explicit provider overrides.
@@ -388,7 +388,7 @@ Ephemeral spills with no retention go in `os.tmpdir()` with a `pi-<name>-` prefi
 
 ## `lib/exec.ts` — bounded one-shot command execution
 
-`runExec(command, { cwd, timeoutMs, maxBuffer? })` captures stdout and stderr and returns `{ ok, stdout, stderr, error?, durationMs }` without throwing. Callers format the result for their own domain. The command runs under `/bin/sh` in its own process group. At the timeout, the whole group gets SIGTERM, then SIGKILL after 1 s. A command that reaches the timeout always fails, even if it later exits 0. Use it for short, pipe-captured commands such as autoresearch measurement and mission verification. Do not use it for workers: their detached process group and file-backed streaming require separate lifecycle handling.
+`runExec(command, { cwd, timeoutMs, maxBuffer?, signal? })` captures stdout and stderr and returns `{ ok, stdout, stderr, error?, code?, durationMs }` without throwing. Callers format the result for their own domain. The command runs under `/bin/sh` in its own process group. At the timeout or when `signal` aborts, the whole group gets SIGTERM, then SIGKILL after 1 s. A command that reaches the timeout or the abort always fails, even if it later exits 0. The abort failure has its own `error` text. `code` is the child's exit code. It is undefined when a signal killed the child or the spawn failed. Use it for short, pipe-captured commands such as autoresearch measurement, mission verification, and background-jobs monitor polls. Do not use it for workers: their detached process group and file-backed streaming require separate lifecycle handling.
 
 ## `lib/json-atomic.ts` — atomic JSON writes
 
