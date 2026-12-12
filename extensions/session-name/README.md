@@ -37,6 +37,8 @@ Generated names contain one plain-text line, with at most 60 Unicode code points
 
 Title requests have a 15-second timeout and no prompt-cache retention.
 
+The extension records the usage of each title request as a session usage entry. Pi counts it in the footer cost, the session stats, and `/session`.
+
 The output limit is 1,024 tokens with thinking enabled, or 256 otherwise. Reasoning tokens share this limit with the title text.
 
 Configuration or credential errors keep the temporary name and report once per session. Later user messages retry model resolution until it succeeds. Naming still uses the first user message. Reload and resume can also retry these errors.
