@@ -220,7 +220,9 @@ describe("synthetic-extension", () => {
     // disables thinking, so it keeps the disableable identity map. It returns
     // the thinking block under `reasoning_content`. The undated
     // DeepSeek-V4.1-Flash is retired from the live catalog (checked 2026-11),
-    // so only the snapshot stays registered.
+    // so only the snapshot stays registered. Probed 2026-12: the gateway also
+    // accepts the `max` effort, so this entry maps it instead of clamping down
+    // to xhigh.
     const snapshot = STATIC_MODELS.find((m) => m.id === "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017");
     expect(snapshot).toEqual(
       expect.objectContaining({
@@ -233,6 +235,7 @@ describe("synthetic-extension", () => {
           medium: "medium",
           high: "high",
           xhigh: "xhigh",
+          max: "max",
         },
         input: ["text", "image"],
         cost: { input: 0.6, output: 1.2, cacheRead: 0.03, cacheWrite: 0 },
@@ -436,10 +439,10 @@ describe("synthetic-extension", () => {
     );
   });
 
-  it("maps every disableable reasoning model through the full identity map (incl. medium)", () => {
+  it("maps every disableable reasoning model through the identity map up to xhigh", () => {
     for (const m of STATIC_MODELS) {
       if (!m.reasoning || ALWAYS_ON_IDS.includes(m.id)) continue;
-      expect(m.thinkingLevelMap, `${m.id} should carry the identity map`).toEqual({
+      expect(m.thinkingLevelMap, `${m.id} should carry the identity map`).toMatchObject({
         off: "none",
         minimal: "minimal",
         low: "low",
@@ -447,6 +450,16 @@ describe("synthetic-extension", () => {
         high: "high",
         xhigh: "xhigh",
       });
+    }
+  });
+
+  it("maps max only on models the gateway accepted it for", () => {
+    const MAX_PROBED_IDS = ["hf:deepseek-ai/DeepSeek-V4.1-Flash-1017"];
+    for (const m of STATIC_MODELS) {
+      if (!m.reasoning || ALWAYS_ON_IDS.includes(m.id)) continue;
+      expect(m.thinkingLevelMap?.max, `${m.id} max mapping`).toBe(
+        MAX_PROBED_IDS.includes(m.id) ? "max" : undefined,
+      );
     }
   });
 

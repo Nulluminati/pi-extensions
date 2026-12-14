@@ -34,6 +34,16 @@ const DISABLEABLE_THINKING_MAP: ThinkingLevelMap = {
 };
 
 /**
+ * Thinking map for disableable reasoning models whose gateway also accepts the
+ * `max` effort. Only models with a probe result belong here: an unmapped max
+ * makes pi clamp a max request down to xhigh.
+ */
+const DISABLEABLE_MAX_THINKING_MAP: ThinkingLevelMap = {
+  ...DISABLEABLE_THINKING_MAP,
+  max: "max",
+};
+
+/**
  * Thinking map for models whose thinking cannot be disabled (gpt-oss-120b,
  * GLM-5.3, Kimi-K3.1-Pro, Inkling-2-Mini, Amazon-FMR/Ergo). Mapping off to null hides the off level in pi's UI
  * rather than sending a value the model ignores.
@@ -59,10 +69,10 @@ const ALWAYS_ON_THINKING_MAP: ThinkingLevelMap = {
  * match). Thinking maps reflect
  * the gateway's accepted reasoning_effort enum (probed 2026-08): every
  * reasoning model accepts none/minimal/low/medium/high/xhigh; the
- * GLM-5.3-Flash and Qwen3.8-27B probes returned HTTP 200 for the
- * non-OpenAI "max" sentinel (the identity map is kept either way — max is
- * not a pi thinking level and is never sent). Five models always think and
- * cannot be turned off (gpt-oss-120b, GLM-5.3, Kimi-K3.1-Pro,
+ * GLM-5.3-Flash, Qwen3.8-27B and DeepSeek-V4.1-Flash-1017 probes returned
+ * HTTP 200 for the non-OpenAI "max" sentinel, so those entries map max
+ * explicitly (the shared map keeps the enum through xhigh). Five models always
+ * think and cannot be turned off (gpt-oss-120b, GLM-5.3, Kimi-K3.1-Pro,
  * Inkling-2-Mini, Amazon-FMR/Ergo), so off maps to null for them.
  *
  * Kimi-K2.7-Code, MiniMax-M3, GLM-5.2, Kimi-K3, Qwen3.6-27B,
@@ -258,6 +268,8 @@ export const STATIC_MODELS: ProviderChatModelConfig[] = [
   // only V4.1-Flash id Synthetic serves. Probed 2026-10: none
   // disables thinking and every pi level is accepted (medium/high/xhigh
   // engage), so the identity map applies despite the catalog's always_on flag.
+  // Probed 2026-12: `max` is accepted and engages thinking, so this entry maps
+  // it rather than letting pi clamp a max request down to xhigh.
   // Unlike the undated entry, this snapshot returns the thinking block under
   // `reasoning_content`. Catalog advertises image input; a direct vision
   // request succeeds, so input includes image.
@@ -266,7 +278,7 @@ export const STATIC_MODELS: ProviderChatModelConfig[] = [
     name: "DeepSeek-V4.1-Flash-1017",
     api: "openai-completions",
     reasoning: true,
-    thinkingLevelMap: DISABLEABLE_THINKING_MAP,
+    thinkingLevelMap: DISABLEABLE_MAX_THINKING_MAP,
     input: ["text", "image"],
     cost: { input: 0.6, output: 1.2, cacheRead: 0.03, cacheWrite: 0 },
     contextWindow: 524288,
