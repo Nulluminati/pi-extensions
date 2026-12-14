@@ -69,9 +69,11 @@ const ALWAYS_ON_THINKING_MAP: ThinkingLevelMap = {
  * match). Thinking maps reflect
  * the gateway's accepted reasoning_effort enum (probed 2026-08): every
  * reasoning model accepts none/minimal/low/medium/high/xhigh; the
- * GLM-5.3-Flash, Qwen3.8-27B and DeepSeek-V4.1-Flash-1017 probes returned
- * HTTP 200 for the non-OpenAI "max" sentinel, so those entries map max
- * explicitly (the shared map keeps the enum through xhigh). Five models always
+ * GLM-5.3-Flash and DeepSeek-V4.1-Flash-1017 also accept the `max` effort
+ * (probed 2026-12), so those two entries map it through
+ * `DISABLEABLE_MAX_THINKING_MAP`. The shared map keeps the enum through
+ * xhigh, so an unprobed model clamps a `max` request down to xhigh.
+ * Five models always
  * think and cannot be turned off (gpt-oss-120b, GLM-5.3, Kimi-K3.1-Pro,
  * Inkling-2-Mini, Amazon-FMR/Ergo), so off maps to null for them.
  *
@@ -211,13 +213,16 @@ export const STATIC_MODELS: ProviderChatModelConfig[] = [
   // GLM-5.3 (Flash) — vision-capable, 524K context, Opus-4.8-class. The
   // catalog flags always_on, but the 2026-08 disable check shows none
   // produces no thinking, so off maps to "none"; every pi level is accepted
-  // and medium/high/xhigh engage thinking.
+  // and medium/high/xhigh engage thinking. Probed 2026-12: `max` is accepted
+  // too, and it and `xhigh` both reach the deep mode (about 16k reasoning
+  // characters against about 2k below xhigh), so max is mapped rather than
+  // clamped down to xhigh.
   {
     id: "hf:zai-org/GLM-5.3-Flash",
     name: "GLM-5.3-Flash",
     api: "openai-completions",
     reasoning: true,
-    thinkingLevelMap: DISABLEABLE_THINKING_MAP,
+    thinkingLevelMap: DISABLEABLE_MAX_THINKING_MAP,
     input: ["text", "image"],
     cost: { input: 0.15, output: 0.5, cacheRead: 0.04, cacheWrite: 0 },
     contextWindow: 524288,

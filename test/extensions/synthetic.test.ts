@@ -454,7 +454,7 @@ describe("synthetic-extension", () => {
   });
 
   it("maps max only on models the gateway accepted it for", () => {
-    const MAX_PROBED_IDS = ["hf:deepseek-ai/DeepSeek-V4.1-Flash-1017"];
+    const MAX_PROBED_IDS = ["hf:deepseek-ai/DeepSeek-V4.1-Flash-1017", "hf:zai-org/GLM-5.3-Flash"];
     for (const m of STATIC_MODELS) {
       if (!m.reasoning || ALWAYS_ON_IDS.includes(m.id)) continue;
       expect(m.thinkingLevelMap?.max, `${m.id} max mapping`).toBe(
