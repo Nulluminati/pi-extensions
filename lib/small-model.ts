@@ -15,6 +15,8 @@ import { THINKING_LEVELS } from "./thinking-levels.ts";
 
 const DEFAULT_THINKING_LEVEL: ThinkingLevel = "minimal";
 const OPENCODE_HOST = "opencode.ai";
+/** API id pi assigns to a model registered with `registerVirtualModel`. */
+const VIRTUAL_MODEL_API = "pi-virtual";
 
 export const SMALL_MODEL_ENV_VAR = "PI_SMALL_MODEL";
 export const SMALL_MODEL_THINKING_ENV_VAR = "PI_SMALL_MODEL_THINKING";
@@ -27,7 +29,8 @@ export interface SmallModelConfig {
 }
 
 export interface SmallModelAuth {
-  apiKey: string;
+  /** Absent for a virtual model: pi resolves the routed model's credentials per request. */
+  apiKey?: string;
   headers?: ProviderHeaders;
   env?: ProviderEnv;
 }
@@ -209,14 +212,17 @@ export async function resolveSmallModelFromConfig(
     throw new Error(`Global small model ${label} does not accept text. ${replaceAdvice}`);
   }
 
+  // A virtual model has no key of its own. The router picks a physical model
+  // with credentials when ModelRegistry.streamSimple sends the request.
+  const virtual = model.api === VIRTUAL_MODEL_API;
   const authResult = await ctx.modelRegistry.getApiKeyAndHeaders(model);
-  if (!authResult?.ok || !authResult.apiKey) {
+  if (!authResult?.ok || (!authResult.apiKey && !virtual)) {
     throw new Error(
       `No credentials for global small model ${label}. Configure its provider first.`,
     );
   }
 
-  const auth: SmallModelAuth = { apiKey: authResult.apiKey };
+  const auth: SmallModelAuth = authResult.apiKey ? { apiKey: authResult.apiKey } : {};
   const sessionHeaders = getOpenCodeSessionHeaders(model, ctx);
   if (sessionHeaders || authResult.headers) {
     auth.headers = { ...sessionHeaders, ...authResult.headers };

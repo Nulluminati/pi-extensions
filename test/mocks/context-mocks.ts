@@ -185,3 +185,19 @@ export function createMockCommandContext(): DeepMocked<
 
 export type MockContext = ReturnType<typeof createMockContext>;
 export type MockCommandContext = ReturnType<typeof createMockCommandContext>;
+
+/**
+ * Answer `ctx.modelRegistry.streamSimple(...).result()` with `complete`, for
+ * code that sends one non-streaming request through the registry.
+ */
+export function answerRegistryRequests(
+  ctx: MockContext | MockCommandContext,
+  complete: (...args: unknown[]) => unknown,
+): void {
+  ctx.modelRegistry.streamSimple.mockImplementation(
+    (...args: unknown[]) =>
+      ({ result: () => complete(...args) }) as unknown as ReturnType<
+        typeof ctx.modelRegistry.streamSimple
+      >,
+  );
+}

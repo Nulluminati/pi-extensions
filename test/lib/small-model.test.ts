@@ -391,6 +391,45 @@ describe("resolveSmallModel", () => {
     );
   });
 
+  it("accepts a virtual model whose provider resolves no API key", async () => {
+    const ctx = createMockCommandContext();
+    const virtualModel = createMockModel({
+      id: "glm-flash-fallback",
+      provider: "virtual-models",
+      api: "pi-virtual",
+      reasoning: true,
+    });
+    ctx.modelRegistry.find = vi.fn(() => virtualModel);
+    ctx.modelRegistry.getApiKeyAndHeaders = vi.fn(async () => ({ ok: true as const }));
+
+    const resolved = await resolveSmallModel(ctx, {
+      configPath: modelConfigPath("virtual-models", "glm-flash-fallback"),
+      env: {},
+    });
+
+    expect(resolved.model).toBe(virtualModel);
+    expect(resolved.auth).toEqual({});
+    expect(resolved.reasoning).toBe("minimal");
+  });
+
+  it("rejects a virtual model whose provider auth fails", async () => {
+    const ctx = createMockCommandContext();
+    ctx.modelRegistry.find = vi.fn(() =>
+      createMockModel({ id: "glm-flash-fallback", provider: "virtual-models", api: "pi-virtual" }),
+    );
+    ctx.modelRegistry.getApiKeyAndHeaders = vi.fn(async () => ({
+      ok: false as const,
+      error: "no auth",
+    }));
+
+    await expect(
+      resolveSmallModel(ctx, {
+        configPath: modelConfigPath("virtual-models", "glm-flash-fallback"),
+        env: {},
+      }),
+    ).rejects.toThrow("No credentials for global small model");
+  });
+
   it("omits reasoning for a non-reasoning model", async () => {
     const ctx = createMockCommandContext();
     ctx.modelRegistry.find = vi.fn(() =>

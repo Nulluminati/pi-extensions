@@ -9,7 +9,7 @@ export function modelLabel(model: { provider?: string; id: string } | undefined)
 
 export function thinkingLevelToReasoning(
   level: "none" | "low" | "medium" | "high" | null | undefined,
-): string | undefined {
+): "low" | "medium" | "high" | undefined {
   if (!level || level === "none") return undefined;
   return level;
 }

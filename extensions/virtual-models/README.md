@@ -46,6 +46,7 @@ Both fixed-family profiles require Pi 1.3.0. They support main sessions and work
 Other extensions can still call classifiers for security checks.
 They select the first eligible provider, retain healthy alternatives across user requests, and stop after their family exhausts its providers.
 They never substitute Sol or the other Flash family. Direct requests also stay within the selected family.
+The global small model can select a fixed-family profile. Each small-model request then routes as a direct request. Pi does not retry or recover a failed direct request.
 
 Both profiles use the quota and temporary-error recovery rules below.
 DeepSeek permits at most four failed agent requests in an uninterrupted failure sequence; GLM permits at most six.

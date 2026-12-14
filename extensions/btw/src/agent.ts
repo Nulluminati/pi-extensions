@@ -1,11 +1,10 @@
 import type {
   AssistantMessage,
   Message,
-  ProviderStreamOptions,
+  SimpleStreamOptions,
   TextContent,
   ToolCall,
 } from "@earendil-works/pi-ai";
-import { stream } from "@earendil-works/pi-ai/compat";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import {
   createBashTool,
@@ -128,14 +127,13 @@ async function runSideTurn(
   for (let turn = 0; turn < maxTurns; turn++) {
     const abort = new AbortController();
     state.abortController = abort;
-    const streamOptions: ProviderStreamOptions = { apiKey: auth.apiKey };
-    if (auth.headers) streamOptions.headers = auth.headers;
-    if (auth.env) streamOptions.env = auth.env;
+    const streamOptions: SimpleStreamOptions = { ...auth };
     streamOptions.signal = abort.signal;
     if (effectiveReasoning) streamOptions.reasoning = effectiveReasoning;
 
-    const eventStream = stream(
-      model as unknown as Parameters<typeof stream>[0],
+    // The registry routes a virtual small model before each request.
+    const eventStream = ctx.modelRegistry.streamSimple(
+      model,
       // Side-thread assistant turns keep only role, content and timestamp, not
       // the provider metadata a full AssistantMessage carries.
       { systemPrompt, tools, messages: workingMessages as Message[] },

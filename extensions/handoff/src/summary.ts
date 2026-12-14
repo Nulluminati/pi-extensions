@@ -1,5 +1,4 @@
 import type { SimpleStreamOptions } from "@earendil-works/pi-ai";
-import { completeSimple } from "@earendil-works/pi-ai/compat";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createTimeoutController } from "../../../lib/fetch-timeout.ts";
 import { resolveSmallModel } from "../../../lib/small-model.ts";
@@ -76,29 +75,30 @@ export async function generateSummary(
   try {
     const resolved = await resolveSmallModel(ctx);
     const options: SimpleStreamOptions = {
-      apiKey: resolved.auth.apiKey,
+      ...resolved.auth,
       maxTokens: SUMMARY_MAX_TOKENS,
       signal: timeout.signal,
       timeoutMs: SUMMARY_TIMEOUT_MS,
     };
-    if (resolved.auth.headers) options.headers = resolved.auth.headers;
-    if (resolved.auth.env) options.env = resolved.auth.env;
     if (resolved.reasoning) options.reasoning = resolved.reasoning;
 
-    const response = await completeSimple(
-      resolved.model,
-      {
-        systemPrompt: buildSummarySystemPrompt(),
-        messages: [
-          {
-            role: "user",
-            content: [{ type: "text", text: buildSummaryUserMessage(transcript, goal) }],
-            timestamp: Date.now(),
-          },
-        ],
-      },
-      options,
-    );
+    // The registry routes a virtual small model before the request.
+    const response = await ctx.modelRegistry
+      .streamSimple(
+        resolved.model,
+        {
+          systemPrompt: buildSummarySystemPrompt(),
+          messages: [
+            {
+              role: "user",
+              content: [{ type: "text", text: buildSummaryUserMessage(transcript, goal) }],
+              timestamp: Date.now(),
+            },
+          ],
+        },
+        options,
+      )
+      .result();
     // The request ran in this session, so its usage counts here, before the
     // handoff replaces the session.
     recordModelUsage(pi, {
@@ -108,7 +108,7 @@ export async function generateSummary(
       usage: response.usage,
     });
 
-    // completeSimple resolves (does not throw) on provider failures, so the
+    // The request resolves (does not throw) on provider failures, so the
     // error has to be read from the stop reason. An abort that came from the
     // timeout (not from the caller) reads as a timeout.
     if (timeout.signal.aborted && !callerSignal?.aborted) {

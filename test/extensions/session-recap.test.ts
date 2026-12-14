@@ -8,7 +8,11 @@ import {
   OMITTED_TRANSCRIPT_MARKER,
 } from "../../extensions/session-recap/src/transcript.ts";
 import { __resetWidgetStrip, STRIP_KEY_ABOVE } from "../../lib/widget-strip.ts";
-import { createMockCommandContext, createMockModel } from "../mocks/context-mocks.ts";
+import {
+  answerRegistryRequests,
+  createMockCommandContext,
+  createMockModel,
+} from "../mocks/context-mocks.ts";
 import { createMockPi } from "../mocks/pi-mocks.ts";
 import {
   firstContentText,
@@ -17,9 +21,14 @@ import {
   sessionEntries,
 } from "../mocks/test-helpers.ts";
 
-vi.mock("@earendil-works/pi-ai/compat", () => ({
-  completeSimple: vi.fn(),
-}));
+// Small-model requests go through ctx.modelRegistry.streamSimple(...).result().
+const completeRequest = vi.fn();
+
+function createContext() {
+  const ctx = createMockCommandContext();
+  answerRegistryRequests(ctx, completeRequest);
+  return ctx;
+}
 
 // Helper to set up TTY mocks for focus reporting tests
 const ttyRestores: Array<() => void> = [];
@@ -191,7 +200,7 @@ describe("session-recap-extension", () => {
   it("session_start attaches focus reporting when TTY is available", async () => {
     const tty = mockTTY();
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     await sessionRecapExtension(mockPi);
 
     const handler = getEventHandler(mockPi, "session_start");
@@ -208,7 +217,7 @@ describe("session-recap-extension", () => {
       if (name === "recap-disable-focus") return true;
       return undefined;
     });
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     await sessionRecapExtension(mockPi);
 
     const handler = getEventHandler(mockPi, "session_start");
@@ -225,7 +234,7 @@ describe("session-recap-extension", () => {
       if (name === "recap-disable") return true;
       return undefined;
     });
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     await sessionRecapExtension(mockPi);
 
     const handler = getEventHandler(mockPi, "session_start");
@@ -236,13 +245,12 @@ describe("session-recap-extension", () => {
   });
 
   it("session_start with resume triggers recap after delay", async () => {
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-    vi.mocked(completeSimple).mockResolvedValueOnce(
+    vi.mocked(completeRequest).mockResolvedValueOnce(
       fauxAssistantMessage([{ type: "text", text: "recap: fixed the auth bug" }]),
     );
 
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildMeaningfulBranch()));
     mockCtx.sessionManager.getLeafId = vi.fn(() => "leaf-1");
     await sessionRecapExtension(mockPi);
@@ -250,12 +258,12 @@ describe("session-recap-extension", () => {
     const handler = getEventHandler(mockPi, "session_start");
     await handler({ type: "session_start", reason: "resume" }, mockCtx);
 
-    // Should not call completeSimple immediately
-    expect(completeSimple).not.toHaveBeenCalled();
+    // Should not call completeRequest immediately
+    expect(completeRequest).not.toHaveBeenCalled();
 
     // Advance past the 300ms delay
     vi.advanceTimersByTime(400);
-    await vi.waitFor(() => expect(completeSimple).toHaveBeenCalled());
+    await vi.waitFor(() => expect(completeRequest).toHaveBeenCalled());
 
     expect(mockCtx.ui.setWidget).toHaveBeenCalledWith(STRIP_KEY_ABOVE, expect.any(Function));
 
@@ -271,13 +279,12 @@ describe("session-recap-extension", () => {
   });
 
   it("session_shutdown before the resume delay cancels the pending recap", async () => {
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-    vi.mocked(completeSimple).mockResolvedValueOnce(
+    vi.mocked(completeRequest).mockResolvedValueOnce(
       fauxAssistantMessage([{ type: "text", text: "recap: fixed the auth bug" }]),
     );
 
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildMeaningfulBranch()));
     mockCtx.sessionManager.getLeafId = vi.fn(() => "leaf-1");
     await sessionRecapExtension(mockPi);
@@ -291,7 +298,7 @@ describe("session-recap-extension", () => {
     await shutdownHandler({ type: "session_shutdown", reason: "quit" }, mockCtx);
 
     await vi.advanceTimersByTimeAsync(400);
-    expect(completeSimple).not.toHaveBeenCalled();
+    expect(completeRequest).not.toHaveBeenCalled();
     expect(
       mockCtx.ui.setWidget.mock.calls.some(
         (call: unknown[]) => call[0] === STRIP_KEY_ABOVE && typeof call[1] === "function",
@@ -300,13 +307,12 @@ describe("session-recap-extension", () => {
   });
 
   it("input cancels the pending resume recap", async () => {
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-    vi.mocked(completeSimple).mockResolvedValueOnce(
+    vi.mocked(completeRequest).mockResolvedValueOnce(
       fauxAssistantMessage([{ type: "text", text: "recap: fixed the auth bug" }]),
     );
 
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildMeaningfulBranch()));
     mockCtx.sessionManager.getLeafId = vi.fn(() => "leaf-1");
     await sessionRecapExtension(mockPi);
@@ -320,7 +326,7 @@ describe("session-recap-extension", () => {
     await inputHandler({ type: "input", text: "continue", source: "interactive" }, mockCtx);
 
     await vi.advanceTimersByTimeAsync(400);
-    expect(completeSimple).not.toHaveBeenCalled();
+    expect(completeRequest).not.toHaveBeenCalled();
     expect(
       mockCtx.ui.setWidget.mock.calls.some(
         (call: unknown[]) => call[0] === STRIP_KEY_ABOVE && typeof call[1] === "function",
@@ -329,13 +335,12 @@ describe("session-recap-extension", () => {
   });
 
   it("turn_start cancels the pending resume recap", async () => {
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-    vi.mocked(completeSimple).mockResolvedValueOnce(
+    vi.mocked(completeRequest).mockResolvedValueOnce(
       fauxAssistantMessage([{ type: "text", text: "recap: fixed the auth bug" }]),
     );
 
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildMeaningfulBranch()));
     mockCtx.sessionManager.getLeafId = vi.fn(() => "leaf-1");
     await sessionRecapExtension(mockPi);
@@ -349,7 +354,7 @@ describe("session-recap-extension", () => {
     await turnStartHandler({ type: "turn_start", turnIndex: 1, timestamp: Date.now() });
 
     await vi.advanceTimersByTimeAsync(400);
-    expect(completeSimple).not.toHaveBeenCalled();
+    expect(completeRequest).not.toHaveBeenCalled();
     expect(
       mockCtx.ui.setWidget.mock.calls.some(
         (call: unknown[]) => call[0] === STRIP_KEY_ABOVE && typeof call[1] === "function",
@@ -358,13 +363,12 @@ describe("session-recap-extension", () => {
   });
 
   it("agent_start cancels the pending resume recap", async () => {
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-    vi.mocked(completeSimple).mockResolvedValueOnce(
+    vi.mocked(completeRequest).mockResolvedValueOnce(
       fauxAssistantMessage([{ type: "text", text: "recap: fixed the auth bug" }]),
     );
 
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildMeaningfulBranch()));
     mockCtx.sessionManager.getLeafId = vi.fn(() => "leaf-1");
     await sessionRecapExtension(mockPi);
@@ -378,7 +382,7 @@ describe("session-recap-extension", () => {
     await agentStartHandler({ type: "agent_start" }, mockCtx);
 
     await vi.advanceTimersByTimeAsync(400);
-    expect(completeSimple).not.toHaveBeenCalled();
+    expect(completeRequest).not.toHaveBeenCalled();
     expect(
       mockCtx.ui.setWidget.mock.calls.some(
         (call: unknown[]) => call[0] === STRIP_KEY_ABOVE && typeof call[1] === "function",
@@ -387,13 +391,12 @@ describe("session-recap-extension", () => {
   });
 
   it("turn_end schedules idle recap", async () => {
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-    vi.mocked(completeSimple).mockResolvedValueOnce(
+    vi.mocked(completeRequest).mockResolvedValueOnce(
       fauxAssistantMessage([{ type: "text", text: "recap: updated the middleware" }]),
     );
 
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildMeaningfulBranch()));
     mockCtx.sessionManager.getLeafId = vi.fn(() => "leaf-1");
     await sessionRecapExtension(mockPi);
@@ -407,23 +410,22 @@ describe("session-recap-extension", () => {
     await turnEndHandler({ type: "turn_end", turnIndex: 1, message: {}, toolResults: [] }, mockCtx);
 
     // Should not call immediately
-    expect(completeSimple).not.toHaveBeenCalled();
+    expect(completeRequest).not.toHaveBeenCalled();
 
     // Advance past idle seconds (default 45s)
     vi.advanceTimersByTime(46000);
-    await vi.waitFor(() => expect(completeSimple).toHaveBeenCalled());
+    await vi.waitFor(() => expect(completeRequest).toHaveBeenCalled());
 
     expect(mockCtx.ui.setWidget).toHaveBeenCalledWith(STRIP_KEY_ABOVE, expect.any(Function));
   });
 
   it("input clears recap and cancels idle timer", async () => {
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-    vi.mocked(completeSimple).mockResolvedValueOnce(
+    vi.mocked(completeRequest).mockResolvedValueOnce(
       fauxAssistantMessage([{ type: "text", text: "recap: did some work" }]),
     );
 
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildMeaningfulBranch()));
     mockCtx.sessionManager.getLeafId = vi.fn(() => "leaf-1");
     await sessionRecapExtension(mockPi);
@@ -445,19 +447,18 @@ describe("session-recap-extension", () => {
         .every(([, content]) => content === undefined),
     ).toBe(true);
 
-    // Advance timers — completeSimple should NOT be called because timer was cleared
+    // Advance timers — completeRequest should NOT be called because timer was cleared
     vi.advanceTimersByTime(60000);
-    expect(completeSimple).not.toHaveBeenCalled();
+    expect(completeRequest).not.toHaveBeenCalled();
   });
 
   it("publishes recap:changed on the event bus when the widget shows and clears", async () => {
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-    vi.mocked(completeSimple).mockResolvedValueOnce(
+    vi.mocked(completeRequest).mockResolvedValueOnce(
       fauxAssistantMessage([{ type: "text", text: "recap: did some work" }]),
     );
 
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildMeaningfulBranch()));
     mockCtx.sessionManager.getLeafId = vi.fn(() => "leaf-1");
     await sessionRecapExtension(mockPi);
@@ -481,7 +482,7 @@ describe("session-recap-extension", () => {
 
   it("agent_start sets active state and clears recap", async () => {
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     await sessionRecapExtension(mockPi);
 
     const agentStartHandler = getEventHandler(mockPi, "agent_start");
@@ -496,13 +497,12 @@ describe("session-recap-extension", () => {
 
   it("agent_end triggers deferred focus recap", async () => {
     const tty = mockTTY();
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-    vi.mocked(completeSimple).mockResolvedValueOnce(
+    vi.mocked(completeRequest).mockResolvedValueOnce(
       fauxAssistantMessage([{ type: "text", text: "recap: completed the task" }]),
     );
 
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildMeaningfulBranch()));
     mockCtx.sessionManager.getLeafId = vi.fn(() => "leaf-1");
     await sessionRecapExtension(mockPi);
@@ -524,17 +524,16 @@ describe("session-recap-extension", () => {
     const agentEndHandler = getEventHandler(mockPi, "agent_end");
     await agentEndHandler({ type: "agent_end", messages: [] }, mockCtx);
 
-    await vi.waitFor(() => expect(completeSimple).toHaveBeenCalled());
+    await vi.waitFor(() => expect(completeRequest).toHaveBeenCalled());
   });
 
   it("turn_start cancels pending idle recap", async () => {
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-    vi.mocked(completeSimple).mockResolvedValueOnce(
+    vi.mocked(completeRequest).mockResolvedValueOnce(
       fauxAssistantMessage([{ type: "text", text: "recap: some work" }]),
     );
 
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildMeaningfulBranch()));
     mockCtx.sessionManager.getLeafId = vi.fn(() => "leaf-1");
     await sessionRecapExtension(mockPi);
@@ -551,17 +550,16 @@ describe("session-recap-extension", () => {
 
     // Advance timers — should not fire because turn_start cleared it
     vi.advanceTimersByTime(60000);
-    expect(completeSimple).not.toHaveBeenCalled();
+    expect(completeRequest).not.toHaveBeenCalled();
   });
 
   it("/recap command generates manual recap", async () => {
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-    vi.mocked(completeSimple).mockResolvedValueOnce(
+    vi.mocked(completeRequest).mockResolvedValueOnce(
       fauxAssistantMessage([{ type: "text", text: "recap: manual recap here" }]),
     );
 
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildMeaningfulBranch()));
     mockCtx.sessionManager.getLeafId = vi.fn(() => "leaf-1");
     await sessionRecapExtension(mockPi);
@@ -569,7 +567,7 @@ describe("session-recap-extension", () => {
     const handler = getCommandHandler(mockPi, "recap");
     await handler("", mockCtx);
 
-    await vi.waitFor(() => expect(completeSimple).toHaveBeenCalled());
+    await vi.waitFor(() => expect(completeRequest).toHaveBeenCalled());
     expect(mockCtx.ui.setWidget).toHaveBeenCalledWith(STRIP_KEY_ABOVE, expect.any(Function));
 
     // Verify the factory renders content with the recap text
@@ -584,12 +582,11 @@ describe("session-recap-extension", () => {
   });
 
   it("idle recap firing mid-generation does not abort an in-flight /recap", async () => {
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
     const { gated, release: releaseGeneration } = gateGeneration();
-    vi.mocked(completeSimple).mockImplementationOnce(() => gated);
+    vi.mocked(completeRequest).mockImplementationOnce(() => gated);
 
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildMeaningfulBranch()));
     mockCtx.sessionManager.getLeafId = vi.fn(() => "leaf-1");
     await sessionRecapExtension(mockPi);
@@ -597,14 +594,14 @@ describe("session-recap-extension", () => {
     // Slash commands run before the input event, so the idle timer survives
     // typing /recap and can fire while the manual recap is generating.
     const recapDone = getCommandHandler(mockPi, "recap")("", mockCtx);
-    await vi.waitFor(() => expect(completeSimple).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(completeRequest).toHaveBeenCalledTimes(1));
 
     const turnEndHandler = getEventHandler(mockPi, "turn_end");
     await turnEndHandler({ type: "turn_end", turnIndex: 1, message: {}, toolResults: [] }, mockCtx);
     vi.advanceTimersByTime(46000);
 
     // The idle trigger must yield to the manual recap, not abort it
-    expect(completeSimple).toHaveBeenCalledTimes(1);
+    expect(completeRequest).toHaveBeenCalledTimes(1);
 
     releaseGeneration(fauxAssistantMessage([{ type: "text", text: "recap: manual wins" }]));
     await recapDone;
@@ -613,32 +610,29 @@ describe("session-recap-extension", () => {
   });
 
   it("/recap with an empty transcript notifies instead of silently doing nothing", async () => {
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries([]));
     await sessionRecapExtension(mockPi);
 
     await getCommandHandler(mockPi, "recap")("", mockCtx);
 
     expect(mockCtx.ui.notify).toHaveBeenCalledWith("Nothing to recap yet.", "info");
-    expect(completeSimple).not.toHaveBeenCalled();
+    expect(completeRequest).not.toHaveBeenCalled();
   });
 
   it("/recap reports when generation returns no output", async () => {
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-    vi.mocked(completeSimple).mockResolvedValueOnce(fauxAssistantMessage([]));
+    vi.mocked(completeRequest).mockResolvedValueOnce(fauxAssistantMessage([]));
 
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildMeaningfulBranch()));
     mockCtx.sessionManager.getLeafId = vi.fn(() => "leaf-1");
     await sessionRecapExtension(mockPi);
 
     await getCommandHandler(mockPi, "recap")("", mockCtx);
 
-    await vi.waitFor(() => expect(completeSimple).toHaveBeenCalled());
+    await vi.waitFor(() => expect(completeRequest).toHaveBeenCalled());
     expect(mockCtx.ui.notify).toHaveBeenCalledWith(
       "Recap generation returned no output.",
       "warning",
@@ -647,18 +641,17 @@ describe("session-recap-extension", () => {
   });
 
   it("/recap still shows when only a custom entry (e.g. todos-state) is appended during generation", async () => {
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
     const { gated, release: releaseGeneration } = gateGeneration();
-    vi.mocked(completeSimple).mockImplementationOnce(() => gated);
+    vi.mocked(completeRequest).mockImplementationOnce(() => gated);
 
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildMeaningfulBranch()));
     mockCtx.sessionManager.getLeafId = vi.fn(() => "leaf-1");
     await sessionRecapExtension(mockPi);
 
     const recapDone = getCommandHandler(mockPi, "recap")("", mockCtx);
-    await vi.waitFor(() => expect(completeSimple).toHaveBeenCalled());
+    await vi.waitFor(() => expect(completeRequest).toHaveBeenCalled());
 
     // Simulate the todo tool persisting state mid-generation: the leaf
     // advances but no new conversation content appears.
@@ -677,18 +670,17 @@ describe("session-recap-extension", () => {
   });
 
   it("/recap drops the recap when a new message lands during generation", async () => {
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
     const { gated, release: releaseGeneration } = gateGeneration();
-    vi.mocked(completeSimple).mockImplementationOnce(() => gated);
+    vi.mocked(completeRequest).mockImplementationOnce(() => gated);
 
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildMeaningfulBranch()));
     mockCtx.sessionManager.getLeafId = vi.fn(() => "leaf-1");
     await sessionRecapExtension(mockPi);
 
     const recapDone = getCommandHandler(mockPi, "recap")("", mockCtx);
-    await vi.waitFor(() => expect(completeSimple).toHaveBeenCalled());
+    await vi.waitFor(() => expect(completeRequest).toHaveBeenCalled());
 
     // A new user message means the conversation moved on; the recap is stale.
     mockCtx.sessionManager.getLeafId = vi.fn(() => "leaf-2");
@@ -710,12 +702,11 @@ describe("session-recap-extension", () => {
   });
 
   it("uses the global small model instead of the active model", async () => {
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-    vi.mocked(completeSimple).mockResolvedValueOnce(
+    vi.mocked(completeRequest).mockResolvedValueOnce(
       fauxAssistantMessage([{ type: "text", text: "recap: used the small model" }]),
     );
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     const activeModel = mockCtx.model;
     const smallModel = createMockModel({
       id: "small-model",
@@ -729,22 +720,49 @@ describe("session-recap-extension", () => {
     await sessionRecapExtension(mockPi);
 
     await getCommandHandler(mockPi, "recap")("", mockCtx);
-    await vi.waitFor(() => expect(completeSimple).toHaveBeenCalled());
+    await vi.waitFor(() => expect(completeRequest).toHaveBeenCalled());
 
-    expect(completeSimple).toHaveBeenCalledWith(
+    expect(completeRequest).toHaveBeenCalledWith(
       smallModel,
       expect.anything(),
       expect.objectContaining({ apiKey: "test-key", reasoning: "minimal", maxTokens: 256 }),
     );
-    expect(completeSimple).not.toHaveBeenCalledWith(
+    expect(completeRequest).not.toHaveBeenCalledWith(
       activeModel,
       expect.anything(),
       expect.anything(),
     );
   });
 
+  it("sends a virtual small model to the registry without an API key", async () => {
+    vi.mocked(completeRequest).mockResolvedValueOnce(
+      fauxAssistantMessage([{ type: "text", text: "recap: routed the small model" }]),
+    );
+    const mockPi = createMockPi();
+    const mockCtx = createContext();
+    const virtualModel = createMockModel({
+      id: "glm-flash-fallback",
+      provider: "virtual-models",
+      api: "pi-virtual",
+      reasoning: true,
+    });
+    vi.stubEnv("PI_SMALL_MODEL", "virtual-models/glm-flash-fallback");
+    mockCtx.modelRegistry.find = vi.fn(() => virtualModel);
+    mockCtx.modelRegistry.getApiKeyAndHeaders = vi.fn(async () => ({ ok: true as const }));
+    mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildMeaningfulBranch()));
+    mockCtx.sessionManager.getLeafId = vi.fn(() => "leaf-1");
+    await sessionRecapExtension(mockPi);
+
+    await getCommandHandler(mockPi, "recap")("", mockCtx);
+    await vi.waitFor(() => expect(completeRequest).toHaveBeenCalled());
+
+    const [usedModel, , options] = vi.mocked(completeRequest).mock.calls[0];
+    expect(usedModel).toBe(virtualModel);
+    expect(options).not.toHaveProperty("apiKey");
+    expect(options).toMatchObject({ reasoning: "minimal", maxTokens: 256 });
+  });
+
   it("records the recap request's usage in the session", async () => {
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
     const usage = {
       input: 300,
       output: 30,
@@ -753,14 +771,14 @@ describe("session-recap-extension", () => {
       totalTokens: 330,
       cost: { input: 0.003, output: 0.001, cacheRead: 0, cacheWrite: 0, total: 0.004 },
     };
-    vi.mocked(completeSimple).mockResolvedValueOnce({
+    vi.mocked(completeRequest).mockResolvedValueOnce({
       ...fauxAssistantMessage([{ type: "text", text: "recap: counted the usage" }]),
       provider: "small-provider",
       model: "small-model",
       usage,
     });
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildMeaningfulBranch()));
     mockCtx.sessionManager.getLeafId = vi.fn(() => "leaf-1");
     await sessionRecapExtension(mockPi);
@@ -778,9 +796,8 @@ describe("session-recap-extension", () => {
   });
 
   it("manual recap reports an unavailable global small model without falling back", async () => {
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCtx.modelRegistry.find = vi.fn(() => undefined);
     mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildMeaningfulBranch()));
     mockCtx.sessionManager.getLeafId = vi.fn(() => "leaf-1");
@@ -794,13 +811,13 @@ describe("session-recap-extension", () => {
       ),
     );
 
-    expect(completeSimple).not.toHaveBeenCalled();
+    expect(completeRequest).not.toHaveBeenCalled();
   });
 
   it("background idle recap failure notifies once with the cause and keeps logging", async () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCtx.modelRegistry.find = vi.fn(() => undefined);
     mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildMeaningfulBranch()));
     mockCtx.sessionManager.getLeafId = vi.fn(() => "leaf-1");
@@ -830,12 +847,11 @@ describe("session-recap-extension", () => {
   });
 
   it("a successful recap re-arms the background failure notification", async () => {
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-    vi.mocked(completeSimple).mockResolvedValue(
+    vi.mocked(completeRequest).mockResolvedValue(
       fauxAssistantMessage([{ type: "text", text: "recap: did some work" }]),
     );
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     const smallModel = createMockModel({
       id: "small-model",
       provider: "small-provider",
@@ -860,7 +876,7 @@ describe("session-recap-extension", () => {
     modelAvailable = true;
     await turnEndHandler({ type: "turn_end", turnIndex: 2, message: {}, toolResults: [] }, mockCtx);
     vi.advanceTimersByTime(46000);
-    await vi.waitFor(() => expect(completeSimple).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(completeRequest).toHaveBeenCalledTimes(1));
     expect(mockCtx.ui.setWidget).toHaveBeenCalledWith(STRIP_KEY_ABOVE, expect.any(Function));
 
     // The model disappears again: the next failure notifies a second time.
@@ -871,13 +887,12 @@ describe("session-recap-extension", () => {
   });
 
   it("does not generate recap when there is no meaningful activity", async () => {
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-    vi.mocked(completeSimple).mockResolvedValueOnce(
+    vi.mocked(completeRequest).mockResolvedValueOnce(
       fauxAssistantMessage([{ type: "text", text: "recap: no activity" }]),
     );
 
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     // Branch with only a short assistant message (< 50 words)
     mockCtx.sessionManager.getBranch = vi.fn(() =>
       sessionEntries([
@@ -900,13 +915,13 @@ describe("session-recap-extension", () => {
     await turnEndHandler({ type: "turn_end", turnIndex: 1, message: {}, toolResults: [] }, mockCtx);
 
     vi.advanceTimersByTime(60000);
-    expect(completeSimple).not.toHaveBeenCalled();
+    expect(completeRequest).not.toHaveBeenCalled();
   });
 
   it("session_shutdown detaches focus reporting and clears state", async () => {
     const tty = mockTTY();
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     await sessionRecapExtension(mockPi);
 
     // Start session to attach focus
@@ -930,13 +945,12 @@ describe("session-recap-extension", () => {
 
   it("focus out during active agent defers recap", async () => {
     const tty = mockTTY();
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-    vi.mocked(completeSimple).mockResolvedValueOnce(
+    vi.mocked(completeRequest).mockResolvedValueOnce(
       fauxAssistantMessage([{ type: "text", text: "recap: completed the task" }]),
     );
 
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildMeaningfulBranch()));
     mockCtx.sessionManager.getLeafId = vi.fn(() => "leaf-1");
     await sessionRecapExtension(mockPi);
@@ -954,26 +968,25 @@ describe("session-recap-extension", () => {
     expect(listener).toBeDefined();
     listener!(Buffer.from("\x1b[O"));
 
-    // Should NOT call completeSimple yet (deferred)
-    expect(completeSimple).not.toHaveBeenCalled();
+    // Should NOT call completeRequest yet (deferred)
+    expect(completeRequest).not.toHaveBeenCalled();
 
     // Agent ends
     const agentEndHandler = getEventHandler(mockPi, "agent_end");
     await agentEndHandler({ type: "agent_end", messages: [] }, mockCtx);
 
     // Now it should call
-    await vi.waitFor(() => expect(completeSimple).toHaveBeenCalled());
+    await vi.waitFor(() => expect(completeRequest).toHaveBeenCalled());
   });
 
   it("quick focus glance does not show recap", async () => {
     const tty = mockTTY();
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-    vi.mocked(completeSimple).mockResolvedValueOnce(
+    vi.mocked(completeRequest).mockResolvedValueOnce(
       fauxAssistantMessage([{ type: "text", text: "recap: some work done" }]),
     );
 
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildMeaningfulBranch()));
     mockCtx.sessionManager.getLeafId = vi.fn(() => "leaf-1");
     await sessionRecapExtension(mockPi);
@@ -987,7 +1000,7 @@ describe("session-recap-extension", () => {
     listener!(Buffer.from("\x1b[O"));
 
     // Wait for recap to be generated
-    await vi.waitFor(() => expect(completeSimple).toHaveBeenCalled());
+    await vi.waitFor(() => expect(completeRequest).toHaveBeenCalled());
 
     // Focus back in quickly (< 3s min)
     vi.advanceTimersByTime(1000);
@@ -1005,8 +1018,7 @@ describe("session-recap-extension", () => {
     "invalid recap-focus-min-seconds value %s falls back to the default gate",
     async (invalidValue) => {
       const tty = mockTTY();
-      const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-      vi.mocked(completeSimple).mockResolvedValueOnce(
+      vi.mocked(completeRequest).mockResolvedValueOnce(
         fauxAssistantMessage([{ type: "text", text: "recap: some work done" }]),
       );
 
@@ -1015,7 +1027,7 @@ describe("session-recap-extension", () => {
         if (name === "recap-focus-min-seconds") return invalidValue;
         return undefined;
       });
-      const mockCtx = createMockCommandContext();
+      const mockCtx = createContext();
       mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildMeaningfulBranch()));
       mockCtx.sessionManager.getLeafId = vi.fn(() => "leaf-1");
       await sessionRecapExtension(mockPi);
@@ -1027,7 +1039,7 @@ describe("session-recap-extension", () => {
       expect(listener).toBeDefined();
       listener!(Buffer.from("\x1b[O"));
 
-      await vi.waitFor(() => expect(completeSimple).toHaveBeenCalled());
+      await vi.waitFor(() => expect(completeRequest).toHaveBeenCalled());
 
       // A 1 s glance stays below the 3 s default and must not show the recap
       vi.advanceTimersByTime(1000);
@@ -1042,8 +1054,7 @@ describe("session-recap-extension", () => {
 
   it("a valid recap-focus-min-seconds value below the glance length still shows the recap", async () => {
     const tty = mockTTY();
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-    vi.mocked(completeSimple).mockResolvedValueOnce(
+    vi.mocked(completeRequest).mockResolvedValueOnce(
       fauxAssistantMessage([{ type: "text", text: "recap: some work done" }]),
     );
 
@@ -1052,7 +1063,7 @@ describe("session-recap-extension", () => {
       if (name === "recap-focus-min-seconds") return "1";
       return undefined;
     });
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildMeaningfulBranch()));
     mockCtx.sessionManager.getLeafId = vi.fn(() => "leaf-1");
     await sessionRecapExtension(mockPi);
@@ -1064,7 +1075,7 @@ describe("session-recap-extension", () => {
     expect(listener).toBeDefined();
     listener!(Buffer.from("\x1b[O"));
 
-    await vi.waitFor(() => expect(completeSimple).toHaveBeenCalled());
+    await vi.waitFor(() => expect(completeRequest).toHaveBeenCalled());
 
     // 1 s meets the configured 1 s minimum, so the recap shows
     vi.advanceTimersByTime(1000);
@@ -1079,21 +1090,20 @@ describe("session-recap-extension", () => {
   // --- Prompt budget tests ---
 
   it("sends the newest steps when the turn transcript exceeds the prompt budget", async () => {
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-    vi.mocked(completeSimple).mockResolvedValueOnce(
+    vi.mocked(completeRequest).mockResolvedValueOnce(
       fauxAssistantMessage([{ type: "text", text: "recap: renamed the broker module" }]),
     );
 
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildLongTurnBranch()));
     mockCtx.sessionManager.getLeafId = vi.fn(() => "leaf-long");
     await sessionRecapExtension(mockPi);
 
     await getCommandHandler(mockPi, "recap")("", mockCtx);
-    await vi.waitFor(() => expect(completeSimple).toHaveBeenCalled());
+    await vi.waitFor(() => expect(completeRequest).toHaveBeenCalled());
 
-    const prompt = firstContentText(vi.mocked(completeSimple).mock.calls[0][1].messages[0]) ?? "";
+    const prompt = firstContentText(vi.mocked(completeRequest).mock.calls[0][1].messages[0]) ?? "";
     expect(prompt).toContain("ZEBRA_FINAL_STEP");
     expect(prompt).not.toContain("ZEBRA_FIRST_STEP");
     expect(prompt).toContain("[earlier transcript omitted]");
@@ -1101,13 +1111,12 @@ describe("session-recap-extension", () => {
   });
 
   it("resume recap of a long session covers where the session left off", async () => {
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-    vi.mocked(completeSimple).mockResolvedValueOnce(
+    vi.mocked(completeRequest).mockResolvedValueOnce(
       fauxAssistantMessage([{ type: "text", text: "recap: renamed the broker module" }]),
     );
 
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildLongTurnBranch()));
     mockCtx.sessionManager.getLeafId = vi.fn(() => "leaf-long");
     await sessionRecapExtension(mockPi);
@@ -1117,9 +1126,9 @@ describe("session-recap-extension", () => {
       mockCtx,
     );
     vi.advanceTimersByTime(400);
-    await vi.waitFor(() => expect(completeSimple).toHaveBeenCalled());
+    await vi.waitFor(() => expect(completeRequest).toHaveBeenCalled());
 
-    const prompt = firstContentText(vi.mocked(completeSimple).mock.calls[0][1].messages[0]) ?? "";
+    const prompt = firstContentText(vi.mocked(completeRequest).mock.calls[0][1].messages[0]) ?? "";
     expect(prompt).toContain("ZEBRA_FINAL_STEP");
     expect(prompt.length).toBeLessThan(PROMPT_LENGTH_BOUND);
   });
@@ -1127,14 +1136,13 @@ describe("session-recap-extension", () => {
   // --- Wrapping tests ---
 
   it("wraps long recap text via render width", async () => {
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
     const longRecap = `recap: ${"x".repeat(300)}. Next: do something.`;
-    vi.mocked(completeSimple).mockResolvedValueOnce(
+    vi.mocked(completeRequest).mockResolvedValueOnce(
       fauxAssistantMessage([{ type: "text", text: longRecap }]),
     );
 
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildMeaningfulBranch()));
     mockCtx.sessionManager.getLeafId = vi.fn(() => "leaf-1");
     await sessionRecapExtension(mockPi);
@@ -1142,7 +1150,7 @@ describe("session-recap-extension", () => {
     const handler = getCommandHandler(mockPi, "recap");
     await handler("", mockCtx);
 
-    await vi.waitFor(() => expect(completeSimple).toHaveBeenCalled());
+    await vi.waitFor(() => expect(completeRequest).toHaveBeenCalled());
 
     // Check that the factory widget was set
     const widgetCalls = (mockCtx.ui.setWidget as ReturnType<typeof vi.fn>).mock.calls.filter(

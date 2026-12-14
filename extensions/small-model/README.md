@@ -69,6 +69,12 @@ The extension watches the config directory. Changes made by another Pi process o
 
 Consumers do not fall back to the active chat model. A missing model or credential stops the background task and reports the configuration error. This prevents an expensive main model from being used silently.
 
+## Virtual models
+
+The small model can be a virtual model, such as `virtual-models/glm-flash-fallback`. A virtual model has no API key of its own. Consumers send each request through `ctx.modelRegistry.streamSimple()`, and Pi asks the router for a physical model with credentials. The request then uses that model's credentials.
+
+Pi routes these requests with the reason `direct`. Pi does not retry a failed direct request, so a provider failure stops that one background task. The next request routes again. The router knows only the failures recorded in the session messages, not the failures of earlier small-model requests.
+
 ## Pi APIs used
 
 | API | Purpose |
@@ -79,4 +85,5 @@ Consumers do not fall back to the active chat model. A missing model or credenti
 | `ctx.modelRegistry.getAvailable()` | Lists authenticated text models |
 | `ctx.modelRegistry.find()` | Resolves the configured provider and model ID |
 | `ctx.modelRegistry.getApiKeyAndHeaders()` | Validates credentials for consumers |
+| `ctx.modelRegistry.streamSimple()` | Sends consumer requests and routes a virtual small model |
 | `ctx.ui.setStatus()` | Publishes the fallback status used when the bundled status bar is disabled |

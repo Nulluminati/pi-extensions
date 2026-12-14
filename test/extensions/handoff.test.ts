@@ -5,7 +5,11 @@ import type { ExtensionCommandContext, ExtensionContext } from "@earendil-works/
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import handoffExtension from "../../extensions/handoff/handoff.ts";
 import { generateSummary } from "../../extensions/handoff/src/summary.ts";
-import { createMockCommandContext, createMockModel } from "../mocks/context-mocks.ts";
+import {
+  answerRegistryRequests,
+  createMockCommandContext,
+  createMockModel,
+} from "../mocks/context-mocks.ts";
 import { mockFn } from "../mocks/mock-types.ts";
 import { createMockPi } from "../mocks/pi-mocks.ts";
 import {
@@ -23,9 +27,14 @@ const { SessionManager } = await vi.importActual<typeof import("@earendil-works/
   "@earendil-works/pi-coding-agent",
 );
 
-vi.mock("@earendil-works/pi-ai/compat", () => ({
-  completeSimple: vi.fn(),
-}));
+// Small-model requests go through ctx.modelRegistry.streamSimple(...).result().
+const completeRequest = vi.fn();
+
+function createContext() {
+  const ctx = createMockCommandContext();
+  answerRegistryRequests(ctx, completeRequest);
+  return ctx;
+}
 
 function buildBranch(): unknown[] {
   return [
@@ -109,7 +118,7 @@ describe("handoff-extension", () => {
 
   it("drafts a summary when called without a goal", async () => {
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCustomResolvesOnDone(mockCtx);
     const setupSessionManager = SessionManager.inMemory();
     vi.spyOn(setupSessionManager, "appendSessionInfo");
@@ -123,8 +132,7 @@ describe("handoff-extension", () => {
       },
     );
 
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-    vi.mocked(completeSimple).mockResolvedValue(
+    vi.mocked(completeRequest).mockResolvedValue(
       fauxAssistantMessage([{ type: "text", text: "summary text" }]),
     );
 
@@ -134,7 +142,7 @@ describe("handoff-extension", () => {
     expect(mockCtx.ui.custom).toHaveBeenCalledTimes(1);
     expect(mockCtx.ui.editor).toHaveBeenCalledWith("Review handoff prompt", "summary text");
     // The summary prompt omits the goal line and steers from the transcript.
-    const request = firstContentText(vi.mocked(completeSimple).mock.calls[0][1].messages[0]) ?? "";
+    const request = firstContentText(vi.mocked(completeRequest).mock.calls[0][1].messages[0]) ?? "";
     expect(request).not.toContain("Goal for the new session");
     // The session falls back to the generic name.
     expect(setupSessionManager.appendSessionInfo).toHaveBeenCalledWith("Handoff session");
@@ -142,7 +150,7 @@ describe("handoff-extension", () => {
 
   it("errors when goal exceeds max length", async () => {
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
 
     await runHandoff(mockPi, mockCtx, "x".repeat(4001));
 
@@ -152,7 +160,7 @@ describe("handoff-extension", () => {
 
   it("errors when the global small model is unavailable without using the active model", async () => {
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCustomResolvesOnDone(mockCtx);
     mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildBranch()));
     mockCtx.modelRegistry.find = vi.fn(() => undefined);
@@ -163,13 +171,12 @@ describe("handoff-extension", () => {
       expect.stringContaining("Global small model not found"),
       "error",
     );
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-    expect(completeSimple).not.toHaveBeenCalled();
+    expect(completeRequest).not.toHaveBeenCalled();
   });
 
   it("errors when there is no conversation to hand off", async () => {
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries([]));
 
     await runHandoff(mockPi, mockCtx, "finish the refactor");
@@ -179,7 +186,7 @@ describe("handoff-extension", () => {
 
   it("shows an inline loading modal while the summary is generating", async () => {
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildBranch()));
     mockCtx.sessionManager.getSessionFile = vi.fn(() => "/sessions/old.json");
     mockCtx.ui.editor = vi.fn(() => Promise.resolve("edited summary"));
@@ -192,8 +199,7 @@ describe("handoff-extension", () => {
       });
     });
 
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-    vi.mocked(completeSimple).mockResolvedValue(
+    vi.mocked(completeRequest).mockResolvedValue(
       fauxAssistantMessage([{ type: "text", text: "summary text" }]),
     );
 
@@ -209,7 +215,7 @@ describe("handoff-extension", () => {
 
   it("prioritizes recent transcript segments when the transcript exceeds the budget", async () => {
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCustomResolvesOnDone(mockCtx);
     mockCtx.sessionManager.getBranch = vi.fn(() =>
       sessionEntries([
@@ -243,14 +249,13 @@ describe("handoff-extension", () => {
     );
     mockCtx.ui.editor = vi.fn(() => Promise.resolve(undefined));
 
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-    vi.mocked(completeSimple).mockResolvedValue(
+    vi.mocked(completeRequest).mockResolvedValue(
       fauxAssistantMessage([{ type: "text", text: "summary text" }]),
     );
 
     await runHandoff(mockPi, mockCtx, "finish the refactor");
 
-    const request = firstContentText(vi.mocked(completeSimple).mock.calls[0][1].messages[0]) ?? "";
+    const request = firstContentText(vi.mocked(completeRequest).mock.calls[0][1].messages[0]) ?? "";
     const transcript = request.match(
       /<conversation_transcript>\n([\s\S]*)\n<\/conversation_transcript>/,
     )?.[1];
@@ -263,7 +268,7 @@ describe("handoff-extension", () => {
 
   it("joins multiple text blocks in one message with newlines", async () => {
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCustomResolvesOnDone(mockCtx);
     mockCtx.sessionManager.getBranch = vi.fn(() =>
       sessionEntries([
@@ -288,14 +293,13 @@ describe("handoff-extension", () => {
     );
     mockCtx.ui.editor = vi.fn(() => Promise.resolve(undefined));
 
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-    vi.mocked(completeSimple).mockResolvedValue(
+    vi.mocked(completeRequest).mockResolvedValue(
       fauxAssistantMessage([{ type: "text", text: "summary text" }]),
     );
 
     await runHandoff(mockPi, mockCtx, "finish the refactor");
 
-    const request = firstContentText(vi.mocked(completeSimple).mock.calls[0][1].messages[0]) ?? "";
+    const request = firstContentText(vi.mocked(completeRequest).mock.calls[0][1].messages[0]) ?? "";
     const transcript = request.match(
       /<conversation_transcript>\n([\s\S]*)\n<\/conversation_transcript>/,
     )?.[1];
@@ -304,7 +308,7 @@ describe("handoff-extension", () => {
 
   it("performs a full handoff with the global small model in UI mode", async () => {
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCustomResolvesOnDone(mockCtx);
     const activeModel = mockCtx.model;
     const smallModel = createMockModel({
@@ -319,14 +323,13 @@ describe("handoff-extension", () => {
     mockCtx.sessionManager.getSessionFile = vi.fn(() => "/sessions/old.json");
     mockCtx.ui.editor = vi.fn(() => Promise.resolve("edited summary"));
 
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-    vi.mocked(completeSimple).mockResolvedValue(
+    vi.mocked(completeRequest).mockResolvedValue(
       fauxAssistantMessage([{ type: "text", text: "summary text" }]),
     );
 
     await runHandoff(mockPi, mockCtx, "finish the refactor");
 
-    expect(completeSimple).toHaveBeenCalledWith(
+    expect(completeRequest).toHaveBeenCalledWith(
       smallModel,
       expect.objectContaining({
         systemPrompt: expect.stringContaining("handoff summaries"),
@@ -339,7 +342,7 @@ describe("handoff-extension", () => {
       }),
       expect.objectContaining({ apiKey: "test-key", maxTokens: 2048, reasoning: "minimal" }),
     );
-    expect(completeSimple).not.toHaveBeenCalledWith(
+    expect(completeRequest).not.toHaveBeenCalledWith(
       activeModel,
       expect.anything(),
       expect.anything(),
@@ -358,7 +361,7 @@ describe("handoff-extension", () => {
 
   it("records the summary request's usage in the old session before the new one starts", async () => {
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCustomResolvesOnDone(mockCtx);
     mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildBranch()));
     mockCtx.ui.editor = vi.fn(() => Promise.resolve("edited summary"));
@@ -370,8 +373,7 @@ describe("handoff-extension", () => {
       totalTokens: 1020,
       cost: { input: 0.009, output: 0.003, cacheRead: 0, cacheWrite: 0, total: 0.012 },
     };
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-    vi.mocked(completeSimple).mockResolvedValue({
+    vi.mocked(completeRequest).mockResolvedValue({
       ...fauxAssistantMessage([{ type: "text", text: "summary text" }]),
       provider: "small-provider",
       model: "small-model",
@@ -394,11 +396,10 @@ describe("handoff-extension", () => {
 
   it("records the usage of a summary request that returns no text", async () => {
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCustomResolvesOnDone(mockCtx);
     mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildBranch()));
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-    vi.mocked(completeSimple).mockResolvedValue({
+    vi.mocked(completeRequest).mockResolvedValue({
       ...fauxAssistantMessage([]),
       provider: "small-provider",
       model: "small-model",
@@ -422,10 +423,10 @@ describe("handoff-extension", () => {
 
   it("uses only replacement-session APIs after creating the new session", async () => {
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCustomResolvesOnDone(mockCtx);
     const replacementCtx = {
-      ...createMockCommandContext(),
+      ...createContext(),
       sendMessage: vi.fn(),
       sendUserMessage: vi.fn(),
     };
@@ -448,8 +449,7 @@ describe("handoff-extension", () => {
       },
     );
 
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-    vi.mocked(completeSimple).mockResolvedValue(
+    vi.mocked(completeRequest).mockResolvedValue(
       fauxAssistantMessage([{ type: "text", text: "summary text" }]),
     );
 
@@ -471,7 +471,7 @@ describe("handoff-extension", () => {
     "reports that handoff needs an interactive session in %s mode",
     async (mode) => {
       const mockPi = createMockPi();
-      const mockCtx = createMockCommandContext();
+      const mockCtx = createContext();
       mockCtx.hasUI = false;
       mockCtx.mode = mode;
       mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildBranch()));
@@ -479,15 +479,13 @@ describe("handoff-extension", () => {
       const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
       const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 
-      const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-
       await runHandoff(mockPi, mockCtx, "finish the refactor");
 
       expect(errorSpy).toHaveBeenCalledWith(
         "handoff needs an interactive session (TUI or RPC mode).",
       );
       expect(logSpy).not.toHaveBeenCalled();
-      expect(completeSimple).not.toHaveBeenCalled();
+      expect(completeRequest).not.toHaveBeenCalled();
       expect(mockCtx.newSession).not.toHaveBeenCalled();
       expect(mockPi.setSessionName).not.toHaveBeenCalled();
 
@@ -498,13 +496,12 @@ describe("handoff-extension", () => {
 
   it("cancels when the editor is dismissed", async () => {
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCustomResolvesOnDone(mockCtx);
     mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildBranch()));
     mockCtx.ui.editor = vi.fn(() => Promise.resolve(undefined));
 
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-    vi.mocked(completeSimple).mockResolvedValue(
+    vi.mocked(completeRequest).mockResolvedValue(
       fauxAssistantMessage([{ type: "text", text: "summary text" }]),
     );
 
@@ -516,12 +513,11 @@ describe("handoff-extension", () => {
 
   it("notifies on LLM error and does not create a session", async () => {
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCustomResolvesOnDone(mockCtx);
     mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildBranch()));
 
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-    vi.mocked(completeSimple).mockRejectedValue(new Error("rate limited"));
+    vi.mocked(completeRequest).mockRejectedValue(new Error("rate limited"));
 
     await runHandoff(mockPi, mockCtx, "finish the refactor");
 
@@ -534,12 +530,11 @@ describe("handoff-extension", () => {
 
   it("notifies when the model returns empty content", async () => {
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCustomResolvesOnDone(mockCtx);
     mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildBranch()));
 
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-    vi.mocked(completeSimple).mockResolvedValue(fauxAssistantMessage([]));
+    vi.mocked(completeRequest).mockResolvedValue(fauxAssistantMessage([]));
 
     await runHandoff(mockPi, mockCtx, "finish the refactor");
 
@@ -551,12 +546,11 @@ describe("handoff-extension", () => {
 
   it("notifies with the provider error when the request fails", async () => {
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCustomResolvesOnDone(mockCtx);
     mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildBranch()));
 
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-    vi.mocked(completeSimple).mockResolvedValue(
+    vi.mocked(completeRequest).mockResolvedValue(
       fauxAssistantMessage([], {
         stopReason: "error",
         errorMessage: "401 Unauthorized: invalid api key",
@@ -574,12 +568,11 @@ describe("handoff-extension", () => {
 
   it("notifies with the stop reason when an aborted request has no error message", async () => {
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCustomResolvesOnDone(mockCtx);
     mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildBranch()));
 
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-    vi.mocked(completeSimple).mockResolvedValue(
+    vi.mocked(completeRequest).mockResolvedValue(
       fauxAssistantMessage([], { stopReason: "aborted" }),
     );
 
@@ -596,7 +589,7 @@ describe("handoff-extension", () => {
     // rpc-mode.js implements ui.custom() as `async custom() { return undefined; }`
     // while hasUI stays true, so the modal must be gated on ctx.mode.
     function mockCtxWithoutCustomModal() {
-      const mockCtx = createMockCommandContext();
+      const mockCtx = createContext();
       mockCtx.mode = "rpc";
       mockCtx.ui.custom = mockFn(async () => undefined);
       mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildBranch()));
@@ -610,8 +603,7 @@ describe("handoff-extension", () => {
       const mockPi = createMockPi();
       const mockCtx = mockCtxWithoutCustomModal();
 
-      const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-      vi.mocked(completeSimple).mockResolvedValue(
+      vi.mocked(completeRequest).mockResolvedValue(
         fauxAssistantMessage([{ type: "text", text: "summary text" }]),
       );
 
@@ -628,8 +620,7 @@ describe("handoff-extension", () => {
       const mockPi = createMockPi();
       const mockCtx = mockCtxWithoutCustomModal();
 
-      const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-      vi.mocked(completeSimple).mockRejectedValue(new Error("rate limited"));
+      vi.mocked(completeRequest).mockRejectedValue(new Error("rate limited"));
 
       await expect(runHandoff(mockPi, mockCtx, "finish the refactor")).resolves.toBeUndefined();
 
@@ -643,13 +634,12 @@ describe("handoff-extension", () => {
 
     it("treats a missing custom result in TUI mode as a cancellation", async () => {
       const mockPi = createMockPi();
-      const mockCtx = createMockCommandContext();
+      const mockCtx = createContext();
       // A mode that reports hasUI but resolves custom() to undefined.
       mockCtx.ui.custom = mockFn(async () => undefined);
       mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildBranch()));
 
-      const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-      vi.mocked(completeSimple).mockResolvedValue(
+      vi.mocked(completeRequest).mockResolvedValue(
         fauxAssistantMessage([{ type: "text", text: "summary text" }]),
       );
 
@@ -663,26 +653,48 @@ describe("handoff-extension", () => {
 
   describe("summary timeout and cancellation", () => {
     it("bounds the request with a timeout signal and timeoutMs", async () => {
-      const mockCtx = createMockCommandContext();
-      const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-      vi.mocked(completeSimple).mockResolvedValue(
+      const mockCtx = createContext();
+      vi.mocked(completeRequest).mockResolvedValue(
         fauxAssistantMessage([{ type: "text", text: "summary text" }]),
       );
 
       const result = await generateSummary("transcript", "goal", mockCtx, createMockPi());
 
       expect(result).toEqual({ ok: true, text: "summary text" });
-      const options = vi.mocked(completeSimple).mock.calls[0][2];
+      const options = vi.mocked(completeRequest).mock.calls[0][2];
       expect(options?.signal).toBeInstanceOf(AbortSignal);
       expect(options?.signal?.aborted).toBe(false);
       expect(options?.timeoutMs).toBe(60_000);
     });
 
+    it("sends a virtual small model to the registry without an API key", async () => {
+      const mockCtx = createContext();
+      const virtualModel = createMockModel({
+        id: "glm-flash-fallback",
+        provider: "virtual-models",
+        api: "pi-virtual",
+        reasoning: true,
+      });
+      vi.stubEnv("PI_SMALL_MODEL", "virtual-models/glm-flash-fallback");
+      mockCtx.modelRegistry.find = vi.fn(() => virtualModel);
+      mockCtx.modelRegistry.getApiKeyAndHeaders = vi.fn(async () => ({ ok: true as const }));
+      vi.mocked(completeRequest).mockResolvedValue(
+        fauxAssistantMessage([{ type: "text", text: "summary text" }]),
+      );
+
+      const result = await generateSummary("transcript", "goal", mockCtx, createMockPi());
+
+      expect(result).toEqual({ ok: true, text: "summary text" });
+      const [usedModel, , options] = vi.mocked(completeRequest).mock.calls[0];
+      expect(usedModel).toBe(virtualModel);
+      expect(options).not.toHaveProperty("apiKey");
+      expect(options).toMatchObject({ reasoning: "minimal", maxTokens: 2048 });
+    });
+
     it("aborts the request after 60 seconds and reports a timeout", async () => {
       vi.useFakeTimers();
-      const mockCtx = createMockCommandContext();
-      const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-      vi.mocked(completeSimple).mockImplementation(
+      const mockCtx = createContext();
+      vi.mocked(completeRequest).mockImplementation(
         (_model, _messages, options) =>
           new Promise((resolve) => {
             options?.signal?.addEventListener("abort", () => {
@@ -702,10 +714,9 @@ describe("handoff-extension", () => {
     });
 
     it("aborts the request when the caller cancels, without reporting a timeout", async () => {
-      const mockCtx = createMockCommandContext();
+      const mockCtx = createContext();
       const cancel = new AbortController();
-      const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-      vi.mocked(completeSimple).mockImplementation(
+      vi.mocked(completeRequest).mockImplementation(
         (_model, _messages, options) =>
           new Promise((resolve) => {
             const settleAborted = () => {
@@ -733,7 +744,7 @@ describe("handoff-extension", () => {
 
     it("cancels a stuck summary modal on Escape and aborts the request", async () => {
       const mockPi = createMockPi();
-      const mockCtx = createMockCommandContext();
+      const mockCtx = createContext();
       mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildBranch()));
       const keybindings = fakeKeybindings(
         (data, keybinding) => keybinding === "tui.select.cancel" && data === "\x1b",
@@ -746,8 +757,7 @@ describe("handoff-extension", () => {
         });
       });
 
-      const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-      vi.mocked(completeSimple).mockImplementation(
+      vi.mocked(completeRequest).mockImplementation(
         (_model, _messages, options) =>
           new Promise((resolve) => {
             const settleAborted = () => {
@@ -772,22 +782,21 @@ describe("handoff-extension", () => {
       expect(mockCtx.ui.notify).toHaveBeenCalledWith("Handoff cancelled.", "info");
       expect(mockCtx.ui.editor).not.toHaveBeenCalled();
       expect(mockCtx.newSession).not.toHaveBeenCalled();
-      const options = vi.mocked(completeSimple).mock.calls[0][2];
+      const options = vi.mocked(completeRequest).mock.calls[0][2];
       expect(options?.signal?.aborted).toBe(true);
     });
   });
 
   it("notifies when new session is cancelled", async () => {
     const mockPi = createMockPi();
-    const mockCtx = createMockCommandContext();
+    const mockCtx = createContext();
     mockCustomResolvesOnDone(mockCtx);
     mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildBranch()));
     mockCtx.sessionManager.getSessionFile = vi.fn(() => "/sessions/old.json");
     mockCtx.ui.editor = vi.fn(() => Promise.resolve("edited summary"));
     mockCtx.newSession = vi.fn(() => Promise.resolve({ cancelled: true }));
 
-    const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-    vi.mocked(completeSimple).mockResolvedValue(
+    vi.mocked(completeRequest).mockResolvedValue(
       fauxAssistantMessage([{ type: "text", text: "summary text" }]),
     );
 
@@ -818,8 +827,7 @@ describe("handoff-extension", () => {
     }
 
     async function pendUntilAborted(): Promise<void> {
-      const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-      vi.mocked(completeSimple).mockImplementation(
+      vi.mocked(completeRequest).mockImplementation(
         (_model, _messages, options) =>
           new Promise((resolve) => {
             const settleAborted = () => {
@@ -844,14 +852,13 @@ describe("handoff-extension", () => {
         offs.push(off);
         return off;
       });
-      const mockCtx = createMockCommandContext();
+      const mockCtx = createContext();
       mockCustomResolvesOnDone(mockCtx);
       mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildBranch()));
       mockCtx.sessionManager.getSessionFile = vi.fn(() => "/sessions/old.json");
       mockCtx.ui.editor = vi.fn(() => Promise.resolve("edited summary"));
 
-      const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-      vi.mocked(completeSimple).mockResolvedValue(
+      vi.mocked(completeRequest).mockResolvedValue(
         fauxAssistantMessage([{ type: "text", text: "summary text" }]),
       );
 
@@ -868,7 +875,7 @@ describe("handoff-extension", () => {
 
     it("cancels the handoff when the session is replaced while the summary modal is open", async () => {
       const mockPi = createMockPi();
-      const mockCtx = createMockCommandContext();
+      const mockCtx = createContext();
       mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildBranch()));
       // Pi's resetExtensionUI disposes the inline dialog during teardown
       // without calling done(). The mock holds the component so the test can
@@ -881,7 +888,6 @@ describe("handoff-extension", () => {
         });
       });
       const eventCtx = replacementEventCtx();
-      const { completeSimple } = await import("@earendil-works/pi-ai/compat");
       await pendUntilAborted();
 
       const handlerRun = runHandoff(mockPi, mockCtx, "finish the refactor");
@@ -893,7 +899,7 @@ describe("handoff-extension", () => {
       modalComponent?.dispose?.();
 
       // The watcher aborts the request instead of letting it run to the timeout.
-      const options = vi.mocked(completeSimple).mock.calls[0][2];
+      const options = vi.mocked(completeRequest).mock.calls[0][2];
       expect(options?.signal?.aborted).toBe(true);
 
       await expect(handlerRun).resolves.toBeUndefined();
@@ -905,7 +911,7 @@ describe("handoff-extension", () => {
 
     it("settles the modal when Pi disposes it without done() so the handler does not wait for the request", async () => {
       const mockPi = createMockPi();
-      const mockCtx = createMockCommandContext();
+      const mockCtx = createContext();
       mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildBranch()));
       // Pi's resetExtensionUI: dispose the inline dialog, never call done().
       // biome-ignore lint/suspicious/noExplicitAny: test mock
@@ -916,8 +922,7 @@ describe("handoff-extension", () => {
         });
       });
       // The request never settles; the handler must not wait for it.
-      const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-      vi.mocked(completeSimple).mockImplementation(() => new Promise(() => {}));
+      vi.mocked(completeRequest).mockImplementation(() => new Promise(() => {}));
 
       await expect(runHandoff(mockPi, mockCtx, "finish the refactor")).resolves.toBeUndefined();
 
@@ -928,7 +933,7 @@ describe("handoff-extension", () => {
 
     it("cancels the handoff when the session is replaced while the review editor is open", async () => {
       const mockPi = createMockPi();
-      const mockCtx = createMockCommandContext();
+      const mockCtx = createContext();
       mockCtx.mode = "rpc";
       mockCtx.ui.custom = mockFn(async () => undefined);
       mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildBranch()));
@@ -951,8 +956,7 @@ describe("handoff-extension", () => {
       );
       const eventCtx = replacementEventCtx();
 
-      const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-      vi.mocked(completeSimple).mockResolvedValue(
+      vi.mocked(completeRequest).mockResolvedValue(
         fauxAssistantMessage([{ type: "text", text: "summary text" }]),
       );
 
@@ -971,20 +975,19 @@ describe("handoff-extension", () => {
 
     it("aborts the summary request when the session is replaced during generation", async () => {
       const mockPi = createMockPi();
-      const mockCtx = createMockCommandContext();
+      const mockCtx = createContext();
       mockCtx.mode = "rpc";
       mockCtx.ui.custom = mockFn(async () => undefined);
       mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildBranch()));
       const eventCtx = replacementEventCtx();
-      const { completeSimple } = await import("@earendil-works/pi-ai/compat");
       await pendUntilAborted();
 
       const handlerRun = runHandoff(mockPi, mockCtx, "finish the refactor");
-      await vi.waitFor(() => expect(completeSimple).toHaveBeenCalled());
+      await vi.waitFor(() => expect(completeRequest).toHaveBeenCalled());
 
       await fireSessionReplacement(mockPi, eventCtx);
 
-      const options = vi.mocked(completeSimple).mock.calls[0][2];
+      const options = vi.mocked(completeRequest).mock.calls[0][2];
       expect(options?.signal?.aborted).toBe(true);
 
       await expect(handlerRun).resolves.toBeUndefined();
@@ -996,7 +999,7 @@ describe("handoff-extension", () => {
 
     it("stops without using the session context when the session id changed without an event", async () => {
       const mockPi = createMockPi();
-      const mockCtx = createMockCommandContext();
+      const mockCtx = createContext();
       mockCustomResolvesOnDone(mockCtx);
       mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildBranch()));
       // First read captures the id at command start, the second re-checks it
@@ -1013,8 +1016,7 @@ describe("handoff-extension", () => {
         throw staleError;
       });
 
-      const { completeSimple } = await import("@earendil-works/pi-ai/compat");
-      vi.mocked(completeSimple).mockResolvedValue(
+      vi.mocked(completeRequest).mockResolvedValue(
         fauxAssistantMessage([{ type: "text", text: "summary text" }]),
       );
 

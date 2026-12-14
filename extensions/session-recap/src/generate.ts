@@ -1,5 +1,4 @@
 import type { SimpleStreamOptions } from "@earendil-works/pi-ai";
-import { completeSimple } from "@earendil-works/pi-ai/compat";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { resolveSmallModel } from "../../../lib/small-model.ts";
 import { recordModelUsage } from "../../../lib/usage-record.ts";
@@ -30,16 +29,10 @@ ${promptTranscript}
 </transcript>`;
 
   const options: SimpleStreamOptions = {
-    apiKey: resolved.auth.apiKey,
+    ...resolved.auth,
     cacheRetention: "none",
     maxTokens: 256,
   };
-  if (resolved.auth.headers) {
-    options.headers = resolved.auth.headers;
-  }
-  if (resolved.auth.env) {
-    options.env = resolved.auth.env;
-  }
   if (resolved.reasoning) {
     options.reasoning = resolved.reasoning;
   }
@@ -47,20 +40,23 @@ ${promptTranscript}
     options.signal = signal;
   }
 
-  const response = await completeSimple(
-    resolved.model,
-    {
-      systemPrompt: "You write terse, concrete session recaps for a coding agent UI.",
-      messages: [
-        {
-          role: "user",
-          content: [{ type: "text", text: prompt }],
-          timestamp: Date.now(),
-        },
-      ],
-    },
-    options,
-  );
+  // The registry routes a virtual small model before the request.
+  const response = await ctx.modelRegistry
+    .streamSimple(
+      resolved.model,
+      {
+        systemPrompt: "You write terse, concrete session recaps for a coding agent UI.",
+        messages: [
+          {
+            role: "user",
+            content: [{ type: "text", text: prompt }],
+            timestamp: Date.now(),
+          },
+        ],
+      },
+      options,
+    )
+    .result();
   recordModelUsage(pi, {
     kind: "session_recap",
     provider: response.provider,

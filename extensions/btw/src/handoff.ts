@@ -1,5 +1,4 @@
 import type { TextContent } from "@earendil-works/pi-ai";
-import { completeSimple } from "@earendil-works/pi-ai/compat";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { resolveSmallModel } from "../../../lib/small-model.ts";
 import { recordModelUsage } from "../../../lib/usage-record.ts";
@@ -70,21 +69,22 @@ export async function runSummarize(
   const steer = instructions ? `\n\nSteer the summary: ${instructions}` : "";
   const prompt = `${SUMMARIZE_GUIDANCE}${steer}\n\nSide conversation transcript:\n${transcript.slice(0, SUMMARIZE_TRANSCRIPT_MAX_CHARS)}`;
   try {
-    const response = await completeSimple(
-      resolved.model,
-      {
-        messages: [
-          { role: "user", content: [{ type: "text", text: prompt }], timestamp: Date.now() },
-        ],
-      },
-      {
-        apiKey: resolved.auth.apiKey,
-        ...(resolved.auth.headers ? { headers: resolved.auth.headers } : {}),
-        ...(resolved.auth.env ? { env: resolved.auth.env } : {}),
-        ...(resolved.reasoning ? { reasoning: resolved.reasoning } : {}),
-        ...(signal ? { signal } : {}),
-      },
-    );
+    // The registry routes a virtual small model before the request.
+    const response = await ctx.modelRegistry
+      .streamSimple(
+        resolved.model,
+        {
+          messages: [
+            { role: "user", content: [{ type: "text", text: prompt }], timestamp: Date.now() },
+          ],
+        },
+        {
+          ...resolved.auth,
+          ...(resolved.reasoning ? { reasoning: resolved.reasoning } : {}),
+          ...(signal ? { signal } : {}),
+        },
+      )
+      .result();
     recordModelUsage(pi, {
       kind: "btw_summary",
       provider: response.provider,

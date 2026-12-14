@@ -1,6 +1,5 @@
 import { readdir } from "node:fs/promises";
 import { resolve } from "node:path";
-import { completeSimple, stream } from "@earendil-works/pi-ai/compat";
 import {
   createBashTool,
   createEditTool,
@@ -21,10 +20,11 @@ import {
   sessionEntries,
 } from "../mocks/test-helpers.ts";
 
-vi.mock("@earendil-works/pi-ai/compat", () => ({
-  stream: vi.fn(),
-  completeSimple: vi.fn(),
-}));
+// Both small-model requests go through ctx.modelRegistry.streamSimple:
+// side-agent turns carry tools and stream; summaries have no tools and only
+// read the result.
+const sideStream = vi.fn();
+const summaryRequest = vi.fn();
 
 vi.mock("@earendil-works/pi-coding-agent", () => ({
   createReadTool: vi.fn(),
@@ -184,6 +184,11 @@ function setupTools() {
 function setupContext(confirms: boolean[] = []) {
   const overlays: CapturedOverlay[] = [];
   const mockCtx = createMockCommandContext();
+  mockCtx.modelRegistry.streamSimple.mockImplementation((model, context, options) =>
+    context.tools
+      ? sideStream(model, context, options)
+      : { result: () => summaryRequest(model, context, options) },
+  );
   // ctx.ui.custom serves both the overlay and the framed confirmModal. A call
   // is a confirm when the component renders the shared confirm key hints;
   // each confirm resolves from `confirms` in order (default: true).
@@ -352,7 +357,7 @@ describe("btw-extension", () => {
         expect.stringContaining("Global small model not found"),
         "error",
       );
-      expect(stream).not.toHaveBeenCalled();
+      expect(sideStream).not.toHaveBeenCalled();
     });
 
     it("/btw with no credentials shows error", async () => {
@@ -417,7 +422,7 @@ describe("btw-extension", () => {
         "Tangent thread started (no main context).",
         "info",
       );
-      expect(stream).not.toHaveBeenCalled();
+      expect(sideStream).not.toHaveBeenCalled();
     });
   });
 
@@ -428,7 +433,7 @@ describe("btw-extension", () => {
     });
 
     it("opens an overlay and streams an answer from the side agent", async () => {
-      vi.mocked(stream).mockReturnValue(
+      vi.mocked(sideStream).mockReturnValue(
         // biome-ignore lint/suspicious/noExplicitAny: test mock
         makeEventStream(textDoneEvents("It is defined in route.ts.")) as any,
       );
@@ -440,8 +445,8 @@ describe("btw-extension", () => {
       await flush();
 
       expect(mockCtx.ui.custom).toHaveBeenCalledTimes(1);
-      expect(stream).toHaveBeenCalledTimes(1);
-      const [, context] = vi.mocked(stream).mock.calls[0];
+      expect(sideStream).toHaveBeenCalledTimes(1);
+      const [, context] = vi.mocked(sideStream).mock.calls[0];
       expect(context.systemPrompt).toContain("side-channel agent");
       expect(context.tools).toHaveLength(4);
       const toolNames = (context.tools as Array<{ name: string }>).map((t) => t.name);
@@ -452,7 +457,7 @@ describe("btw-extension", () => {
     });
 
     it("rebuilds the side prompt with project context and only the side tools", async () => {
-      vi.mocked(stream).mockReturnValue(
+      vi.mocked(sideStream).mockReturnValue(
         // biome-ignore lint/suspicious/noExplicitAny: test mock
         makeEventStream(textDoneEvents("Done.")) as any,
       );
@@ -489,7 +494,7 @@ describe("btw-extension", () => {
       await getCommandHandler(mockPi, "btw")("side question", mockCtx);
       await flush();
 
-      const [, context] = vi.mocked(stream).mock.calls[0];
+      const [, context] = vi.mocked(sideStream).mock.calls[0];
       const prompt = context.systemPrompt;
       expect(prompt).toContain(
         "You are BTW, a coding assistant operating in a side-channel window inside pi.",
@@ -546,7 +551,7 @@ describe("btw-extension", () => {
       };
       // Push a terminal event after the deltas are consumed.
       // biome-ignore lint/suspicious/noExplicitAny: test mock
-      vi.mocked(stream).mockReturnValue(eventStream as any);
+      vi.mocked(sideStream).mockReturnValue(eventStream as any);
       // biome-ignore lint/suspicious/noExplicitAny: test mock
       const mockPi = createMockPi() as any;
       const { mockCtx, overlays } = setupContext();
@@ -564,7 +569,7 @@ describe("btw-extension", () => {
     });
 
     it("executes tool calls between turns and shows their results", async () => {
-      vi.mocked(stream)
+      vi.mocked(sideStream)
         .mockReturnValueOnce(
           makeEventStream([
             {
@@ -608,14 +613,14 @@ describe("btw-extension", () => {
         { path: "a.ts" },
         expect.any(AbortSignal),
       );
-      expect(stream).toHaveBeenCalledTimes(2);
+      expect(sideStream).toHaveBeenCalledTimes(2);
       const rendered = getOverlay(overlays).component.render(80).join("\n");
       expect(rendered).toContain("file contents");
       expect(rendered).toContain("Found it.");
     });
 
     it("records each side-agent request's usage in the session", async () => {
-      vi.mocked(stream)
+      vi.mocked(sideStream)
         .mockReturnValueOnce(
           makeEventStream([
             {
@@ -656,7 +661,7 @@ describe("btw-extension", () => {
 
     it("persist each exchange as hidden session state", async () => {
       // biome-ignore lint/suspicious/noExplicitAny: test mock
-      vi.mocked(stream).mockReturnValue(makeEventStream(textDoneEvents("answer")) as any);
+      vi.mocked(sideStream).mockReturnValue(makeEventStream(textDoneEvents("answer")) as any);
       setupTools();
       // biome-ignore lint/suspicious/noExplicitAny: test mock
       const mockPi = createMockPi() as any;
@@ -676,7 +681,7 @@ describe("btw-extension", () => {
     beforeEach(() => {
       setupTools();
       // biome-ignore lint/suspicious/noExplicitAny: test mock
-      vi.mocked(stream).mockReturnValue(makeEventStream(textDoneEvents("ok")) as any);
+      vi.mocked(sideStream).mockReturnValue(makeEventStream(textDoneEvents("ok")) as any);
     });
 
     it("contextual mode seeds the side agent with main-session background", async () => {
@@ -691,7 +696,7 @@ describe("btw-extension", () => {
       await registerAll(mockPi);
       await getCommandHandler(mockPi, "btw")("what is the login bug?", mockCtx);
       await flush();
-      const [, context] = vi.mocked(stream).mock.calls[0];
+      const [, context] = vi.mocked(sideStream).mock.calls[0];
       expect(context.systemPrompt).toContain("fix the login bug");
       expect(context.systemPrompt).toContain("<main_session_background>");
     });
@@ -717,7 +722,7 @@ describe("btw-extension", () => {
       await registerAll(mockPi);
       await getCommandHandler(mockPi, "btw")("what is the login bug?", mockCtx);
       await flush();
-      const [, context] = vi.mocked(stream).mock.calls[0];
+      const [, context] = vi.mocked(sideStream).mock.calls[0];
       expect(context.systemPrompt).toContain("part one part two");
     });
 
@@ -733,7 +738,7 @@ describe("btw-extension", () => {
       await registerAll(mockPi);
       await getCommandHandler(mockPi, "btw:tangent")("a clean-slate question?", mockCtx);
       await flush();
-      const [, context] = vi.mocked(stream).mock.calls[0];
+      const [, context] = vi.mocked(sideStream).mock.calls[0];
       expect(context.systemPrompt).not.toContain("secret main work");
       expect(context.systemPrompt).not.toContain("<main_session_background>");
       const rendered = getOverlay(overlays).component.render(80).join("\n");
@@ -770,7 +775,7 @@ describe("btw-extension", () => {
     beforeEach(() => {
       setupTools();
       // biome-ignore lint/suspicious/noExplicitAny: test mock
-      vi.mocked(stream).mockReturnValue(makeEventStream(textDoneEvents("side answer")) as any);
+      vi.mocked(sideStream).mockReturnValue(makeEventStream(textDoneEvents("side answer")) as any);
     });
 
     it("/btw:inject on an empty thread warns and does nothing", async () => {
@@ -844,7 +849,7 @@ describe("btw-extension", () => {
     });
 
     it("/btw:summarize distills the thread with thinking off and sends it", async () => {
-      vi.mocked(completeSimple).mockResolvedValue({
+      vi.mocked(summaryRequest).mockResolvedValue({
         content: [{ type: "text", text: "- Decision: use option A\n- Risk: cost" }],
         // biome-ignore lint/suspicious/noExplicitAny: test mock
       } as any);
@@ -867,8 +872,8 @@ describe("btw-extension", () => {
       await getCommandHandler(mockPi, "btw:summarize")("", mockCtx);
       await flush();
 
-      expect(completeSimple).toHaveBeenCalledTimes(1);
-      const [summaryModel, , options] = vi.mocked(completeSimple).mock.calls[0];
+      expect(summaryRequest).toHaveBeenCalledTimes(1);
+      const [summaryModel, , options] = vi.mocked(summaryRequest).mock.calls[0];
       expect(summaryModel).toBe(smallModel);
       // Summarization always runs with thinking off (minimal).
       expect(options).toMatchObject({ reasoning: "minimal" });
@@ -880,7 +885,7 @@ describe("btw-extension", () => {
     });
 
     it("/btw:summarize records the summary request's usage in the session", async () => {
-      vi.mocked(completeSimple).mockResolvedValue(
+      vi.mocked(summaryRequest).mockResolvedValue(
         // biome-ignore lint/suspicious/noExplicitAny: test mock
         assistantMessage([{ type: "text", text: "- Decision: use option A" }], "stop") as any,
       );
@@ -902,7 +907,7 @@ describe("btw-extension", () => {
     });
 
     it("/btw:summarize steers the summary prompt with the user instructions", async () => {
-      vi.mocked(completeSimple).mockResolvedValue({
+      vi.mocked(summaryRequest).mockResolvedValue({
         content: [{ type: "text", text: "- Decision: database" }],
         // biome-ignore lint/suspicious/noExplicitAny: test mock
       } as any);
@@ -916,14 +921,14 @@ describe("btw-extension", () => {
       await getCommandHandler(mockPi, "btw:summarize")("focus on the database decision", mockCtx);
       await flush();
 
-      expect(completeSimple).toHaveBeenCalledTimes(1);
-      const [, params] = vi.mocked(completeSimple).mock.calls[0];
+      expect(summaryRequest).toHaveBeenCalledTimes(1);
+      const [, params] = vi.mocked(summaryRequest).mock.calls[0];
       const prompt = firstContentText(params.messages[0]);
       expect(prompt).toContain("focus on the database decision");
     });
 
     it("/btw:summarize without instructions does not add a steering section", async () => {
-      vi.mocked(completeSimple).mockResolvedValue({
+      vi.mocked(summaryRequest).mockResolvedValue({
         content: [{ type: "text", text: "- Decision: database" }],
         // biome-ignore lint/suspicious/noExplicitAny: test mock
       } as any);
@@ -937,13 +942,13 @@ describe("btw-extension", () => {
       await getCommandHandler(mockPi, "btw:summarize")("", mockCtx);
       await flush();
 
-      const [, params] = vi.mocked(completeSimple).mock.calls[0];
+      const [, params] = vi.mocked(summaryRequest).mock.calls[0];
       const prompt = firstContentText(params.messages[0]);
       expect(prompt).not.toContain("steer the summary");
     });
 
     it("/btw:summarize reports the failure cause instead of only a generic warning", async () => {
-      vi.mocked(completeSimple).mockRejectedValue(new Error("quota exceeded"));
+      vi.mocked(summaryRequest).mockRejectedValue(new Error("quota exceeded"));
       // biome-ignore lint/suspicious/noExplicitAny: test mock
       const mockPi = createMockPi() as any;
       const { mockCtx } = setupContext();
@@ -970,8 +975,10 @@ describe("btw-extension", () => {
   describe("global small model", () => {
     it("uses the global small model instead of the active main model", async () => {
       setupTools();
-      // biome-ignore lint/suspicious/noExplicitAny: test mock
-      vi.mocked(stream).mockReturnValue(makeEventStream(textDoneEvents("small says hi")) as any);
+      vi.mocked(sideStream).mockReturnValue(
+        // biome-ignore lint/suspicious/noExplicitAny: test mock
+        makeEventStream(textDoneEvents("small says hi")) as any,
+      );
       // biome-ignore lint/suspicious/noExplicitAny: test mock
       const mockPi = createMockPi() as any;
       const { mockCtx } = setupContext();
@@ -988,10 +995,37 @@ describe("btw-extension", () => {
       await getCommandHandler(mockPi, "btw")("hi?", mockCtx);
       await flush();
 
-      const [usedModel, , options] = vi.mocked(stream).mock.calls[0];
+      const [usedModel, , options] = vi.mocked(sideStream).mock.calls[0];
       expect(usedModel).toBe(smallModel);
       expect(options).toMatchObject({ apiKey: "test-key", reasoning: "minimal" });
       expect(usedModel).not.toBe(activeModel);
+    });
+
+    it("sends a virtual small model to the registry without an API key", async () => {
+      setupTools();
+      // biome-ignore lint/suspicious/noExplicitAny: test mock
+      vi.mocked(sideStream).mockReturnValue(makeEventStream(textDoneEvents("routed hi")) as any);
+      // biome-ignore lint/suspicious/noExplicitAny: test mock
+      const mockPi = createMockPi() as any;
+      const { mockCtx } = setupContext();
+      const virtualModel = createMockModel({
+        id: "glm-flash-fallback",
+        provider: "virtual-models",
+        api: "pi-virtual",
+        reasoning: true,
+      });
+      vi.stubEnv("PI_SMALL_MODEL", "virtual-models/glm-flash-fallback");
+      mockCtx.modelRegistry.find = vi.fn(() => virtualModel);
+      mockCtx.modelRegistry.getApiKeyAndHeaders = vi.fn(async () => ({ ok: true as const }));
+      await registerAll(mockPi);
+
+      await getCommandHandler(mockPi, "btw")("hi?", mockCtx);
+      await flush();
+
+      const [usedModel, , options] = vi.mocked(sideStream).mock.calls[0];
+      expect(usedModel).toBe(virtualModel);
+      expect(options).not.toHaveProperty("apiKey");
+      expect(options).toMatchObject({ reasoning: "minimal" });
     });
 
     it("does not register a side-specific model command", async () => {
@@ -1067,7 +1101,7 @@ describe("btw-extension", () => {
     it("/btw:reset clears the thread, closes the overlay, and notifies", async () => {
       setupTools();
       // biome-ignore lint/suspicious/noExplicitAny: test mock
-      vi.mocked(stream).mockReturnValue(makeEventStream(textDoneEvents("ans")) as any);
+      vi.mocked(sideStream).mockReturnValue(makeEventStream(textDoneEvents("ans")) as any);
       // biome-ignore lint/suspicious/noExplicitAny: test mock
       const mockPi = createMockPi() as any;
       const { mockCtx, overlays } = setupContext();
@@ -1208,7 +1242,7 @@ describe("btw-extension", () => {
   describe("abort and failure", () => {
     it("removes the in-progress turn on abort and notes the abort status", async () => {
       setupTools();
-      vi.mocked(stream).mockReturnValue(
+      vi.mocked(sideStream).mockReturnValue(
         makeEventStream([
           { type: "text_start", contentIndex: 0, partial: { content: [] } },
           {
@@ -1238,7 +1272,7 @@ describe("btw-extension", () => {
 
     it("writes failure into the transcript and preserves the thread on error", async () => {
       setupTools();
-      vi.mocked(stream).mockReturnValue(
+      vi.mocked(sideStream).mockReturnValue(
         makeEventStream([
           {
             type: "error",
@@ -1266,7 +1300,7 @@ describe("btw-extension", () => {
     it("session_shutdown closes any open overlay", async () => {
       setupTools();
       // biome-ignore lint/suspicious/noExplicitAny: test mock
-      vi.mocked(stream).mockReturnValue(makeEventStream(textDoneEvents("ans")) as any);
+      vi.mocked(sideStream).mockReturnValue(makeEventStream(textDoneEvents("ans")) as any);
       // biome-ignore lint/suspicious/noExplicitAny: test mock
       const mockPi = createMockPi() as any;
       const { mockCtx, overlays } = setupContext();
@@ -1287,7 +1321,7 @@ describe("btw-extension", () => {
     beforeEach(() => {
       setupTools();
       // biome-ignore lint/suspicious/noExplicitAny: test mock
-      vi.mocked(stream).mockReturnValue(makeEventStream(textDoneEvents("ans")) as any);
+      vi.mocked(sideStream).mockReturnValue(makeEventStream(textDoneEvents("ans")) as any);
     });
 
     it("leaves terminal mouse reporting under Pi's ownership after close", async () => {
@@ -1360,7 +1394,7 @@ describe("btw-extension", () => {
       overlay.component.handleInput?.("\r");
       await flush();
 
-      expect(stream).toHaveBeenCalledTimes(2);
+      expect(sideStream).toHaveBeenCalledTimes(2);
     });
 
     it("Alt+/ toggles focus via the overlay handle", async () => {
@@ -1385,7 +1419,7 @@ describe("btw-extension", () => {
     });
 
     it("renders mode title, exchange count, transcript badges, composer, and hints", async () => {
-      vi.mocked(stream)
+      vi.mocked(sideStream)
         .mockReturnValueOnce(
           makeEventStream([
             {
@@ -1427,7 +1461,7 @@ describe("btw-extension", () => {
 
     it("shows the tangent mode label in the config line", async () => {
       // biome-ignore lint/suspicious/noExplicitAny: test mock
-      vi.mocked(stream).mockReturnValue(makeEventStream(textDoneEvents("ans")) as any);
+      vi.mocked(sideStream).mockReturnValue(makeEventStream(textDoneEvents("ans")) as any);
       // biome-ignore lint/suspicious/noExplicitAny: test mock
       const mockPi = createMockPi() as any;
       const { mockCtx, overlays } = setupContext();
@@ -1442,7 +1476,7 @@ describe("btw-extension", () => {
     it("shows the global small model and side thinking override in the config line", async () => {
       setupTools();
       // biome-ignore lint/suspicious/noExplicitAny: test mock
-      vi.mocked(stream).mockReturnValue(makeEventStream(textDoneEvents("ans")) as any);
+      vi.mocked(sideStream).mockReturnValue(makeEventStream(textDoneEvents("ans")) as any);
       // biome-ignore lint/suspicious/noExplicitAny: test mock
       const mockPi = createMockPi() as any;
       const { mockCtx, overlays } = setupContext();
@@ -1484,7 +1518,7 @@ describe("btw-extension", () => {
     });
 
     it("carries prior side-thread exchanges into follow-up turns", async () => {
-      vi.mocked(stream)
+      vi.mocked(sideStream)
         // biome-ignore lint/suspicious/noExplicitAny: test mock
         .mockReturnValueOnce(makeEventStream(textDoneEvents("first answer")) as any)
         // biome-ignore lint/suspicious/noExplicitAny: test mock
@@ -1498,8 +1532,8 @@ describe("btw-extension", () => {
       await getCommandHandler(mockPi, "btw")("second question", mockCtx);
       await flush();
 
-      expect(stream).toHaveBeenCalledTimes(2);
-      const secondMessages = vi.mocked(stream).mock.calls[1][1].messages;
+      expect(sideStream).toHaveBeenCalledTimes(2);
+      const secondMessages = vi.mocked(sideStream).mock.calls[1][1].messages;
       // biome-ignore lint/suspicious/noExplicitAny: test mock
       const roles = secondMessages.map((m: any) => m.role);
       // History from the first exchange precedes the new question.
@@ -1508,7 +1542,7 @@ describe("btw-extension", () => {
     });
 
     it("includes the assistant tool-call message before its tool results in multi-step turns", async () => {
-      vi.mocked(stream)
+      vi.mocked(sideStream)
         .mockReturnValueOnce(
           makeEventStream([
             {
@@ -1542,8 +1576,8 @@ describe("btw-extension", () => {
       await getCommandHandler(mockPi, "btw")("q?", mockCtx);
       await flush();
 
-      expect(stream).toHaveBeenCalledTimes(2);
-      const secondMessages = vi.mocked(stream).mock.calls[1][1].messages;
+      expect(sideStream).toHaveBeenCalledTimes(2);
+      const secondMessages = vi.mocked(sideStream).mock.calls[1][1].messages;
       // biome-ignore lint/suspicious/noExplicitAny: test mock
       const roles = secondMessages.map((m: any) => m.role);
       // The assistant message that requested the tool must precede its result.
@@ -1551,7 +1585,7 @@ describe("btw-extension", () => {
     });
 
     it("keeps each turn's thinking in its own block across turns", async () => {
-      vi.mocked(stream)
+      vi.mocked(sideStream)
         .mockReturnValueOnce(
           // biome-ignore lint/suspicious/noExplicitAny: test mock
           makeEventStream(thinkingAndTextDoneEvents("first thought", "first answer")) as any,
@@ -1583,7 +1617,7 @@ describe("btw-extension", () => {
     });
 
     it("renders a turn's thinking above its answer", async () => {
-      vi.mocked(stream).mockReturnValueOnce(
+      vi.mocked(sideStream).mockReturnValueOnce(
         // biome-ignore lint/suspicious/noExplicitAny: test mock
         makeEventStream(thinkingAndTextDoneEvents("the reasoning", "the answer")) as any,
       );
@@ -1638,7 +1672,7 @@ describe("btw-extension", () => {
         },
         result: () => Promise.resolve(),
       };
-      vi.mocked(stream)
+      vi.mocked(sideStream)
         // biome-ignore lint/suspicious/noExplicitAny: test mock
         .mockReturnValueOnce(blockingStream as any)
         // biome-ignore lint/suspicious/noExplicitAny: test mock
@@ -1654,13 +1688,13 @@ describe("btw-extension", () => {
       // First turn is mid-stream: a second question must queue, not race it.
       await getCommandHandler(mockPi, "btw")("second?", mockCtx);
       await flush();
-      expect(stream).toHaveBeenCalledTimes(1);
+      expect(sideStream).toHaveBeenCalledTimes(1);
       expect(getOverlay(overlays).component.render(80).join("\n")).toContain("queued");
 
       // Releasing the first turn drains the queue and runs the second.
       release.fn?.();
       await flush();
-      expect(stream).toHaveBeenCalledTimes(2);
+      expect(sideStream).toHaveBeenCalledTimes(2);
     });
   });
 });
