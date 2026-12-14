@@ -759,7 +759,11 @@ describe("session-recap-extension", () => {
     const [usedModel, , options] = vi.mocked(completeRequest).mock.calls[0];
     expect(usedModel).toBe(virtualModel);
     expect(options).not.toHaveProperty("apiKey");
-    expect(options).toMatchObject({ reasoning: "minimal", maxTokens: 256 });
+    expect(options).toMatchObject({
+      sessionId: "test-session",
+      reasoning: "minimal",
+      maxTokens: 256,
+    });
   });
 
   it("records the recap request's usage in the session", async () => {

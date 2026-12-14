@@ -688,7 +688,11 @@ describe("handoff-extension", () => {
       const [usedModel, , options] = vi.mocked(completeRequest).mock.calls[0];
       expect(usedModel).toBe(virtualModel);
       expect(options).not.toHaveProperty("apiKey");
-      expect(options).toMatchObject({ reasoning: "minimal", maxTokens: 2048 });
+      expect(options).toMatchObject({
+        sessionId: "test-session",
+        reasoning: "minimal",
+        maxTokens: 2048,
+      });
     });
 
     it("aborts the request after 60 seconds and reports a timeout", async () => {

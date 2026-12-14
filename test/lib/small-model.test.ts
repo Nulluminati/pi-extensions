@@ -408,8 +408,41 @@ describe("resolveSmallModel", () => {
     });
 
     expect(resolved.model).toBe(virtualModel);
-    expect(resolved.auth).toEqual({});
+    expect(resolved.auth).toEqual({ sessionId: "test-session" });
     expect(resolved.reasoning).toBe("minimal");
+  });
+
+  it("passes the session id so a routed OpenCode model gets its session header", async () => {
+    const ctx = createMockCommandContext();
+    ctx.sessionManager.getSessionId = vi.fn(() => "session-1");
+    ctx.modelRegistry.find = vi.fn(() =>
+      createMockModel({ id: "glm-flash-fallback", provider: "virtual-models", api: "pi-virtual" }),
+    );
+    ctx.modelRegistry.getApiKeyAndHeaders = vi.fn(async () => ({ ok: true as const }));
+
+    const resolved = await resolveSmallModel(ctx, {
+      configPath: modelConfigPath("virtual-models", "glm-flash-fallback"),
+      env: {},
+    });
+
+    expect(resolved.auth).toEqual({ sessionId: "session-1" });
+  });
+
+  it("rejects the worker-only virtual model", async () => {
+    const ctx = createMockCommandContext();
+    ctx.modelRegistry.find = vi.fn(() =>
+      createMockModel({ id: "worker-auto-v1", provider: "virtual-models", api: "pi-virtual" }),
+    );
+    ctx.modelRegistry.getApiKeyAndHeaders = vi.fn(async () => ({ ok: true as const }));
+
+    await expect(
+      resolveSmallModel(ctx, {
+        configPath: modelConfigPath("virtual-models", "worker-auto-v1"),
+        env: {},
+      }),
+    ).rejects.toThrow(
+      "Global small model virtual-models/worker-auto-v1 routes only in worker sessions. Run /smallmodel to replace it.",
+    );
   });
 
   it("rejects a virtual model whose provider auth fails", async () => {

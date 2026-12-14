@@ -17,6 +17,8 @@ const DEFAULT_THINKING_LEVEL: ThinkingLevel = "minimal";
 const OPENCODE_HOST = "opencode.ai";
 /** API id pi assigns to a model registered with `registerVirtualModel`. */
 const VIRTUAL_MODEL_API = "pi-virtual";
+/** Virtual models whose router rejects requests outside a worker session. */
+const WORKER_ONLY_VIRTUAL_MODELS = new Set(["virtual-models/worker-auto-v1"]);
 
 export const SMALL_MODEL_ENV_VAR = "PI_SMALL_MODEL";
 export const SMALL_MODEL_THINKING_ENV_VAR = "PI_SMALL_MODEL_THINKING";
@@ -33,6 +35,11 @@ export interface SmallModelAuth {
   apiKey?: string;
   headers?: ProviderHeaders;
   env?: ProviderEnv;
+  /**
+   * Set for a virtual model. Pi drops caller headers when it routes to another
+   * provider, so a routed OpenCode model gets its session header from this id.
+   */
+  sessionId?: string;
 }
 
 export interface ResolvedSmallModel {
@@ -215,6 +222,9 @@ export async function resolveSmallModelFromConfig(
   // A virtual model has no key of its own. The router picks a physical model
   // with credentials when ModelRegistry.streamSimple sends the request.
   const virtual = model.api === VIRTUAL_MODEL_API;
+  if (virtual && WORKER_ONLY_VIRTUAL_MODELS.has(label)) {
+    throw new Error(`Global small model ${label} routes only in worker sessions. ${replaceAdvice}`);
+  }
   const authResult = await ctx.modelRegistry.getApiKeyAndHeaders(model);
   if (!authResult?.ok || (!authResult.apiKey && !virtual)) {
     throw new Error(
@@ -228,6 +238,10 @@ export async function resolveSmallModelFromConfig(
     auth.headers = { ...sessionHeaders, ...authResult.headers };
   }
   if (authResult.env) auth.env = authResult.env;
+  if (virtual) {
+    const sessionId = ctx.sessionManager.getSessionId();
+    if (sessionId) auth.sessionId = sessionId;
+  }
 
   return {
     model,

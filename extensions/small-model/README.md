@@ -71,7 +71,11 @@ Consumers do not fall back to the active chat model. A missing model or credenti
 
 ## Virtual models
 
-The small model can be a virtual model, such as `virtual-models/glm-flash-fallback`. A virtual model has no API key of its own. Consumers send each request through `ctx.modelRegistry.streamSimple()`, and Pi asks the router for a physical model with credentials. The request then uses that model's credentials.
+The small model can be a virtual model, such as `virtual-models/glm-flash-fallback`. A virtual model has no API key of its own. Consumers send each request through `ctx.modelRegistry.streamSimple()`, and Pi asks the router for a physical model with credentials. The request then uses that model's credentials. The `virtual-models` extension must be loaded, because it registers these models and their routers.
+
+`virtual-models/worker-auto-v1` routes only in worker sessions, so the small-model slot rejects it.
+
+A virtual small model also carries the session ID. Pi uses it to add the OpenCode session header when the router picks an OpenCode model.
 
 Pi routes these requests with the reason `direct`. Pi does not retry a failed direct request, so a provider failure stops that one background task. The next request routes again. The router knows only the failures recorded in the session messages, not the failures of earlier small-model requests.
 

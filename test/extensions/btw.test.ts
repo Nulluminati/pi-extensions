@@ -1025,7 +1025,7 @@ describe("btw-extension", () => {
       const [usedModel, , options] = vi.mocked(sideStream).mock.calls[0];
       expect(usedModel).toBe(virtualModel);
       expect(options).not.toHaveProperty("apiKey");
-      expect(options).toMatchObject({ reasoning: "minimal" });
+      expect(options).toMatchObject({ sessionId: "test-session", reasoning: "minimal" });
     });
 
     it("does not register a side-specific model command", async () => {
