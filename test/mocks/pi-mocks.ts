@@ -62,6 +62,8 @@ export function createMockPi(): MockPi {
     registerMcpServer: vi.fn(),
     unregisterMcpServer: vi.fn(),
     getMcpServers: vi.fn(() => []),
+    registerPendingNamespace: vi.fn(),
+    getPendingNamespaces: vi.fn(() => []),
     getSettings: vi.fn(),
     setLabel: vi.fn(),
     events: { emit: vi.fn(), on: vi.fn() },
