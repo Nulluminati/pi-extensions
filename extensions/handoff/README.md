@@ -31,7 +31,7 @@ A goal is optional but useful: it tells the model what the next session should p
 ### Summary generation
 
 1. **Transcript build** — Walks backward through the current branch and extracts the most recent user text, assistant text, and tool results until the transcript reaches its size limit. Each segment is bounded (a couple thousand characters for messages, a few hundred for tool results) so the input stays in a predictable size range.
-2. **Goal and transcript sent to the model** — When a goal is given, it opens the prompt; without one the goal line is omitted and the summary is steered by the transcript alone. `completeSimple` from `@earendil-works/pi-ai` is called with a system prompt that asks for a concise continuation prompt: original request, what's done, key decisions, files touched, what remains, concrete next steps. No greetings, no code fences, no meta-commentary.
+2. **Goal and transcript sent to the model** — When a goal is given, it opens the prompt; without one the goal line is omitted and the summary is steered by the transcript alone. `ctx.modelRegistry.streamSimple()` sends it with a system prompt that asks for a concise continuation prompt: original request, what's done, key decisions, files touched, what remains, concrete next steps. No greetings, no code fences, no meta-commentary.
 3. **Output validation** — Empty or unparseable responses surface as a notification; the handoff is cancelled. A provider error or an aborted request also cancels the handoff, and the notification gives the provider's error message. The request carries a 60-second timeout and its own abort signal, so a stalled provider closes the modal with an error instead of hanging the session.
 
 The summary request runs in the old session. Handoff records its usage there as a session usage entry before it replaces the session. Pi counts the entry in the footer cost, the session stats, and `/session`.
@@ -60,7 +60,7 @@ A session switch while the handoff is running (`/new`, a host-driven switch, a f
 
 - **Goal-guided summary** — A goal is part of the LLM prompt when given, not just metadata; without one the model infers the focus from the transcript. A good summary needs to know what it's summarizing *toward*.
 - **Editable output, not auto-sent** — The user reviews the summary before the new session opens. Auto-sending would lose the chance to correct a confused model.
-- **`completeSimple`, not `complete`** — The summary doesn't need streaming, tool calls, or full message construction. The simpler API is enough and avoids extra payload.
+- **Registry `streamSimple`, read with `.result()`** — The summary doesn't need streaming, tool calls, or provider-specific options. The registry call also routes a virtual small model, which the `@earendil-works/pi-ai` stream functions reject.
 - **Bounded request** — The summary call always carries an abort signal (its own, chained from the modal's cancel path) and a 60-second timeout, because a slash command runs while the agent is idle and not every provider adapter sets a default request timeout. A stalled provider surfaces as a normal error notification.
 - **Bounded transcript** — The source branch is summarized, not copied. Without bounds, a long session would blow the model's input window and produce a worse summary.
 - **Parent session recorded** — Linking the new session back to the old one keeps the conversation graph intact for later inspection.
@@ -80,7 +80,7 @@ A session switch while the handoff is running (`/new`, a host-driven switch, a f
 | `ctx.ui.theme.fg(color, text)` | Colors the spinner and label |
 | `ctx.modelRegistry.find()` / `getApiKeyAndHeaders()` | Resolves the global small model and its credentials |
 | `ctx.sessionManager.getBranch()` / `getSessionFile()` | Reads the transcript and parents the new session |
-| `completeSimple()` from `@earendil-works/pi-ai` | The LLM call that produces the summary |
+| `ctx.modelRegistry.streamSimple()` | The LLM call that produces the summary; routes a virtual small model |
 
 ## Configuration
 

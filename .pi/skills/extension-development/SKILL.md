@@ -50,7 +50,7 @@ Choose the shortest-lived state that satisfies the behavior:
 
 ## Pi types
 
-Import Pi types from the package that exports them: extension API types from `@earendil-works/pi-coding-agent`, model and message types from `@earendil-works/pi-ai`, `ThinkingLevel` from `@earendil-works/pi-agent-core`, and TUI types from `@earendil-works/pi-tui`. Import `completeSimple` and `stream` from `@earendil-works/pi-ai/compat`; the root `pi-ai` entry does not export them outside Pi.
+Import Pi types from the package that exports them: extension API types from `@earendil-works/pi-coding-agent`, model and message types from `@earendil-works/pi-ai`, `ThinkingLevel` from `@earendil-works/pi-agent-core`, and TUI types from `@earendil-works/pi-tui`. Import `completeSimple` and `stream` from `@earendil-works/pi-ai/compat`; the root `pi-ai` entry does not export them outside Pi. Send small-model requests through `ctx.modelRegistry.streamSimple` instead, so a virtual small model routes.
 
 When a type exists only inside a package (no public entry exports it), derive it from public types in `lib/pi-types.ts`. Do not import from deep `dist/` paths and do not copy SDK declarations.
 

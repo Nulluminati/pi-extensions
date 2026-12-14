@@ -27,7 +27,7 @@ import { renderModalFrame } from "../../../lib/tui-frame.ts";
 | Calculate session token usage and cost | `sumSessionUsage` | `lib/session-usage.ts` |
 | Count a model call outside the session's messages (small-model call, classifier, subagent) in the session's cost | `recordModelUsage` | `lib/usage-record.ts` |
 | Format user, assistant, and tool-result entries for a summary prompt | `formatTranscriptEntry` | `lib/transcript-prompt.ts` |
-| Make a cheap one-off LLM call (summaries, side agents, recaps) | `resolveSmallModel` (+ `complete` / `completeSimple` from `@earendil-works/pi-ai`) | `lib/small-model.ts` |
+| Make a cheap one-off LLM call (summaries, side agents, recaps) | `resolveSmallModel` (+ `ctx.modelRegistry.streamSimple`) | `lib/small-model.ts` |
 | Build a `/smallmodel`-style config command or read the user's saved small-model choice | `loadSmallModelConfig`, `saveSmallModelConfig`, `parseSmallModelSpec` | `lib/small-model.ts` |
 | Draw a bordered modal dialog with a title | `renderModalFrame`, `modalContentWidth` | `lib/tui-frame.ts` |
 | Size a centered list or detail overlay | `PANEL_OVERLAY_OPTIONS` | `lib/overlay-options.ts` |
@@ -254,7 +254,8 @@ The helper accepts numeric strings. It treats missing and non-finite numbers as 
 Resolves the user's globally configured "small model" — a cheap, fast model used for background work (summaries, side questions, recaps) that shouldn't consume the main model's context or cost. Used by `approval-mode`, `btw`, `handoff`, `session-name`, and `session-recap`.
 
 - `resolveSmallModel(ctx)` → `{ model, auth, config, source, reasoning }`. Throws descriptive errors when unconfigured, unknown, or missing credentials — **catch and surface via `ctx.ui.notify(..., "error")`**, then abort the operation.
-- Feed `complete` / `completeSimple` from `@earendil-works/pi-ai` with `auth.apiKey`, optional `auth.headers`/`auth.env`, and `reasoning` (pass it through; it's already `undefined` for non-reasoning models). For OpenCode Zen/Go models, `auth.headers` includes Pi's current per-session routing headers and preserves explicit provider overrides.
+- Send the request with `ctx.modelRegistry.streamSimple(resolved.model, payload, { ...resolved.auth, reasoning })`, then `.result()` when you do not stream. Spread all of `resolved.auth` and pass `reasoning` through (it is already `undefined` for non-reasoning models). Do not call `stream` / `complete` / `completeSimple` from `@earendil-works/pi-ai` directly: they reject a virtual small model, which only the registry routes.
+- `resolved.auth.apiKey` is absent for a virtual small model. Its `sessionId` lets Pi add the OpenCode session header when the router picks an OpenCode model. For an OpenCode Zen/Go model selected directly, `auth.headers` includes Pi's current per-session routing headers and preserves explicit provider overrides.
 - Configuration: the config file at `PI_SMALL_MODEL_CONFIG` / `<agentDir>/small-model.json`, with environment overrides on top. `PI_SMALL_MODEL` (`provider/model-id`) replaces the model and keeps the saved thinking level. `PI_SMALL_MODEL_THINKING` replaces the level on its own. With both set, the file is not read.
 - Only use `loadSmallModelConfig` / `saveSmallModelConfig` / `parseSmallModelSpec` when building a picker/configurator UI (the `small-model` extension owns this). Consumers should call `resolveSmallModel` and nothing else.
 
@@ -267,13 +268,15 @@ try {
 } catch (error) {
   return { ok: false, error: error instanceof Error ? error.message : String(error) };
 }
-const response = await completeSimple(resolved.model, payload, {
-  apiKey: resolved.auth.apiKey,
-  ...(resolved.auth.headers ? { headers: resolved.auth.headers } : {}),
-  ...(resolved.reasoning ? { reasoning: resolved.reasoning } : {}),
-  maxTokens: SUMMARY_MAX_TOKENS,
-  signal: ctx.signal,
-});
+// The registry routes a virtual small model before the request.
+const response = await ctx.modelRegistry
+  .streamSimple(resolved.model, payload, {
+    ...resolved.auth,
+    ...(resolved.reasoning ? { reasoning: resolved.reasoning } : {}),
+    maxTokens: SUMMARY_MAX_TOKENS,
+    signal: ctx.signal,
+  })
+  .result();
 recordModelUsage(pi, {
   kind: "handoff_summary",
   provider: response.provider,
@@ -282,9 +285,9 @@ recordModelUsage(pi, {
 });
 ```
 
-Record the response's usage with `recordModelUsage` (see below). Pi does not count a direct call otherwise.
+Record the response's usage with `recordModelUsage` (see below). Pi does not count a request outside the session messages otherwise.
 
-In tests, drive configuration with `vi.stubEnv("PI_SMALL_MODEL", "provider/model")` and register a matching fake model on the mock `modelRegistry` — never stub the filesystem config path.
+In tests, drive configuration with `vi.stubEnv("PI_SMALL_MODEL", "provider/model")` and register a matching fake model on the mock `modelRegistry` — never stub the filesystem config path. Answer the request with `answerRegistryRequests(ctx, complete)` from `test/mocks/context-mocks.ts`.
 
 ## `lib/usage-record.ts` — usage of calls outside the session
 

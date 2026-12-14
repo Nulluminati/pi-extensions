@@ -81,7 +81,7 @@ If the parent session does not load `approval-mode`, no listener answers. The re
 
 `spawn_worker` reads the worker model through `lib/worker-model.ts`. The config file `worker-model.json` supplies the selection, and `PI_WORKER_MODEL` / `PI_WORKER_MODEL_THINKING` override it. The `worker-model` extension only gives the `/worker-model` picker. You can configure the model without it.
 
-If the worker model or the small model points at a `synthetic` or `neuralwatt` model, that provider extension must be loaded. It registers the provider.
+If the worker model or the small model points at a `synthetic` or `neuralwatt` model, that provider extension must be loaded. It registers the provider. A `virtual-models/...` selection needs the `virtual-models` extension, which registers the virtual models and their routers.
 
 ## 3. Event contracts
 
