@@ -14,7 +14,7 @@ import {
 
 const root = resolve(import.meta.dirname, "../..");
 const endpoints = [
-  ["synthetic", "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017"],
+  ["synthetic", "hf:deepseek-ai/DeepSeek-V4.1-Flash-1214"],
   ["opencode-go", "deepseek-v4.1-flash"],
   ["zai", "glm-5.3-flash"],
   ["synthetic", "hf:zai-org/GLM-5.3-Flash"],
@@ -83,7 +83,7 @@ export default async function(pi){
    appendFileSync(${JSON.stringify(callsPath)},JSON.stringify({provider,model:model.id,pid:process.pid,userCount:context.messages.filter(message=>message.role==="user").length,toolResults:context.messages.filter(message=>message.role==="toolResult").length})+"\\n");
    const quota=()=>fauxAssistantMessage("",{stopReason:"error",errorMessage:"weekly usage limit reached"});
    if(scenario.startsWith("codex")){if(provider!=="openai-codex")throw Error("Codex replacement was dispatched");return scenario==="codex-temporary"?fauxAssistantMessage("",{stopReason:"error",errorMessage:"503 service unavailable"}):quota();}
-   const primary=family==="deepseek"?provider==="synthetic"&&model.id.endsWith("1017"):provider==="zai";
+   const primary=family==="deepseek"?provider==="synthetic"&&model.id.endsWith("1214"):provider==="zai";
    if(primary)return scenario==="deepseek-first"?quota():index===0?fauxAssistantMessage(fauxToolCall("read",{path:"probe.txt"})):quota();
    if(scenario==="glm"&&provider==="synthetic")return quota();
    const expected=family==="deepseek"?"deepseek-v4.1-flash":"glm-5.3-flash";
@@ -177,11 +177,11 @@ export default async function(pi){
       expect(formatWorkerStatus(record)).toContain(`Physical model: ${expected}`);
       expect(calls.map((call) => `${call.provider}/${call.model}`)).toEqual(
         scenario === "deepseek-first"
-          ? ["synthetic/hf:deepseek-ai/DeepSeek-V4.1-Flash-1017", expected]
+          ? ["synthetic/hf:deepseek-ai/DeepSeek-V4.1-Flash-1214", expected]
           : scenario === "deepseek"
             ? [
-                "synthetic/hf:deepseek-ai/DeepSeek-V4.1-Flash-1017",
-                "synthetic/hf:deepseek-ai/DeepSeek-V4.1-Flash-1017",
+                "synthetic/hf:deepseek-ai/DeepSeek-V4.1-Flash-1214",
+                "synthetic/hf:deepseek-ai/DeepSeek-V4.1-Flash-1214",
                 expected,
               ]
             : [

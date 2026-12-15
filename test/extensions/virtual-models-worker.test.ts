@@ -155,7 +155,7 @@ afterEach(() => {
 });
 
 describe("worker model families and provider priorities", () => {
-  const syntheticDeepSeek = "synthetic/hf:deepseek-ai/DeepSeek-V4.1-Flash-1017";
+  const syntheticDeepSeek = "synthetic/hf:deepseek-ai/DeepSeek-V4.1-Flash-1214";
   const syntheticGlm = "synthetic/hf:zai-org/GLM-5.3-Flash";
   const goGlm = "opencode-go/glm-5.3-flash";
   function providers(

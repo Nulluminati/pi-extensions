@@ -40,6 +40,7 @@ const EXPECTED_MODEL_IDS = [
   "hf:moonshotai/Kimi-K3.1-Pro",
   "hf:Qwen/Qwen3.8-27B",
   "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017",
+  "hf:deepseek-ai/DeepSeek-V4.1-Flash-1214",
   "hf:thinkingmachines/Inkling-2-Mini",
   "hf:Amazon-FMR/Ergo",
 ];
@@ -244,6 +245,35 @@ describe("synthetic-extension", () => {
       }),
     );
     expect(STATIC_MODELS.some((m) => m.id === "hf:deepseek-ai/DeepSeek-V4.1-Flash")).toBe(false);
+  });
+
+  it("configures DeepSeek-V4.1-Flash-1214 as the 12/14 vision snapshot of V4.1-Flash", () => {
+    // Live catalog (checked 2026-12-14): same pricing, context, image input,
+    // and effort enum as 1017. Probed 2026-12-14: every pi level and `max`
+    // return HTTP 200 and engage thinking, and `none` disables it. The thinking
+    // block arrives under `reasoning`.
+    const snapshot = STATIC_MODELS.find((m) => m.id === "hf:deepseek-ai/DeepSeek-V4.1-Flash-1214");
+    expect(snapshot).toEqual(
+      expect.objectContaining({
+        name: "DeepSeek-V4.1-Flash-1214",
+        api: "openai-completions",
+        reasoning: true,
+        thinkingLevelMap: {
+          off: "none",
+          minimal: "minimal",
+          low: "low",
+          medium: "medium",
+          high: "high",
+          xhigh: "xhigh",
+          max: "max",
+        },
+        input: ["text", "image"],
+        cost: { input: 0.6, output: 1.2, cacheRead: 0.03, cacheWrite: 0 },
+        contextWindow: 524288,
+        maxTokens: 65536,
+        compat: expect.objectContaining({ supportsReasoningEffort: true }),
+      }),
+    );
   });
 
   it("labels the syn:* and infinite:* aliases with their target and ranks them below it", () => {
@@ -454,7 +484,11 @@ describe("synthetic-extension", () => {
   });
 
   it("maps max only on models the gateway accepted it for", () => {
-    const MAX_PROBED_IDS = ["hf:deepseek-ai/DeepSeek-V4.1-Flash-1017", "hf:zai-org/GLM-5.3-Flash"];
+    const MAX_PROBED_IDS = [
+      "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017",
+      "hf:deepseek-ai/DeepSeek-V4.1-Flash-1214",
+      "hf:zai-org/GLM-5.3-Flash",
+    ];
     for (const m of STATIC_MODELS) {
       if (!m.reasoning || ALWAYS_ON_IDS.includes(m.id)) continue;
       expect(m.thinkingLevelMap?.max, `${m.id} max mapping`).toBe(

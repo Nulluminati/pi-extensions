@@ -17,7 +17,7 @@ The fixed-family profiles use the same provider order as `worker-auto-v1`:
 
 | Model family | Ordered physical endpoints |
 |---|---|
-| DeepSeek V4.1 Flash | `synthetic/hf:deepseek-ai/DeepSeek-V4.1-Flash-1017` → `opencode-go/deepseek-v4.1-flash` |
+| DeepSeek V4.1 Flash | `synthetic/hf:deepseek-ai/DeepSeek-V4.1-Flash-1214` → `opencode-go/deepseek-v4.1-flash` |
 | GLM 5.3 Flash | `zai/glm-5.3-flash` → `synthetic/hf:zai-org/GLM-5.3-Flash` → `opencode-go/glm-5.3-flash` |
 | GPT-6.1 Sol | `openai-codex/gpt-6.1-sol` only |
 
@@ -37,7 +37,8 @@ Jev sees the first eligible GLM endpoint in the peak order.
 When a fresh GLM choice uses the peak order, the `virtual-models-route` entry and the recovery audit data record `peakHours: true`.
 Other entries omit the field.
 
-The Synthetic `1017` snapshot uses the already-probed catalog definition from main commit `b9ce257`.
+The DeepSeek chain uses the Synthetic `1214` snapshot. The synthetic extension still registers the older `1017` snapshot, but the chain omits it.
+A quota error blocks the whole Synthetic provider, so `1017` gives no quota fallback after `1214`.
 The OpenCode Go DeepSeek identifier does not promise the same dated snapshot.
 
 ## Fixed-family selection and recovery

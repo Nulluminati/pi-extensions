@@ -69,8 +69,8 @@ const ALWAYS_ON_THINKING_MAP: ThinkingLevelMap = {
  * match). Thinking maps reflect
  * the gateway's accepted reasoning_effort enum (probed 2026-08): every
  * reasoning model accepts none/minimal/low/medium/high/xhigh; the
- * GLM-5.3-Flash and DeepSeek-V4.1-Flash-1017 also accept the `max` effort
- * (probed 2026-12), so those two entries map it through
+ * GLM-5.3-Flash and the DeepSeek-V4.1-Flash-1017 and -1214 snapshots also
+ * accept the `max` effort (probed 2026-12), so those entries map it through
  * `DISABLEABLE_MAX_THINKING_MAP`. The shared map keeps the enum through
  * xhigh, so an unprobed model clamps a `max` request down to xhigh.
  * Five models always
@@ -269,8 +269,8 @@ export const STATIC_MODELS: ProviderChatModelConfig[] = [
   // DeepSeek-V4.1-Flash were removed likewise.
 
   // DeepSeek-V4.1-Flash-1017 — dated 10/17 snapshot of DeepSeek-V4.1-Flash;
-  // after the undated id left the live catalog (checked 2026-11), this is the
-  // only V4.1-Flash id Synthetic serves. Probed 2026-10: none
+  // the undated id left the live catalog (checked 2026-11). Still served next
+  // to the 1214 snapshot (checked 2026-12-14). Probed 2026-10: none
   // disables thinking and every pi level is accepted (medium/high/xhigh
   // engage), so the identity map applies despite the catalog's always_on flag.
   // Probed 2026-12: `max` is accepted and engages thinking, so this entry maps
@@ -281,6 +281,25 @@ export const STATIC_MODELS: ProviderChatModelConfig[] = [
   {
     id: "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017",
     name: "DeepSeek-V4.1-Flash-1017",
+    api: "openai-completions",
+    reasoning: true,
+    thinkingLevelMap: DISABLEABLE_MAX_THINKING_MAP,
+    input: ["text", "image"],
+    cost: { input: 0.6, output: 1.2, cacheRead: 0.03, cacheWrite: 0 },
+    contextWindow: 524288,
+    maxTokens: 65536,
+    compat: SYNTHETIC_COMPAT,
+  },
+
+  // DeepSeek-V4.1-Flash-1214 — dated 12/14 snapshot of DeepSeek-V4.1-Flash,
+  // served next to 1017 with the same pricing, context, image input, and
+  // effort enum (live catalog checked 2026-12-14). Probed 2026-12-14: every pi
+  // level and `max` are accepted and engage thinking, and none disables it, so
+  // it shares 1017's map despite the catalog's always_on flag. Unlike 1017,
+  // this snapshot returns the thinking block under `reasoning`.
+  {
+    id: "hf:deepseek-ai/DeepSeek-V4.1-Flash-1214",
+    name: "DeepSeek-V4.1-Flash-1214",
     api: "openai-completions",
     reasoning: true,
     thinkingLevelMap: DISABLEABLE_MAX_THINKING_MAP,

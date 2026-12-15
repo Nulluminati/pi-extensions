@@ -3504,7 +3504,7 @@ describe("workers-units", () => {
           data: {
             role: "worker",
             status: "routed",
-            dispatched: "synthetic/hf:deepseek-ai/DeepSeek-V4.1-Flash-1017",
+            dispatched: "synthetic/hf:deepseek-ai/DeepSeek-V4.1-Flash-1214",
             effectiveThinking: "high",
           },
         },
@@ -3512,13 +3512,13 @@ describe("workers-units", () => {
       record,
     );
     expect(record.model).toBe("virtual-models/worker-auto-v1");
-    expect(record.physicalModel).toBe("synthetic/hf:deepseek-ai/DeepSeek-V4.1-Flash-1017");
+    expect(record.physicalModel).toBe("synthetic/hf:deepseek-ai/DeepSeek-V4.1-Flash-1214");
     expect(record.physicalThinkingLevel).toBe("high");
     expect(formatWorkerLine(record)).toContain(
-      "virtual-models/worker-auto-v1 → DeepSeek-V4.1-Flash-1017 (synthetic)",
+      "virtual-models/worker-auto-v1 → DeepSeek-V4.1-Flash-1214 (synthetic)",
     );
     expect(formatWorkerStatus(record)).toContain(
-      "Physical model: synthetic/hf:deepseek-ai/DeepSeek-V4.1-Flash-1017",
+      "Physical model: synthetic/hf:deepseek-ai/DeepSeek-V4.1-Flash-1214",
     );
     expect(formatWorkerStatus(record)).toContain("Physical thinking: high");
   });
@@ -3527,14 +3527,14 @@ describe("workers-units", () => {
     const record = makeWorkerRecord({
       name: "a long descriptive worker name that consumes the first row",
       model: "virtual-models/worker-auto-v1",
-      physicalModel: "synthetic/hf:deepseek-ai/DeepSeek-V4.1-Flash-1017",
+      physicalModel: "synthetic/hf:deepseek-ai/DeepSeek-V4.1-Flash-1214",
       physicalThinkingLevel: "high",
     });
     const factory = createWorkersWidget(() => [record]);
     const text = factory(undefined, { fg: (_color: string, value: string) => value })
       .render(80)
       .join("\n");
-    expect(text).toContain("worker-auto-v1 → DeepSeek-V4.1-Flash-1017 (synthetic)");
+    expect(text).toContain("worker-auto-v1 → DeepSeek-V4.1-Flash-1214 (synthetic)");
   });
 
   it("updates physical metadata from native assistant events without duplicating token usage", () => {

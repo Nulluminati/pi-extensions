@@ -11,7 +11,7 @@ const dist = dirname(fileURLToPath(import.meta.resolve("@earendil-works/pi-codin
 const chains = {
   glm: ["zai/glm-5.3-flash", "synthetic/hf:zai-org/GLM-5.3-Flash", "opencode-go/glm-5.3-flash"],
   deepseek: [
-    "synthetic/hf:deepseek-ai/DeepSeek-V4.1-Flash-1017",
+    "synthetic/hf:deepseek-ai/DeepSeek-V4.1-Flash-1214",
     "opencode-go/deepseek-v4.1-flash",
   ],
 } as const;

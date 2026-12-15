@@ -4,7 +4,7 @@ import type { ModelChoice } from "./policy.ts";
 export const WORKER_TARGETS = {
   sol: ["openai-codex/gpt-6.1-sol"],
   deepseek: [
-    "synthetic/hf:deepseek-ai/DeepSeek-V4.1-Flash-1017",
+    "synthetic/hf:deepseek-ai/DeepSeek-V4.1-Flash-1214",
     "opencode-go/deepseek-v4.1-flash",
   ],
   glm: ["zai/glm-5.3-flash", "synthetic/hf:zai-org/GLM-5.3-Flash", "opencode-go/glm-5.3-flash"],
