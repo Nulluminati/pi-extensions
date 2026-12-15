@@ -40,6 +40,11 @@ export interface State {
   // small model is configured.
   smallModelLabel: string;
   workerModelLabel: string;
+  // Cached editor title label for a virtual main model: the latest routed
+  // physical model with its route marker, or empty before the first routed
+  // response since the latest model switch. Empty means the title shows the
+  // selected model id.
+  routedModelLabel: string;
   gitBranch: string | null;
   gitStatus: GitStatus | null;
   tokenUsage: TokenUsage;

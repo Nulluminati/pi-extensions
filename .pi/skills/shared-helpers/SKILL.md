@@ -48,6 +48,7 @@ import { renderModalFrame } from "../../../lib/tui-frame.ts";
 | Keep project-local state out of `git status` | `excludeFromGit` | `lib/git.ts` |
 | Read git output or pass path names as raw bytes | `runGitBytes`, `runGitInput`, `splitNulPaths` | `lib/git.ts` |
 | Format token counts with display-specific precision | `formatTokenCount` | `lib/token-count.ts` |
+| Validate and format a physical model spec as `Name (provider)` | `validatePhysicalModelSpec`, `formatPhysicalModelLabel` | `lib/physical-model.ts` |
 | Build a `/smallmodel`-style model picker and config flow | `formatModelDescription`, `selectModelWithSearch`, `createModelConfigFlow` | `lib/model-picker.ts` |
 | Settle an abortable custom dialog once | `createSettleOnce` | `lib/settle-once.ts` |
 | Match terminal arrow-key byte sequences | `isArrowUp`, `isArrowDown`, `isArrowLeft`, `isArrowRight` | `lib/arrow-keys.ts` |
@@ -415,6 +416,10 @@ adapter in its storage module) and `workers`
 ## `lib/token-count.ts` — token count labels
 
 `formatTokenCount(value, style?)` formats counts for model metadata and context breakdowns. The default style keeps model-picker labels. Context uses `{ underThousand: "raw", thousands: "fixed", millions: "fixed" }`. These styles preserve existing labels rather than changing the user interface.
+
+## `lib/physical-model.ts` — physical model labels
+
+`validatePhysicalModelSpec(value)` checks a `"provider/model-id"` spec and rejects `virtual-models/` ids. `formatPhysicalModelLabel(modelSpec)` returns `"Name (provider)"`, stripping the `hf:org/` prefix to the final model name. Used by the workers physical-model display and the status-bar routed model title so both show the same label.
 
 ## `lib/model-picker.ts` — model picker pieces
 

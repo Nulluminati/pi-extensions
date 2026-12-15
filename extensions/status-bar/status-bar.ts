@@ -53,10 +53,12 @@ import {
 import { getModelLabel, PolishedEditor } from "./src/editor.ts";
 import { buildFooterLines } from "./src/footer.ts";
 import { parseGitStatus } from "./src/git.ts";
+import { routedModelLabel } from "./src/routed-model.ts";
 import type { State } from "./src/types.ts";
 
 export {
   ICON_COLOR,
+  ICON_ROUTED,
   ICON_SMALL_MODEL,
   ICON_WORKER_MODEL,
   STATUS_ICON,
@@ -67,6 +69,7 @@ export {
   type EditorModalFrameInput,
   renderEditorModalFrame,
 } from "./src/editor.ts";
+export { routedModelLabel } from "./src/routed-model.ts";
 
 // --- Config file watching ---
 
@@ -131,6 +134,7 @@ export default async function statusBarExtension(pi: ExtensionAPI) {
     thinkingLevel: "none",
     smallModelLabel: "",
     workerModelLabel: "",
+    routedModelLabel: "",
     gitBranch: null,
     gitStatus: null,
     tokenUsage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 },
@@ -269,7 +273,7 @@ export default async function statusBarExtension(pi: ExtensionAPI) {
           theme,
           keybindings,
           ctx.ui.theme,
-          () => getModelLabel(ctx),
+          () => state.routedModelLabel || getModelLabel(ctx),
           () => state.smallModelLabel,
           () => pi.getThinkingLevel() ?? "none",
           () => ({ on: state.flexOn, capable: state.flexCapable }),
@@ -376,6 +380,16 @@ export default async function statusBarExtension(pi: ExtensionAPI) {
     state.tokenUsage = sumSessionUsage(getBranch());
   }
 
+  /**
+   * Cache the editor's routed physical model label. O(conversation) to walk
+   * the branch, so the title getter reads the cache instead of recomputing it
+   * on every keystroke. Refreshed on session start, message and turn
+   * boundaries, model switches, branch navigation, and toggle enable.
+   */
+  function refreshRoutedModel(ctx: ExtensionCommandContext): void {
+    state.routedModelLabel = routedModelLabel(ctx.model, getBranch()) ?? "";
+  }
+
   async function refreshGitStatus(): Promise<void> {
     if (!currentCwd) return;
     try {
@@ -413,6 +427,7 @@ export default async function statusBarExtension(pi: ExtensionAPI) {
     accumulateTokenUsage();
     refreshSmallModel();
     refreshWorkerModel();
+    refreshRoutedModel(ctx as ExtensionCommandContext);
     refreshContextUsage(ctx as ExtensionCommandContext);
 
     // Install the UI components synchronously, before any async work, so the
@@ -473,17 +488,27 @@ export default async function statusBarExtension(pi: ExtensionAPI) {
     accumulateTokenUsage();
     await refreshGitStatus();
     refreshContextUsage(ctx as ExtensionCommandContext);
+    refreshRoutedModel(ctx as ExtensionCommandContext);
     if (state.lastHandle) state.lastHandle.requestRender();
   });
 
   pi.on("message_end", async (_event, ctx) => {
     accumulateTokenUsage();
     refreshContextUsage(ctx as ExtensionCommandContext);
+    refreshRoutedModel(ctx as ExtensionCommandContext);
     if (state.lastHandle) state.lastHandle.requestRender();
+    editorRequestRender?.();
   });
 
   pi.on("model_select", async (_event, ctx) => {
     refreshContextUsage(ctx as ExtensionCommandContext);
+    refreshRoutedModel(ctx as ExtensionCommandContext);
+    if (state.lastHandle) state.lastHandle.requestRender();
+    editorRequestRender?.();
+  });
+
+  pi.on("session_tree", async (_event, ctx) => {
+    refreshRoutedModel(ctx as ExtensionCommandContext);
     if (state.lastHandle) state.lastHandle.requestRender();
     editorRequestRender?.();
   });
@@ -508,6 +533,7 @@ export default async function statusBarExtension(pi: ExtensionAPI) {
         accumulateTokenUsage();
         refreshSmallModel();
         refreshWorkerModel();
+        refreshRoutedModel(ctx);
         startSmallModelWatch();
         startWorkerModelWatch();
         refreshContextUsage(ctx);

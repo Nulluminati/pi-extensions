@@ -24,6 +24,7 @@ The footer omits transient rows when no third-party status exists.
 **Editor**:
 - The input box is wrapped in the same rounded accent modal frame the handoff overlay uses (`renderModalFrame`), with side borders and padding
 - The title (top border) shows the main model and its thinking level (color-coded per level), plus a flex badge when the model is flex-capable
+- Under a virtual main model, after a successful routed response the title shows the routed physical model as `<route icon> Name (provider)` instead of the virtual id. After a model switch, it shows the virtual id until the next successful routed reply.
 - Configured small and worker models appear as grey, icon-labelled segments after the main model, separated by `/`
 - While main-session Jev review is off, an **Approval Mode off** badge shows in the frame's top-right cell
 
@@ -69,6 +70,8 @@ Terminals with six or fewer rows show no footer. Taller terminals restore conten
 
 The editor is a `CustomEditor` subclass that overrides only `render()`. It renders the base editor at the modal's inner content width, strips the base editor's own top and bottom borders, and wraps the remaining content in the shared `renderModalFrame` chrome (rounded `╭╯` corners, `borderAccent` color, side `│` borders, padding). The title contains the main model, thinking level, optional flex badge, and configured small- and worker-model labels. The secondary labels use icons and grey `/` separators. The title is passed as `rawTitle` so its colored segments are not wrapped again. The frame's top-right cell shows **Approval Mode off** (warning color) while main-session Jev review is disabled. The extension reads both model configs on session start, refreshes them at the start of each turn, and watches their files. Changes from `/smallmodel`, `/worker-model`, or an external edit appear without waiting for the next turn. Autocomplete dropdown lines from the base editor remain below the box instead of being absorbed into the frame.
 
+Under a virtual main model, the main title label shows the routed physical model in `Name (provider)` form after a successful response. The extension caches this label in state on `session_start`, `message_end`, `turn_end`, `model_select`, `session_tree`, and `/statusbar:toggle` enable. It walks the branch backward and stops at the latest `model_change` entry, so a response from before a model switch never shows. Failed and aborted responses do not replace the last successful routed model. Before the first successful reply after a switch, the title shows the selected virtual id with no route marker.
+
 On `session_start` the extension wraps the currently registered editor factory with `installEditorFactoryLayer` (layer id `status-bar`, priority 0) and registers the layered factory. On `session_shutdown` it removes that layer with `removeEditorFactoryLayer`, which unwraps back to the factory underneath. `/statusbar:toggle` performs the same install and remove, on demand.
 
 The install also re-checks on the next tick after `session_start` in case a later-loaded extension replaced the editor factory. If the `status-bar` layer is no longer present, the extension deliberately re-installs its layer over the newcomer so the frame stays in place.
@@ -96,9 +99,10 @@ The custom footer suppresses that indicator to avoid duplicate information. `/st
 | `pi.on("session_start")` | Initializes state, installs the editor and footer, sets the status line |
 | `pi.on("session_shutdown")` | Disposes the footer, restores the editor factory |
 | `pi.on("turn_start")` | Increments the turn count |
-| `pi.on("turn_end")` | Refreshes git status, accumulates token usage |
-| `pi.on("message_end")` | Re-aggregates token usage after each assistant message |
-| `pi.on("model_select")` | Re-renders the editor and footer when the model changes |
+| `pi.on("turn_end")` | Refreshes git status, accumulates token usage, refreshes the routed model label |
+| `pi.on("message_end")` | Re-aggregates token usage and the routed model label after each assistant message |
+| `pi.on("model_select")` | Re-renders the editor and footer and refreshes the routed model label when the model changes |
+| `pi.on("session_tree")` | Refreshes the routed model label and re-renders after branch navigation |
 | `pi.on("thinking_level_select")` | Re-renders the editor and footer when the thinking level changes |
 | `pi.exec("git", …)` | Reads the working tree's git status and stash state |
 | `pi.getThinkingLevel()` | Reads the current thinking level for the editor title |

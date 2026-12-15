@@ -2,13 +2,16 @@ import { type FSWatcher, watch } from "node:fs";
 import { mkdtemp, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { type EditorComponent, visibleWidth } from "@earendil-works/pi-tui";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import statusBarExtension, {
   buildEditorMetaSegments,
+  ICON_ROUTED,
   ICON_SMALL_MODEL,
   ICON_WORKER_MODEL,
   renderEditorModalFrame,
+  routedModelLabel,
   STATUS_ICON,
 } from "../../extensions/status-bar/status-bar.ts";
 import {
@@ -145,7 +148,7 @@ describe("status-bar-extension", () => {
       const sourceFiles = await readdir(resolve(extensionDir, "src"));
 
       expect(rootTypeScriptFiles).toEqual(["status-bar.ts"]);
-      expect(sourceFiles.filter((file) => file.endsWith(".ts"))).toHaveLength(5);
+      expect(sourceFiles.filter((file) => file.endsWith(".ts"))).toHaveLength(6);
     });
   });
 
@@ -171,6 +174,7 @@ describe("status-bar-extension", () => {
     const mockPi = createMockPi();
     await statusBarExtension(mockPi);
     expect(mockPi.on).toHaveBeenCalledWith("session_start", expect.any(Function));
+    expect(mockPi.on).toHaveBeenCalledWith("session_tree", expect.any(Function));
     expect(mockPi.on).toHaveBeenCalledWith("session_shutdown", expect.any(Function));
     expect(mockPi.on).toHaveBeenCalledWith("turn_start", expect.any(Function));
     expect(mockPi.on).toHaveBeenCalledWith("turn_end", expect.any(Function));
@@ -1950,6 +1954,271 @@ describe("status-bar editor install", () => {
 
     editor = renderInstalledEditor(mockCtx);
     expect(editor.render(100).some((l) => l.includes("synthetic/haiku"))).toBe(true);
+  });
+});
+
+describe("status-bar routed model label", () => {
+  const virtualModel = createMockModel({
+    provider: "virtual-models",
+    id: "deepseek-flash-fallback",
+    api: "pi-virtual",
+  });
+  const routedLabel = `${ICON_ROUTED} DeepSeek-V4.1-Flash-1214 (synthetic)`;
+
+  function assistant(overrides: Record<string, unknown> = {}) {
+    return {
+      type: "message",
+      message: {
+        role: "assistant",
+        api: "openai-completions",
+        provider: "synthetic",
+        model: "hf:deepseek-ai/DeepSeek-V4.1-Flash-1214",
+        stopReason: "stop",
+        ...overrides,
+      },
+    };
+  }
+
+  function modelChange(provider: string, modelId: string) {
+    return { type: "model_change", provider, modelId };
+  }
+
+  async function enableVirtualBar(
+    branch: readonly unknown[],
+    options: { model?: typeof virtualModel; thinkingLevel?: ThinkingLevel } = {},
+  ) {
+    const mockPi = createMockPi();
+    const mockCtx = createMockCommandContext();
+    // biome-ignore lint/suspicious/noExplicitAny: test mock
+    mockCtx.model = (options.model ?? virtualModel) as any;
+    mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(branch));
+    if (options.thinkingLevel) {
+      const level = options.thinkingLevel;
+      mockPi.getThinkingLevel = vi.fn(() => level);
+    }
+    await enableBar(mockPi, mockCtx);
+    return { mockPi, mockCtx };
+  }
+
+  function installedEditorWithTui(mockCtx: ReturnType<typeof createMockCommandContext>) {
+    const factory = mockCtx.ui.getEditorComponent();
+    if (typeof factory !== "function") throw new Error("No editor factory installed");
+    const [, theme, keybindings] = EDITOR_FACTORY_ARGS;
+    const tui = fakeTui();
+    const editor = factory(tui, theme, keybindings) as {
+      render(width: number): readonly string[];
+    };
+    return { editor, tui };
+  }
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    unconfigureSmallModel();
+    unconfigureWorkerModel();
+  });
+
+  describe("routedModelLabel", () => {
+    it("returns undefined for a physical selected model", () => {
+      const physical = createMockModel({
+        provider: "anthropic",
+        id: "claude-x",
+        api: "anthropic-messages",
+      });
+      expect(routedModelLabel(physical, sessionEntries([assistant()]))).toBeUndefined();
+    });
+
+    it("returns undefined for a virtual model with an empty branch", () => {
+      expect(routedModelLabel(virtualModel, sessionEntries([]))).toBeUndefined();
+    });
+
+    it("shows the physical model of the latest successful response", () => {
+      expect(routedModelLabel(virtualModel, sessionEntries([assistant()]))).toBe(routedLabel);
+    });
+
+    it.each(["error", "aborted"])(
+      "skips a %s response and keeps the earlier success",
+      (stopReason) => {
+        const branch = [
+          assistant({ provider: "opencode-go", model: "deepseek-v4.1-flash" }),
+          assistant({ stopReason }),
+        ];
+        expect(routedModelLabel(virtualModel, sessionEntries(branch))).toBe(
+          `${ICON_ROUTED} deepseek-v4.1-flash (opencode-go)`,
+        );
+      },
+    );
+
+    it("shows the latest physical model after a provider fallback", () => {
+      const branch = [
+        assistant(),
+        assistant({ provider: "opencode-go", model: "deepseek-v4.1-flash" }),
+      ];
+      expect(routedModelLabel(virtualModel, sessionEntries(branch))).toBe(
+        `${ICON_ROUTED} deepseek-v4.1-flash (opencode-go)`,
+      );
+    });
+
+    it("skips a message left on the virtual model api", () => {
+      const branch = [
+        assistant(),
+        assistant({
+          api: "pi-virtual",
+          provider: "virtual-models",
+          model: "deepseek-flash-fallback",
+        }),
+      ];
+      expect(routedModelLabel(virtualModel, sessionEntries(branch))).toBe(routedLabel);
+      expect(
+        routedModelLabel(
+          virtualModel,
+          sessionEntries([
+            assistant({
+              api: "pi-virtual",
+              provider: "virtual-models",
+              model: "deepseek-flash-fallback",
+            }),
+          ]),
+        ),
+      ).toBeUndefined();
+    });
+
+    it("returns undefined after a switch to a virtual model with no later response", () => {
+      const branch = [
+        assistant({ provider: "anthropic", model: "claude-x" }),
+        modelChange("virtual-models", "deepseek-flash-fallback"),
+      ];
+      expect(routedModelLabel(virtualModel, sessionEntries(branch))).toBeUndefined();
+    });
+
+    it("shows the routed model after a response following a switch to the virtual model", () => {
+      const branch = [
+        assistant({ provider: "anthropic", model: "claude-x" }),
+        modelChange("virtual-models", "deepseek-flash-fallback"),
+        assistant(),
+      ];
+      expect(routedModelLabel(virtualModel, sessionEntries(branch))).toBe(routedLabel);
+    });
+
+    it("returns undefined after a switch between virtual models with only a failed response", () => {
+      const branch = [
+        assistant({ provider: "synthetic", model: "hf:zai-org/GLM-5.3-Flash" }),
+        modelChange("virtual-models", "deepseek-flash-fallback"),
+        assistant({ stopReason: "error" }),
+      ];
+      expect(routedModelLabel(virtualModel, sessionEntries(branch))).toBeUndefined();
+    });
+
+    it("shows the routed label when the branch has no model_change entry", () => {
+      expect(routedModelLabel(virtualModel, sessionEntries([assistant()]))).toBe(routedLabel);
+    });
+  });
+
+  describe("editor title", () => {
+    it("replaces the virtual id with the routed physical label after session_start", async () => {
+      const { mockCtx } = await enableVirtualBar([assistant()]);
+      const title = renderInstalledEditor(mockCtx).render(120)[0] ?? "";
+      expect(title).toContain(routedLabel);
+      expect(title).not.toContain("virtual-models/deepseek-flash-fallback");
+    });
+
+    it("shows the virtual id with no route marker when no response is routed", async () => {
+      const { mockCtx } = await enableVirtualBar([]);
+      const title = renderInstalledEditor(mockCtx).render(120)[0] ?? "";
+      expect(title).toContain("virtual-models/deepseek-flash-fallback");
+      expect(title).not.toContain(ICON_ROUTED);
+    });
+
+    it("updates the title and requests an editor render when message_end adds a routed response", async () => {
+      const { mockPi, mockCtx } = await enableVirtualBar([]);
+      const { editor, tui } = installedEditorWithTui(mockCtx);
+      expect(editor.render(120)[0]).not.toContain(ICON_ROUTED);
+
+      mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries([assistant()]));
+      const messageEnd = getEventHandler(mockPi, "message_end");
+      await messageEnd({ type: "message_end", message: { role: "assistant" } }, mockCtx);
+
+      expect(editor.render(120)[0]).toContain(routedLabel);
+      expect(tui.requestRender).toHaveBeenCalled();
+    });
+
+    it("shows the virtual id after a model_select from a physical response", async () => {
+      const physical = createMockModel({
+        provider: "anthropic",
+        id: "claude-x",
+        api: "anthropic-messages",
+      });
+      const { mockPi, mockCtx } = await enableVirtualBar(
+        [assistant({ provider: "anthropic", model: "claude-x" })],
+        { model: physical },
+      );
+      expect(renderInstalledEditor(mockCtx).render(120)[0]).toContain("anthropic/claude-x");
+
+      // biome-ignore lint/suspicious/noExplicitAny: test mock
+      mockCtx.model = virtualModel as any;
+      mockCtx.sessionManager.getBranch = vi.fn(() =>
+        sessionEntries([
+          assistant({ provider: "anthropic", model: "claude-x" }),
+          modelChange("virtual-models", "deepseek-flash-fallback"),
+        ]),
+      );
+      const modelSelect = getEventHandler(mockPi, "model_select");
+      await modelSelect(
+        { type: "model_select", model: virtualModel, previousModel: physical, source: "set" },
+        mockCtx,
+      );
+
+      const title = renderInstalledEditor(mockCtx).render(120)[0] ?? "";
+      expect(title).toContain("virtual-models/deepseek-flash-fallback");
+      expect(title).not.toContain(ICON_ROUTED);
+    });
+
+    it("refreshes the routed label on session_tree and requests an editor render", async () => {
+      const { mockPi, mockCtx } = await enableVirtualBar([]);
+      const { editor, tui } = installedEditorWithTui(mockCtx);
+      expect(editor.render(120)[0]).not.toContain(ICON_ROUTED);
+
+      mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries([assistant()]));
+      const sessionTree = getEventHandler(mockPi, "session_tree");
+      await sessionTree({ type: "session_tree", newLeafId: "leaf", oldLeafId: null }, mockCtx);
+
+      expect(editor.render(120)[0]).toContain(routedLabel);
+      expect(tui.requestRender).toHaveBeenCalled();
+    });
+
+    it("refreshes the routed label when /statusbar:toggle re-enables the bar", async () => {
+      const { mockPi, mockCtx } = await enableVirtualBar([]);
+      const toggle = mockPi.registerCommand.mock.calls[0][1].handler;
+      await toggle("", mockCtx);
+
+      mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries([assistant()]));
+      await toggle("", mockCtx);
+
+      const title = renderInstalledEditor(mockCtx).render(120)[0] ?? "";
+      expect(title).toContain(routedLabel);
+    });
+
+    it("keeps the thinking, small-model, and worker-model segments", async () => {
+      vi.mocked(loadSmallModelConfig).mockReturnValue({
+        config: { provider: "synthetic", model: "haiku", thinkingLevel: "minimal" },
+        source: "config",
+      });
+      vi.mocked(loadWorkerModelConfig).mockReturnValue({
+        config: { provider: "opencode-go", model: "deepseek-flash", thinkingLevel: "high" },
+        source: "config",
+      });
+      const { mockCtx } = await enableVirtualBar([assistant()], { thinkingLevel: "high" });
+      const title = renderInstalledEditor(mockCtx).render(160)[0] ?? "";
+
+      expect(title).toContain(routedLabel);
+      expect(title).toContain(String.fromCodePoint(0xf09d1));
+      expect(title).toContain("high");
+      expect(title).toContain("synthetic/haiku");
+      expect(title).toContain("opencode-go/deepseek-flash");
+      expect(mockCtx.ui.theme.fg).toHaveBeenCalledWith(
+        "accent",
+        expect.stringContaining(ICON_ROUTED),
+      );
+    });
   });
 });
 

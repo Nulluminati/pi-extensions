@@ -13,6 +13,7 @@ function state(): State {
     thinkingLevel: "high",
     smallModelLabel: "",
     workerModelLabel: "",
+    routedModelLabel: "",
     gitBranch: "feature/世界/with-a-branch-name-that-wraps-across-the-panel",
     gitStatus: null,
     tokenUsage: { input: 1200, output: 300, cacheRead: 400, cacheWrite: 50, cost: 0.123 },

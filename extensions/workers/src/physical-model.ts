@@ -1,4 +1,5 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
+import { validatePhysicalModelSpec } from "../../../lib/physical-model.ts";
 import type { WorkerRecord } from "./types.ts";
 
 export type WorkerPhysicalModel = Pick<WorkerRecord, "physicalModel" | "physicalThinkingLevel">;
@@ -6,16 +7,6 @@ const LEVELS = new Set<ThinkingLevel>(["off", "minimal", "low", "medium", "high"
 
 function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-function physicalSpec(value: unknown): string | undefined {
-  if (
-    typeof value !== "string" ||
-    value.length > 512 ||
-    !/^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9._:/+@-]+$/.test(value)
-  )
-    return undefined;
-  if (value.startsWith("virtual-models/")) return undefined;
-  return value;
 }
 
 /** Display metadata never grants authority or changes the configured worker model. */
@@ -32,7 +23,7 @@ export function updateWorkerPhysicalModel(event: unknown, target: WorkerPhysical
   ) {
     const data = event.entry.data;
     if (data.role !== "worker" || data.status !== "routed") return;
-    modelSpec = physicalSpec(data.dispatched);
+    modelSpec = validatePhysicalModelSpec(data.dispatched);
     thinking = data.effectiveThinking;
   } else if (
     typeof event.type === "string" &&
@@ -48,7 +39,7 @@ export function updateWorkerPhysicalModel(event: unknown, target: WorkerPhysical
       typeof message.model !== "string"
     )
       return;
-    modelSpec = physicalSpec(`${message.provider}/${message.model}`);
+    modelSpec = validatePhysicalModelSpec(`${message.provider}/${message.model}`);
     thinking = message.thinkingLevel;
   }
   if (!modelSpec) return;
@@ -58,12 +49,4 @@ export function updateWorkerPhysicalModel(event: unknown, target: WorkerPhysical
     target.physicalThinkingLevel = thinking as ThinkingLevel;
 }
 
-export function physicalWorkerLabel(modelSpec: string | undefined): string | undefined {
-  const valid = physicalSpec(modelSpec);
-  if (!valid) return undefined;
-  const slash = valid.indexOf("/");
-  const provider = valid.slice(0, slash);
-  const id = valid.slice(slash + 1);
-  const name = id.startsWith("hf:") ? id.slice(id.lastIndexOf("/") + 1) : id;
-  return `${name} (${provider})`;
-}
+export { formatPhysicalModelLabel as physicalWorkerLabel } from "../../../lib/physical-model.ts";

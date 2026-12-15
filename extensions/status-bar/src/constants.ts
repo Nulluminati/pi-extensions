@@ -45,6 +45,7 @@ export const MAIL_COLOR = "success";
 // Glyphs specified by Zero Cool.
 export const ICON_SMALL_MODEL = "󰧟";
 export const ICON_WORKER_MODEL = String.fromCodePoint(0xf52e); // nf-md-robot-industrial
+export const ICON_ROUTED = String.fromCodePoint(0xf09bb); // nf-md-arrow_decision
 export const FLEX_ON_COLOR = "success"; // green — the discounted tier is active
 export const FLEX_OFF_COLOR = "dim";
 export const ICON_TURN = "↻";

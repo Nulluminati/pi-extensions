@@ -139,7 +139,7 @@ Each worker keeps its configured router label. Its widget also shows the latest 
 The separate row keeps the physical target visible in narrow panes. Model or effective-thinking changes trigger a live refresh.
 Worker status includes the full physical identifier and effective thinking level when reported.
 Routing records or native assistant metadata supply these fields. Finalization restores them from the stream after parent loss.
-The main-session model label remains unchanged.
+The main-session status-bar editor title shows the routed physical model after a successful response. The selected virtual model stays visible in `/model`.
 
 ### Audit records
 
@@ -183,7 +183,7 @@ Do not select `worker-auto-v1` as the main model.
 Fixed Sol used fewer tokens and less time than main-session routing in the 48-case pilot. Worker rules gained one exact-contract pass with 10.03% more worker tokens.
 Rules and Jev chose identical models for all six tasks in each role. Jev showed no selection benefit over rules.
 Keep saved defaults unchanged pending review. One worker Jev retry has unknown usage; the evaluation preserves its token lower bound.
-Pi's built-in footer and `/model` expose physical dispatch. The custom status-bar footer does not.
+Pi's built-in footer and `/model` expose physical dispatch. The status-bar editor title also shows the routed physical model after a successful response.
 
 ## Main-session selection
 
