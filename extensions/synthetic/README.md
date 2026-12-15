@@ -57,7 +57,7 @@ The extension ships a hardcoded list of always-on, tools-capable models with kno
 | syn:large:text | 524K | ✓ | ✓ | $0.60 / $1.20 |
 | syn:small:text | 196K | ✓ | — | $0.10 / $0.50 |
 | syn:large:vision | 524K | ✓ | ✓ | $2.00 / $10.00 |
-| syn:small:vision | 524K | ✓ | ✓ | $0.60 / $1.20 |
+| syn:small:vision | 1M | ✓ (always on) | ✓ | $0.08 / $0.40 |
 | infinite:small:vision | 524K | ✓ | ✓ | $0 / $0 (Big plan) |
 | hf:zai-org/GLM-5.3 | 524K | ✓ (always on) | — | $1.40 / $4.40 |
 | hf:zai-org/GLM-5.3-Flash | 524K | ✓ | ✓ | $0.15 / $0.50 |

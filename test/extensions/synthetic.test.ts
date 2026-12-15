@@ -59,11 +59,13 @@ const RETIRED_MODEL_IDS = [
 // Reasoning models whose thinking cannot be disabled (probed; see
 // ALWAYS_ON_THINKING_MAP in the extension source). off maps to null so pi
 // hides the off level instead of sending a value the model ignores.
+// syn:small:vision aliases Inkling-2-Mini, so it shares that map.
 const ALWAYS_ON_IDS = [
   "hf:openai/gpt-oss-120b",
   "hf:zai-org/GLM-5.3",
   "hf:moonshotai/Kimi-K3.1-Pro",
   "hf:thinkingmachines/Inkling-2-Mini",
+  "syn:small:vision",
   "hf:Amazon-FMR/Ergo",
 ];
 
@@ -286,7 +288,7 @@ describe("synthetic-extension", () => {
       "syn:large:text": "tracks DeepSeek-V4.1-Flash-1017",
       "syn:small:text": "tracks GLM-4.7-Flash",
       "syn:large:vision": "tracks Kimi-K3.1-Pro",
-      "syn:small:vision": "tracks DeepSeek-V4.1-Flash-1017",
+      "syn:small:vision": "tracks Inkling-2-Mini",
       "infinite:small:vision": "tracks DeepSeek-V4.1-Flash · Big plan",
     };
     const names = new Set(STATIC_MODELS.filter((m) => m.id.startsWith("hf:")).map((m) => m.name));
@@ -307,12 +309,14 @@ describe("synthetic-extension", () => {
     }
   });
 
-  it("keeps the syn:* alias rows in sync with the live catalog (checked 2026-11)", () => {
+  it("keeps the syn:* alias rows in sync with the live catalog (checked 2026-12)", () => {
     // The live GET /openai/v1/models payload re-aliased the syn:* ids:
-    // syn:large:text and syn:small:vision now point at
-    // DeepSeek-V4.1-Flash-1017 (text+image, 524K context, 0.6/1.2 per million
-    // with 0.03 cache reads) and syn:large:vision points at Kimi-K3.1-Pro
-    // (2/10 with 0.2 cache reads).
+    // syn:large:text points at DeepSeek-V4.1-Flash-1017 (text+image, 524K
+    // context, 0.6/1.2 per million with 0.03 cache reads), syn:large:vision
+    // points at Kimi-K3.1-Pro (2/10 with 0.2 cache reads), and
+    // syn:small:vision points at Inkling-2-Mini (text+image, 1M context,
+    // 0.08/0.40 with 0.02 cache reads). Inkling still reasons at `none`, so the
+    // alias hides the off level like the concrete model.
     const largeText = STATIC_MODELS.find((m) => m.id === "syn:large:text");
     expect(largeText).toEqual(
       expect.objectContaining({
@@ -335,8 +339,9 @@ describe("synthetic-extension", () => {
     expect(smallVision).toEqual(
       expect.objectContaining({
         input: ["text", "image"],
-        cost: { input: 0.6, output: 1.2, cacheRead: 0.03, cacheWrite: 0 },
-        contextWindow: 524288,
+        cost: { input: 0.08, output: 0.4, cacheRead: 0.02, cacheWrite: 0 },
+        contextWindow: 1024000,
+        thinkingLevelMap: expect.objectContaining({ off: null }),
       }),
     );
   });

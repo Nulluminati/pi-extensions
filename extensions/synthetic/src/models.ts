@@ -63,10 +63,10 @@ const ALWAYS_ON_THINKING_MAP: ThinkingLevelMap = {
  * Hardcoded catalog of always-on Synthetic models with tools support.
  *
  * Pricing is per million tokens, sourced from the authenticated
- * GET /openai/v1/models endpoint (checked 2026-11; syn:large:text and
- * syn:small:vision re-aliased onto DeepSeek-V4.1-Flash-1017 and
- * syn:large:vision onto Kimi-K3.1-Pro, so their rows were updated to
- * match). Thinking maps reflect
+ * GET /openai/v1/models endpoint (checked 2026-12; syn:large:text
+ * aliases DeepSeek-V4.1-Flash-1017, syn:large:vision aliases Kimi-K3.1-Pro,
+ * and syn:small:vision aliases Inkling-2-Mini, so their rows match those
+ * targets). Thinking maps reflect
  * the gateway's accepted reasoning_effort enum (probed 2026-08): every
  * reasoning model accepts none/minimal/low/medium/high/xhigh; the
  * GLM-5.3-Flash and the DeepSeek-V4.1-Flash-1017 and -1214 snapshots also
@@ -90,10 +90,13 @@ const ALWAYS_ON_THINKING_MAP: ThinkingLevelMap = {
  */
 export const STATIC_MODELS: ProviderChatModelConfig[] = [
   // --- syn: aliases (first-class selectable ids) ---
-  // Live catalog targets (checked 2026-11): syn:large:text and
-  // syn:small:vision alias deepseek-ai/DeepSeek-V4.1-Flash-1017,
-  // syn:large:vision aliases moonshotai/Kimi-K3.1-Pro, and syn:small:text
-  // aliases zai-org/GLM-4.7-Flash. Pricing from the live catalog.
+  // Live catalog targets (checked 2026-12): syn:large:text aliases
+  // deepseek-ai/DeepSeek-V4.1-Flash-1017, syn:large:vision aliases
+  // moonshotai/Kimi-K3.1-Pro, syn:small:vision aliases
+  // thinkingmachines/Inkling-2-Mini, and syn:small:text aliases
+  // zai-org/GLM-4.7-Flash. Pricing from the live catalog. syn:small:vision
+  // copies Inkling's always-on thinking map, because Inkling still reasons at
+  // `none`.
   {
     id: "syn:large:text",
     name: "syn:large:text",
@@ -139,14 +142,14 @@ export const STATIC_MODELS: ProviderChatModelConfig[] = [
   {
     id: "syn:small:vision",
     name: "syn:small:vision",
-    label: "tracks DeepSeek-V4.1-Flash-1017",
+    label: "tracks Inkling-2-Mini",
     rank: 1,
     api: "openai-completions",
     reasoning: true,
-    thinkingLevelMap: DISABLEABLE_THINKING_MAP,
+    thinkingLevelMap: ALWAYS_ON_THINKING_MAP,
     input: ["text", "image"],
-    cost: { input: 0.6, output: 1.2, cacheRead: 0.03, cacheWrite: 0 },
-    contextWindow: 524288,
+    cost: { input: 0.08, output: 0.4, cacheRead: 0.02, cacheWrite: 0 },
+    contextWindow: 1024000,
     maxTokens: 65536,
     compat: SYNTHETIC_COMPAT,
   },
