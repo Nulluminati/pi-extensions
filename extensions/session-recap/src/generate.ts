@@ -64,6 +64,14 @@ ${promptTranscript}
     usage: response.usage,
   });
 
+  // The request resolves (does not throw) on provider failures, so the error
+  // has to be read from the stop reason. Partial text on an error response is
+  // not a valid recap.
+  if (response.stopReason === "error") {
+    throw new Error(response.errorMessage || "Recap request failed");
+  }
+  if (response.stopReason === "aborted") return undefined;
+
   if (!response.content) return undefined;
   const text = response.content
     .filter((c): c is { type: "text"; text: string } => c.type === "text")

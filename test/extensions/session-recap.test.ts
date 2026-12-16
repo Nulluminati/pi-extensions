@@ -640,6 +640,97 @@ describe("session-recap-extension", () => {
     expect(mockCtx.ui.setWidget).not.toHaveBeenCalledWith(STRIP_KEY_ABOVE, expect.any(Function));
   });
 
+  it("/recap reports the provider cause when the request stops with an error", async () => {
+    vi.mocked(completeRequest).mockResolvedValueOnce(
+      fauxAssistantMessage([], {
+        stopReason: "error",
+        errorMessage: "429 rate limited by provider",
+      }),
+    );
+
+    const mockPi = createMockPi();
+    const mockCtx = createContext();
+    mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildMeaningfulBranch()));
+    mockCtx.sessionManager.getLeafId = vi.fn(() => "leaf-1");
+    await sessionRecapExtension(mockPi);
+
+    await getCommandHandler(mockPi, "recap")("", mockCtx);
+
+    expect(mockCtx.ui.notify).toHaveBeenCalledWith("429 rate limited by provider", "error");
+    expect(mockCtx.ui.notify).not.toHaveBeenCalledWith(
+      "Recap generation returned no output.",
+      expect.anything(),
+    );
+    expect(mockCtx.ui.setWidget).not.toHaveBeenCalledWith(STRIP_KEY_ABOVE, expect.any(Function));
+  });
+
+  it("/recap falls back to a generic cause when the provider error has no message", async () => {
+    vi.mocked(completeRequest).mockResolvedValueOnce(
+      fauxAssistantMessage([], { stopReason: "error" }),
+    );
+
+    const mockPi = createMockPi();
+    const mockCtx = createContext();
+    mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildMeaningfulBranch()));
+    mockCtx.sessionManager.getLeafId = vi.fn(() => "leaf-1");
+    await sessionRecapExtension(mockPi);
+
+    await getCommandHandler(mockPi, "recap")("", mockCtx);
+
+    expect(mockCtx.ui.notify).toHaveBeenCalledWith("Recap request failed", "error");
+  });
+
+  it("/recap returns quietly when the request is aborted", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { gated, release: releaseGeneration } = gateGeneration();
+    vi.mocked(completeRequest).mockImplementationOnce(() => gated);
+
+    const mockPi = createMockPi();
+    const mockCtx = createContext();
+    mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildMeaningfulBranch()));
+    mockCtx.sessionManager.getLeafId = vi.fn(() => "leaf-1");
+    await sessionRecapExtension(mockPi);
+
+    const recapDone = getCommandHandler(mockPi, "recap")("", mockCtx);
+    await vi.waitFor(() => expect(completeRequest).toHaveBeenCalled());
+
+    await getEventHandler(mockPi, "input")(
+      { type: "input", text: "continue", source: "interactive" },
+      mockCtx,
+    );
+    releaseGeneration(
+      fauxAssistantMessage([], { stopReason: "aborted", errorMessage: "Request was aborted" }),
+    );
+    await recapDone;
+
+    expect(mockCtx.ui.notify).not.toHaveBeenCalled();
+    expect(consoleError).not.toHaveBeenCalled();
+    consoleError.mockRestore();
+  });
+
+  it("/recap drops partial text when the provider stops with an error", async () => {
+    vi.mocked(completeRequest).mockResolvedValueOnce(
+      fauxAssistantMessage([{ type: "text", text: "recap: half a sentence about the auth bug" }], {
+        stopReason: "error",
+        errorMessage: "Provider finish_reason: content_filter",
+      }),
+    );
+
+    const mockPi = createMockPi();
+    const mockCtx = createContext();
+    mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildMeaningfulBranch()));
+    mockCtx.sessionManager.getLeafId = vi.fn(() => "leaf-1");
+    await sessionRecapExtension(mockPi);
+
+    await getCommandHandler(mockPi, "recap")("", mockCtx);
+
+    expect(mockCtx.ui.notify).toHaveBeenCalledWith(
+      "Provider finish_reason: content_filter",
+      "error",
+    );
+    expect(mockCtx.ui.setWidget).not.toHaveBeenCalledWith(STRIP_KEY_ABOVE, expect.any(Function));
+  });
+
   it("/recap still shows when only a custom entry (e.g. todos-state) is appended during generation", async () => {
     const { gated, release: releaseGeneration } = gateGeneration();
     vi.mocked(completeRequest).mockImplementationOnce(() => gated);
@@ -842,6 +933,42 @@ describe("session-recap-extension", () => {
     );
 
     // Later idle ticks keep the diagnostic log but do not re-notify.
+    await turnEndHandler({ type: "turn_end", turnIndex: 2, message: {}, toolResults: [] }, mockCtx);
+    vi.advanceTimersByTime(46000);
+    await vi.waitFor(() => expect(consoleError).toHaveBeenCalledTimes(2));
+    expect(mockCtx.ui.notify).toHaveBeenCalledTimes(1);
+
+    consoleError.mockRestore();
+  });
+
+  it("background idle recap reports a provider error once and logs it", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(completeRequest).mockResolvedValue(
+      fauxAssistantMessage([], {
+        stopReason: "error",
+        errorMessage: "429 rate limited by provider",
+      }),
+    );
+    const mockPi = createMockPi();
+    const mockCtx = createContext();
+    mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries(buildMeaningfulBranch()));
+    mockCtx.sessionManager.getLeafId = vi.fn(() => "leaf-1");
+    await sessionRecapExtension(mockPi);
+
+    const sessionStartHandler = getEventHandler(mockPi, "session_start");
+    await sessionStartHandler({ type: "session_start", reason: "new" }, mockCtx);
+    const turnEndHandler = getEventHandler(mockPi, "turn_end");
+
+    await turnEndHandler({ type: "turn_end", turnIndex: 1, message: {}, toolResults: [] }, mockCtx);
+    vi.advanceTimersByTime(46000);
+    await vi.waitFor(() => expect(consoleError).toHaveBeenCalled());
+    expect(mockCtx.ui.notify).toHaveBeenCalledTimes(1);
+    expect(mockCtx.ui.notify).toHaveBeenCalledWith(
+      "Session recap failed: 429 rate limited by provider",
+      "warning",
+    );
+    expect(mockCtx.ui.setWidget).not.toHaveBeenCalledWith(STRIP_KEY_ABOVE, expect.any(Function));
+
     await turnEndHandler({ type: "turn_end", turnIndex: 2, message: {}, toolResults: [] }, mockCtx);
     vi.advanceTimersByTime(46000);
     await vi.waitFor(() => expect(consoleError).toHaveBeenCalledTimes(2));
