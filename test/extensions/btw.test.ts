@@ -970,6 +970,74 @@ describe("btw-extension", () => {
       // Failure preserves the thread for a retry.
       expect(mockPi.sendUserMessage).not.toHaveBeenCalled();
     });
+
+    it("/btw:summarize reports the provider error from an error stop reason", async () => {
+      vi.mocked(summaryRequest).mockResolvedValue({
+        ...assistantMessage([], "error"),
+        errorMessage: "Provider finish_reason: content_filter",
+        // biome-ignore lint/suspicious/noExplicitAny: test mock
+      } as any);
+      // biome-ignore lint/suspicious/noExplicitAny: test mock
+      const mockPi = createMockPi() as any;
+      const { mockCtx } = setupContext();
+      await registerAll(mockPi);
+      await getCommandHandler(mockPi, "btw")("should we use A or B?", mockCtx);
+      await flush();
+
+      await getCommandHandler(mockPi, "btw:summarize")("", mockCtx);
+      await flush();
+
+      expect(mockCtx.ui.notify).toHaveBeenCalledWith(
+        "Summarisation failed (Provider finish_reason: content_filter) — the side thread is preserved for a retry.",
+        "warning",
+      );
+      expect(mockPi.sendUserMessage).not.toHaveBeenCalled();
+    });
+
+    it("/btw:summarize falls back to provider error when an error stop reason has no message", async () => {
+      vi.mocked(summaryRequest).mockResolvedValue(
+        // biome-ignore lint/suspicious/noExplicitAny: test mock
+        assistantMessage([], "error") as any,
+      );
+      // biome-ignore lint/suspicious/noExplicitAny: test mock
+      const mockPi = createMockPi() as any;
+      const { mockCtx } = setupContext();
+      await registerAll(mockPi);
+      await getCommandHandler(mockPi, "btw")("should we use A or B?", mockCtx);
+      await flush();
+
+      await getCommandHandler(mockPi, "btw:summarize")("", mockCtx);
+      await flush();
+
+      expect(mockCtx.ui.notify).toHaveBeenCalledWith(
+        "Summarisation failed (provider error) — the side thread is preserved for a retry.",
+        "warning",
+      );
+      expect(mockPi.sendUserMessage).not.toHaveBeenCalled();
+    });
+
+    it("/btw:summarize keeps the generic warning for an aborted request", async () => {
+      vi.mocked(summaryRequest).mockResolvedValue({
+        ...assistantMessage([], "aborted"),
+        errorMessage: "aborted by test",
+        // biome-ignore lint/suspicious/noExplicitAny: test mock
+      } as any);
+      // biome-ignore lint/suspicious/noExplicitAny: test mock
+      const mockPi = createMockPi() as any;
+      const { mockCtx } = setupContext();
+      await registerAll(mockPi);
+      await getCommandHandler(mockPi, "btw")("should we use A or B?", mockCtx);
+      await flush();
+
+      await getCommandHandler(mockPi, "btw:summarize")("", mockCtx);
+      await flush();
+
+      expect(mockCtx.ui.notify).toHaveBeenCalledWith(
+        "Summarisation failed — the side thread is preserved for a retry.",
+        "warning",
+      );
+      expect(mockPi.sendUserMessage).not.toHaveBeenCalled();
+    });
   });
 
   describe("global small model", () => {

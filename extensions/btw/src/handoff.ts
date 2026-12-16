@@ -91,6 +91,13 @@ export async function runSummarize(
       model: response.model,
       usage: response.usage,
     });
+    // The request resolves (does not throw) on provider failures, so the
+    // error has to be read from the stop reason before the content.
+    if (response.stopReason === "error") {
+      state.lastError = response.errorMessage || "provider error";
+      return null;
+    }
+    if (response.stopReason === "aborted") return null;
     const text = response.content
       .filter((c): c is { type: "text"; text: string } => c.type === "text")
       .map((c) => c.text)
