@@ -50,6 +50,8 @@ If you pass a question on the command line, the side turn starts immediately. Ot
 
 Inject pushes the full exchange (or your instructions plus the exchange) as a user message into the main agent. Summarize first distills the thread with a separate agent pass and hands the summary instead. Both wipe the side thread afterwards, so both ask for confirmation first.
 
+If the summary request fails, `/btw:summarize` shows the provider error and keeps the side thread, so you can try again.
+
 If the main agent is currently busy, the injection is queued as a follow-up so it lands at the end of the current turn rather than interrupting mid-stream.
 
 BTW uses the model selected by `/smallmodel`. It stops with an error if that model is unavailable rather than falling back to the active chat model.
