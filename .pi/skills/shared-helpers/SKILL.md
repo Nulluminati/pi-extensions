@@ -288,6 +288,8 @@ recordModelUsage(pi, {
 
 Record the response's usage with `recordModelUsage` (see below). Pi does not count a request outside the session messages otherwise.
 
+The request does not throw on a provider failure. It resolves with `stopReason` set to `"error"` or `"aborted"`. Check `stopReason` before you read `response.content`, and report `response.errorMessage` for an error. Partial text on an error response is not a valid result.
+
 In tests, drive configuration with `vi.stubEnv("PI_SMALL_MODEL", "provider/model")` and register a matching fake model on the mock `modelRegistry` — never stub the filesystem config path. Answer the request with `answerRegistryRequests(ctx, complete)` from `test/mocks/context-mocks.ts`.
 
 ## `lib/usage-record.ts` — usage of calls outside the session
