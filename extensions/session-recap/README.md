@@ -16,7 +16,7 @@ This is inspired by Claude Code's session recap feature — it helps you quickly
 /recap
 ```
 
-Force-generates a recap of recent session activity right now. A manual recap wins over automatic triggers: idle/focus generations yield to an in-flight `/recap` instead of aborting it. When there is nothing to recap yet, `/recap` says so instead of failing silently.
+Force-generates a recap of recent session activity right now. A manual recap wins over automatic triggers: idle/focus generations yield to an in-flight `/recap` instead of aborting it. When there is nothing to recap yet, `/recap` says so instead of failing silently. When the provider returns an error, `/recap` shows the error message.
 
 ### Automatic recap
 
@@ -25,6 +25,8 @@ The extension generates recaps automatically in three scenarios:
 1. **Focus reporting** — When your terminal loses focus (you switch to another window/app), a recap is drafted in the background. When you switch back, if you were away for at least 3 seconds, the recap is revealed. Quick glances (< 3 seconds) are ignored.
 2. **Idle fallback** — After each `turn_end`, a timer starts (default 45 seconds). If no new activity occurs, a recap is generated.
 3. **Session resume/fork** — When Pi starts with `reason: "resume"` or `"fork"`, a recap is generated after a 300ms delay to summarize where the prior session left off. User input, `agent_start`, or `turn_start` before the delay elapses cancels it: a session that already moved on needs no orientation.
+
+When an automatic recap fails, for example on a provider error, the extension shows one warning. It shows no more warnings until a recap succeeds again.
 
 ## How It Works
 
