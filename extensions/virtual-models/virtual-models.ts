@@ -104,7 +104,7 @@ export default async function (pi: ExtensionAPI) {
       thinkingLevels: ["low", "medium", "high", "xhigh", "max"],
       contextWindow: 500000,
       maxTokens: 128000,
-      input: ["text"],
+      input: ["text", "image"],
       route: createFamilyRouter(policy.family, role, recordRoute),
     });
   }
@@ -116,7 +116,7 @@ export default async function (pi: ExtensionAPI) {
     thinkingLevels: ["low", "medium", "high", "xhigh", "max"],
     contextWindow: 500000,
     maxTokens: 128000,
-    input: ["text"],
+    input: ["text", "image"],
     route: createWorkerRouter(role, recordRoute),
   });
 }

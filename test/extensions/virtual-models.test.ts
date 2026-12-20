@@ -147,6 +147,13 @@ describe("fixed-family fallback virtual models", () => {
     expect(pi.setActiveTools).not.toHaveBeenCalled();
   });
 
+  it("advertises text and image input for every virtual model", async () => {
+    const { pi } = await boot();
+    for (const [definition] of pi.registerVirtualModel.mock.calls) {
+      expect(definition.input, definition.id).toEqual(["text", "image"]);
+    }
+  });
+
   describe.each(profiles)("%s", (profile) => {
     const chain = targets[profile];
     const primary = chain[0];
