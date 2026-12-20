@@ -26,6 +26,7 @@
 
 import { type FSWatcher, watch } from "node:fs";
 import { basename, dirname } from "node:path";
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import {
   type EditorFactory,
@@ -386,8 +387,8 @@ export default async function statusBarExtension(pi: ExtensionAPI) {
    * on every keystroke. Refreshed on session start, message and turn
    * boundaries, model switches, branch navigation, and toggle enable.
    */
-  function refreshRoutedModel(ctx: ExtensionCommandContext): void {
-    state.routedModelLabel = routedModelLabel(ctx.model, getBranch()) ?? "";
+  function refreshRoutedModel(ctx: ExtensionCommandContext, pendingMessage?: AgentMessage): void {
+    state.routedModelLabel = routedModelLabel(ctx.model, getBranch(), pendingMessage) ?? "";
   }
 
   async function refreshGitStatus(): Promise<void> {
@@ -486,16 +487,17 @@ export default async function statusBarExtension(pi: ExtensionAPI) {
 
   pi.on("turn_end", async (_event, ctx) => {
     accumulateTokenUsage();
-    await refreshGitStatus();
     refreshContextUsage(ctx as ExtensionCommandContext);
     refreshRoutedModel(ctx as ExtensionCommandContext);
+    editorRequestRender?.();
+    await refreshGitStatus();
     if (state.lastHandle) state.lastHandle.requestRender();
   });
 
-  pi.on("message_end", async (_event, ctx) => {
+  pi.on("message_end", async (event, ctx) => {
     accumulateTokenUsage();
     refreshContextUsage(ctx as ExtensionCommandContext);
-    refreshRoutedModel(ctx as ExtensionCommandContext);
+    refreshRoutedModel(ctx as ExtensionCommandContext, event.message);
     if (state.lastHandle) state.lastHandle.requestRender();
     editorRequestRender?.();
   });

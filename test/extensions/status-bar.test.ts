@@ -2,7 +2,7 @@ import { type FSWatcher, watch } from "node:fs";
 import { mkdtemp, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
+import type { AgentMessage, ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { type EditorComponent, visibleWidth } from "@earendil-works/pi-tui";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import statusBarExtension, {
@@ -23,7 +23,13 @@ import { loadSmallModelConfig, resolveSmallModelConfigPath } from "../../lib/sma
 import { loadWorkerModelConfig } from "../../lib/worker-model.ts";
 import { createMockCommandContext, createMockModel } from "../mocks/context-mocks.ts";
 import { createMockPi } from "../mocks/pi-mocks.ts";
-import { fakeTheme, fakeTui, getEventHandler, sessionEntries } from "../mocks/test-helpers.ts";
+import {
+  fakeTheme,
+  fakeTui,
+  fixtureAs,
+  getEventHandler,
+  sessionEntries,
+} from "../mocks/test-helpers.ts";
 
 // watch is wrapped (not replaced) so tests can grab the live FSWatcher
 // handle while every other test keeps real watch behavior.
@@ -2111,6 +2117,47 @@ describe("status-bar routed model label", () => {
     it("shows the routed label when the branch has no model_change entry", () => {
       expect(routedModelLabel(virtualModel, sessionEntries([assistant()]))).toBe(routedLabel);
     });
+
+    it("uses the pending message before Pi persists it to the branch", () => {
+      const pending = fixtureAs<AgentMessage>(assistant().message);
+      expect(routedModelLabel(virtualModel, sessionEntries([]), pending)).toBe(routedLabel);
+    });
+
+    it("prefers a pending successful response over an older model_change entry", () => {
+      const branch = [
+        assistant({ provider: "anthropic", model: "claude-x" }),
+        modelChange("virtual-models", "deepseek-flash-fallback"),
+      ];
+      const pending = fixtureAs<AgentMessage>(assistant().message);
+      expect(routedModelLabel(virtualModel, sessionEntries(branch), pending)).toBe(routedLabel);
+    });
+
+    it.each(["error", "aborted"])(
+      "ignores a pending %s response and keeps the earlier success",
+      (stopReason) => {
+        const branch = [assistant({ provider: "opencode-go", model: "deepseek-v4.1-flash" })];
+        const pending = fixtureAs<AgentMessage>(assistant({ stopReason }).message);
+        expect(routedModelLabel(virtualModel, sessionEntries(branch), pending)).toBe(
+          `${ICON_ROUTED} deepseek-v4.1-flash (opencode-go)`,
+        );
+      },
+    );
+
+    it("ignores a pending user or virtual-api message", () => {
+      const user = fixtureAs<AgentMessage>({ role: "user", content: "hi", timestamp: 0 });
+      expect(routedModelLabel(virtualModel, sessionEntries([assistant()]), user)).toBe(routedLabel);
+
+      const virtual = fixtureAs<AgentMessage>(
+        assistant({
+          api: "pi-virtual",
+          provider: "virtual-models",
+          model: "deepseek-flash-fallback",
+        }).message,
+      );
+      expect(routedModelLabel(virtualModel, sessionEntries([assistant()]), virtual)).toBe(
+        routedLabel,
+      );
+    });
   });
 
   describe("editor title", () => {
@@ -2139,6 +2186,50 @@ describe("status-bar routed model label", () => {
 
       expect(editor.render(120)[0]).toContain(routedLabel);
       expect(tui.requestRender).toHaveBeenCalled();
+    });
+
+    it("shows the routed label after message_end before Pi persists the assistant entry", async () => {
+      const { mockPi, mockCtx } = await enableVirtualBar([]);
+      const { editor, tui } = installedEditorWithTui(mockCtx);
+      expect(editor.render(120)[0]).not.toContain(ICON_ROUTED);
+
+      // Real Pi order: message_end handlers run before Pi appends the assistant
+      // message to the session branch. The title must come from the event.
+      const messageEnd = getEventHandler(mockPi, "message_end");
+      await messageEnd({ type: "message_end", message: assistant().message }, mockCtx);
+
+      expect(editor.render(120)[0]).toContain(routedLabel);
+      expect(tui.requestRender).toHaveBeenCalled();
+    });
+
+    it("refreshes the routed label on turn_end before git status resolves", async () => {
+      const { mockPi, mockCtx } = await enableVirtualBar([]);
+      const { editor, tui } = installedEditorWithTui(mockCtx);
+      expect(editor.render(120)[0]).not.toContain(ICON_ROUTED);
+
+      mockCtx.sessionManager.getBranch = vi.fn(() => sessionEntries([assistant()]));
+      const resolvers: Array<() => void> = [];
+      mockPi.exec = vi.fn(
+        () =>
+          new Promise((resolve) => {
+            resolvers.push(() =>
+              resolve({ stdout: "", stderr: "", code: 0, killed: false, truncated: false }),
+            );
+          }),
+      );
+
+      const turnEnd = getEventHandler(mockPi, "turn_end");
+      const pending = turnEnd(
+        { type: "turn_end", turnIndex: 0, message: {}, toolResults: [] },
+        mockCtx,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(editor.render(120)[0]).toContain(routedLabel);
+      expect(tui.requestRender).toHaveBeenCalled();
+
+      for (const resolve of resolvers) resolve();
+      await pending;
     });
 
     it("shows the virtual id after a model_select from a physical response", async () => {
