@@ -3039,6 +3039,35 @@ describe("extractTitle", () => {
     expect(extractTitle("<title>open")).toBeUndefined();
     expect(extractTitle("<title")).toBeUndefined();
   });
+
+  it.each([
+    ["a comment", "<!-- <title>Fake</title> -->"],
+    ["a comment that names a script tag", "<!-- <script> -->"],
+    ["an empty comment", "<!-->"],
+    ["a script", '<script>var s = "<title>Fake</title>";</script>'],
+    ["a script whose closer has a space", '<SCRIPT>var s = "<title>Fake</title>";</SCRIPT >'],
+    ["a script that holds a comment opener", '<script>var s = "<!--";</script>'],
+    ["a style", "<style>/* <title>Fake</title> */</style>"],
+    ["a noscript", "<noscript><title>Fake</title></noscript>"],
+    ["an element whose name starts with title", "<titlebar>Hi</titlebar>"],
+    ["an element whose name starts with script", "<script-loader></script-loader>"],
+  ])("returns the real title after %s", (_name, prefix) => {
+    expect(extractTitle(`${prefix}<title>Real</title>`)).toBe("Real");
+  });
+
+  it("reads a title tag with attributes, whitespace, or uppercase letters", () => {
+    expect(extractTitle('<title lang="en">Real</title>')).toBe("Real");
+    expect(extractTitle("<TITLE\n>Real</TITLE >")).toBe("Real");
+  });
+
+  it("keeps a tag name in the title from hiding the title", () => {
+    expect(extractTitle("<title>The <script> tag</title>")).toBe("The tag");
+  });
+
+  it("returns undefined when an unclosed comment or script holds the title", () => {
+    expect(extractTitle("<!-- <title>Fake</title>")).toBeUndefined();
+    expect(extractTitle("<script><title>Fake</title>")).toBeUndefined();
+  });
 });
 
 describe("hostile HTML bodies", () => {
@@ -3077,6 +3106,14 @@ describe("hostile HTML bodies", () => {
     const body = "<title".repeat(Math.floor(MEGABYTE / 6));
     expect(expectLinear(() => extractTitle(body))).toBeUndefined();
   });
+
+  it.each(["<title ", "<!--", "<script>", "<script></script>", "<!-- -->"])(
+    "looks for a title in 1 MB of %s in linear time",
+    (token) => {
+      const body = token.repeat(Math.floor(MEGABYTE / token.length));
+      expect(expectLinear(() => extractTitle(body))).toBeUndefined();
+    },
+  );
 
   it("still strips 1 MB of complete script blocks in linear time", () => {
     const body = "<script>var a = 1;</script>".repeat(40_000);

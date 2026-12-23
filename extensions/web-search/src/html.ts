@@ -58,6 +58,20 @@ function indexOfTag(text: string, pattern: string, from: number): number {
   return -1;
 }
 
+// A tag name ends at whitespace, "/", or ">", so "<title" does not match the
+// start of "<titlebar>".
+function matchesTagNameAt(text: string, at: number, pattern: string): boolean {
+  return matchesTagAt(text, at, pattern) && /[\s/>]/.test(text.charAt(at + pattern.length));
+}
+
+function indexOfTagName(text: string, pattern: string, from: number): number {
+  let at = indexOfTag(text, pattern, from);
+  while (at !== -1 && !matchesTagNameAt(text, at, pattern)) {
+    at = indexOfTag(text, pattern, at + 1);
+  }
+  return at;
+}
+
 // Returns the index just past the ">" that closes the tag at `open`, or -1
 // when the "<" does not start a tag. A "<" starts a tag only when a letter,
 // "/" plus a letter, "!" (comment or doctype), or "?" follows it, as in the
@@ -222,14 +236,40 @@ export function htmlToText(html: string): string {
   return stripControlCharacters(text).trim();
 }
 
+// Returns the index of the first real <title> tag, or -1. Comments and
+// non-content blocks are skipped whole, so a "<title>" written inside one is
+// never a match. Without its closer, either runs to the end of the body, as in
+// the HTML parser, so no title can follow it.
+function indexOfTitleTag(html: string): number {
+  let open = html.indexOf("<");
+  while (open !== -1) {
+    let searchFrom = open + 1;
+    if (matchesTagNameAt(html, open, "<title")) return open;
+    if (html.startsWith("<!--", open)) {
+      // The search starts at the dashes of "<!--", because "<!-->" is a
+      // complete comment.
+      searchFrom = html.indexOf("-->", open + 2);
+    } else {
+      const tag = NON_CONTENT_TAGS.find(({ opener }) => matchesTagNameAt(html, open, opener));
+      if (tag !== undefined) {
+        // The closer is matched without its ">", because "</script >" is valid.
+        searchFrom = indexOfTagName(html, tag.closer.slice(0, -1), open + tag.opener.length);
+      }
+    }
+    if (searchFrom === -1) return -1;
+    open = html.indexOf("<", searchFrom);
+  }
+  return -1;
+}
+
 export function extractTitle(html: string): string | undefined {
-  const open = indexOfTag(html, "<title", 0);
+  const open = indexOfTitleTag(html);
   if (open === -1) return undefined;
   // The opening tag ends at the first ">", as [^>]*> did. With no ">" or no
   // "</title>" after it, no later "<title" can match either.
   const contentStart = html.indexOf(">", open + "<title".length);
   if (contentStart === -1) return undefined;
-  const contentEnd = indexOfTag(html, "</title>", contentStart + 1);
+  const contentEnd = indexOfTagName(html, "</title", contentStart + 1);
   if (contentEnd === -1) return undefined;
   // The title is shown on one line in the collapsed status line, so control
   // characters and whitespace runs collapse to a single space, as HTML does.
