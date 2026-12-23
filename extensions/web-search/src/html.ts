@@ -29,6 +29,9 @@ const GREATER_THAN = ">".charCodeAt(0);
 const EXCLAMATION = "!".charCodeAt(0);
 const QUESTION = "?".charCodeAt(0);
 const SLASH = "/".charCodeAt(0);
+const EQUALS = "=".charCodeAt(0);
+const DOUBLE_QUOTE = '"'.charCodeAt(0);
+const SINGLE_QUOTE = "'".charCodeAt(0);
 
 function foldAscii(code: number): number {
   return code >= 0x41 && code <= 0x5a ? code + 0x20 : code;
@@ -37,6 +40,10 @@ function foldAscii(code: number): number {
 function isAsciiLetter(code: number): boolean {
   const folded = foldAscii(code);
   return folded >= 0x61 && folded <= 0x7a;
+}
+
+function isHtmlWhitespace(code: number): boolean {
+  return code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0c || code === 0x0d;
 }
 
 // Case-insensitive match for ASCII tag names, without a lowercased copy of the
@@ -72,27 +79,49 @@ function indexOfTagName(text: string, pattern: string, from: number): number {
   return at;
 }
 
-// Returns the index just past the ">" that closes the tag at `open`, or -1
-// when the "<" does not start a tag. A "<" starts a tag only when a letter,
-// "/" plus a letter, "!" (comment or doctype), or "?" follows it, as in the
-// HTML tokenizer. Any other "<" (a comparison such as "a < b", "<=", "<3")
-// stays as text. The tag body excludes "<", so an unclosed tag costs the
-// length of its body, not the length of the input.
-function tagEnd(text: string, open: number): number {
+interface TagScan {
+  closed: boolean;
+  // Just past the closing ">" of a closed tag. Otherwise the index where the
+  // scan stopped: everything from the "<" up to it is text.
+  end: number;
+}
+
+// Scans the tag that the "<" at `open` may start. A "<" starts a tag only when
+// a letter, "/" plus a letter, "!" (comment or doctype), or "?" follows it, as
+// in the HTML tokenizer. Any other "<" (a comparison such as "a < b", "<=",
+// "<3") stays as text. An unquoted "<" also ends the scan, so an unclosed tag
+// is text.
+//
+// A quote opens an attribute value only directly after "=", so an apostrophe in
+// prose does not swallow the text after it. Inside the value, "<" and ">" belong
+// to the tag. A quote with no closer is an ordinary character. That miss costs
+// one search per quote type, because no later quote of that type exists.
+// Comments, doctypes, and "<?" have no attributes, so quotes mean nothing there.
+//
+// A caller that resumes at `end` reads each character once. Resuming inside a
+// quoted value of an unclosed tag instead costs O(n²).
+function scanTag(text: string, open: number): TagScan {
   let cursor = open + 1;
   const first = text.charCodeAt(cursor);
-  if (first !== EXCLAMATION && first !== QUESTION) {
+  const hasAttributes = first !== EXCLAMATION && first !== QUESTION;
+  if (hasAttributes) {
     if (first === SLASH) cursor += 1;
-    if (!isAsciiLetter(text.charCodeAt(cursor))) return -1;
+    if (!isAsciiLetter(text.charCodeAt(cursor))) return { closed: false, end: open + 1 };
     cursor += 1;
   }
+  let expectsValue = false;
   while (cursor < text.length) {
     const code = text.charCodeAt(cursor);
-    if (code === GREATER_THAN) return cursor + 1;
-    if (code === LESS_THAN) return -1;
+    if (code === GREATER_THAN) return { closed: true, end: cursor + 1 };
+    if (code === LESS_THAN) return { closed: false, end: cursor };
+    if (expectsValue && (code === DOUBLE_QUOTE || code === SINGLE_QUOTE)) {
+      const closer = text.indexOf(code === DOUBLE_QUOTE ? '"' : "'", cursor + 1);
+      if (closer !== -1) cursor = closer;
+    }
+    if (!isHtmlWhitespace(code)) expectsValue = hasAttributes && code === EQUALS;
     cursor += 1;
   }
-  return -1;
+  return { closed: false, end: text.length };
 }
 
 // Named, decimal, and hex character references, e.g. &#x27; (apostrophe). Brave
@@ -195,10 +224,13 @@ function replaceTags(text: string, replacement: string): string {
       if (close === -1) commentCloserMissing = true;
       else end = close + 3;
     }
-    if (end === -1) end = tagEnd(text, open);
     if (end === -1) {
-      searchFrom = open + 1;
-      continue;
+      const tag = scanTag(text, open);
+      if (!tag.closed) {
+        searchFrom = tag.end;
+        continue;
+      }
+      end = tag.end;
     }
     kept += text.slice(copiedTo, open) + replacement;
     copiedTo = end;
@@ -265,15 +297,14 @@ function indexOfTitleTag(html: string): number {
 export function extractTitle(html: string): string | undefined {
   const open = indexOfTitleTag(html);
   if (open === -1) return undefined;
-  // The opening tag ends at the first ">", as [^>]*> did. With no ">" or no
-  // "</title>" after it, no later "<title" can match either.
-  const contentStart = html.indexOf(">", open + "<title".length);
-  if (contentStart === -1) return undefined;
-  const contentEnd = indexOfTagName(html, "</title", contentStart + 1);
+  const openingTag = scanTag(html, open);
+  if (!openingTag.closed) return undefined;
+  const contentStart = openingTag.end;
+  const contentEnd = indexOfTagName(html, "</title", contentStart);
   if (contentEnd === -1) return undefined;
   // The title is shown on one line in the collapsed status line, so control
   // characters and whitespace runs collapse to a single space, as HTML does.
-  const decoded = decodeHtmlEntities(replaceTags(html.slice(contentStart + 1, contentEnd), ""));
+  const decoded = decodeHtmlEntities(replaceTags(html.slice(contentStart, contentEnd), ""));
   const title = stripControlCharacters(decoded).replace(WHITESPACE_RUN, " ").trim();
   return title || undefined;
 }

@@ -3018,6 +3018,34 @@ describe("htmlToText", () => {
     expect(htmlToText("<style>a<script>b</style>c</script>")).toBe("c");
   });
 
+  it.each([
+    ['<a title="x<y">hello</a>', "hello"],
+    ['<a title="a > b">hello</a>', "hello"],
+    ["<a title='a > b < c'>hello</a>", "hello"],
+    ['<button onclick="if (n > 0) go()">Run</button>', "Run"],
+    [`<a title = "it's > 1">hello</a>`, "hello"],
+    [`<a title='say "x>y"'>hello</a>`, "hello"],
+    ['<div data-tip="<b>bold</b> <i>tip</i>">hello</div>', "hello"],
+    ['<a title="" rel="a>b">hello</a>', "hello"],
+  ])("treats angle brackets in a quoted attribute as part of the tag: %s", (html, text) => {
+    expect(htmlToText(html)).toBe(text);
+  });
+
+  it("opens a quoted value only after an equals sign", () => {
+    expect(htmlToText("<p>a <b don't</p><p>won't stop</p>")).toBe("a <b don't\n won't stop");
+    expect(htmlToText(`<a title="x"">it"s</a>`)).toBe('it"s');
+  });
+
+  it("ends a tag with an unclosed quote at the first greater-than sign", () => {
+    expect(htmlToText('<a title="x>hello</a>')).toBe("hello");
+  });
+
+  it("does not read quotes in comments, doctypes, or processing instructions", () => {
+    expect(htmlToText('<!-- a="b --><p>one</p><!-- c" -->')).toBe("one");
+    expect(htmlToText('<!doctype x="a>one"</p>')).toBe('one"');
+    expect(htmlToText('<?xml v="a>one"</p>')).toBe('one"');
+  });
+
   it("keeps an unclosed start tag as text", () => {
     expect(htmlToText("<script")).toBe("<script");
     expect(htmlToText("<script>after")).toBe("after");
@@ -3033,6 +3061,10 @@ describe("extractTitle", () => {
 
   it("keeps a literal less-than sign in the title", () => {
     expect(extractTitle("<title>a < b and <em>c</em></title>")).toBe("a < b and c");
+  });
+
+  it("skips a greater-than sign in a quoted attribute of the title tag", () => {
+    expect(extractTitle('<title data-x="a > b">Page</title>')).toBe("Page");
   });
 
   it("returns undefined for an unclosed title", () => {
@@ -3114,6 +3146,15 @@ describe("hostile HTML bodies", () => {
       expect(expectLinear(() => extractTitle(body))).toBeUndefined();
     },
   );
+
+  it.each([
+    ["quoted openers in one unclosed tag", "<a", ' ="<a"'],
+    ["unclosed quoted values", "", '<a ="'],
+    ["mixed quotes", "", `<a ="<a ='`],
+  ])("reads 1 MB of %s in linear time", (_name, prefix, unit) => {
+    const body = prefix + unit.repeat(Math.floor(MEGABYTE / unit.length));
+    expect(expectLinear(() => htmlToText(body))).toBe(body);
+  });
 
   it("still strips 1 MB of complete script blocks in linear time", () => {
     const body = "<script>var a = 1;</script>".repeat(40_000);
