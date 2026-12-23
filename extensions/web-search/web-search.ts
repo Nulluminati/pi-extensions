@@ -181,7 +181,8 @@ export default async function webSearchExtension(pi: ExtensionAPI) {
         };
       }
 
-      let maxResults = Number(params.max_results) || DEFAULT_MAX_RESULTS;
+      let maxResults = Number(params.max_results ?? DEFAULT_MAX_RESULTS);
+      if (Number.isNaN(maxResults)) maxResults = DEFAULT_MAX_RESULTS;
       maxResults = Math.max(MIN_MAX_RESULTS, Math.min(MAX_MAX_RESULTS, maxResults));
 
       onUpdate?.({

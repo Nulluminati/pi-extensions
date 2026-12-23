@@ -415,6 +415,21 @@ describe("web-search-extension", () => {
       expect(calledUrl).toContain("count=1");
     });
 
+    it.each([
+      { max_results: 0, count: "1" },
+      { max_results: null, count: "5" },
+      { max_results: Number.NaN, count: "5" },
+    ])("sends count=$count for max_results $max_results", async ({ max_results, count }) => {
+      vi.stubEnv("BRAVE_API_KEY", "test-key");
+      mockFetch.mockResolvedValue(braveSearchResponse([]));
+
+      const { tool } = await setupWithBraveActive();
+      await tool.execute("id-1", { query: "test", max_results }, undefined, undefined, {});
+
+      const calledUrl = new URL(String(mockFetch.mock.calls[0]?.[0]));
+      expect(calledUrl.searchParams.get("count")).toBe(count);
+    });
+
     it("slices results to max_results when Brave returns more than requested", async () => {
       vi.stubEnv("BRAVE_API_KEY", "test-key");
       mockFetch.mockResolvedValue(
