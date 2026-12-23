@@ -2103,6 +2103,56 @@ describe("web-search-extension", () => {
       expect(result.content[0].text).toContain("HTTP 404");
     });
 
+    it("cancels the unread body on an HTTP error status", async () => {
+      const cancel = vi.fn(() => Promise.resolve());
+      mockFetch.mockResolvedValue({
+        ...fetchResponse("Not Found", { ok: false, status: 404, statusText: "Not Found" }),
+        body: { cancel },
+      });
+
+      const mockPi = createMockPi();
+      await webSearchExtension(mockPi);
+      const tool = getRegisteredTool(mockPi, "web_fetch");
+      const result = await tool.execute(
+        "id-1",
+        { url: "https://example.com/missing" },
+        undefined,
+        undefined,
+        {},
+      );
+
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toBe(
+        "Error: HTTP 404 Not Found for https://example.com/missing",
+      );
+      expect(cancel).toHaveBeenCalledTimes(1);
+    });
+
+    it("reports the HTTP status when cancelling the error body fails", async () => {
+      const cancel = vi.fn(() => Promise.reject(new Error("cancel failed")));
+      mockFetch.mockResolvedValue({
+        ...fetchResponse("Not Found", { ok: false, status: 404, statusText: "Not Found" }),
+        body: { cancel },
+      });
+
+      const mockPi = createMockPi();
+      await webSearchExtension(mockPi);
+      const tool = getRegisteredTool(mockPi, "web_fetch");
+      const result = await tool.execute(
+        "id-1",
+        { url: "https://example.com/missing" },
+        undefined,
+        undefined,
+        {},
+      );
+
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toBe(
+        "Error: HTTP 404 Not Found for https://example.com/missing",
+      );
+      expect(cancel).toHaveBeenCalledTimes(1);
+    });
+
     it("handles network errors", async () => {
       mockFetch.mockRejectedValue(new Error("Connection refused"));
 

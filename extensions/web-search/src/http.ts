@@ -79,6 +79,9 @@ export async function fetchUrlOrThrow(
   };
   const res = await fetch(url, init);
   if (!res.ok) {
+    // The error body is never read; release the connection. A rejecting cancel
+    // must not mask the status error.
+    await res.body?.cancel().catch(() => {});
     throw new Error(`HTTP ${res.status} ${res.statusText} for ${url}`);
   }
   return res;
