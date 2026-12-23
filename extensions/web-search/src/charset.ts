@@ -16,7 +16,13 @@ const HEADER_CHARSET_REGEX = /;\s*charset\s*=\s*(?:"([^"]*)"|'([^']*)'|([^;\s]*)
 // so `charset=` alone is enough.
 const CONTENT_CHARSET_REGEX = /charset\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"';]+))/i;
 
-const META_TAG_REGEX = /<meta\b[^>]*>/gi;
+// One comment, one raw-text element, or one <meta> tag. Matching all three in a
+// single pass consumes a comment or a script whole, so a <meta> written inside
+// one is never a match. Without its closer, either runs to the end of the
+// prescan. The lookahead keeps the dashes of "<!--" available to the closer,
+// because "<!-->" is a complete comment.
+const PRESCAN_TOKEN_REGEX =
+  /<!(?=--)[\s\S]*?(?:-->|$)|<(script|style|title)(?=[\s/>])[\s\S]*?(?:<\/\1(?=[\s/>])|$)|(<meta\b[^>]*>)/gi;
 
 // One attribute of a meta tag, with an optional value in any of the three
 // quoting forms. The name cannot contain a quote, `=`, `<`, or `>`, so a value
@@ -72,7 +78,9 @@ export function charsetFromMeta(bytes: Uint8Array, contentType: string): string 
   if (contentType !== "" && !isHtmlContentType(contentType)) return undefined;
   // The prescan reads as single-byte so every label candidate stays ASCII.
   const head = new TextDecoder("latin1").decode(bytes.subarray(0, META_PRESCAN_BYTES));
-  for (const [tag] of head.matchAll(META_TAG_REGEX)) {
+  for (const match of head.matchAll(PRESCAN_TOKEN_REGEX)) {
+    const tag = match[2];
+    if (tag === undefined) continue;
     const label = metaTagCharset(tag);
     if (label !== undefined) return label;
   }

@@ -1766,6 +1766,62 @@ describe("web-search-extension", () => {
         expect(result.content[0].text).toContain("na\uFFFDve");
       });
 
+      it.each([
+        ["a comment", '<!-- <meta charset="windows-1252"> --><meta charset="utf-8">'],
+        ["a comment that contains a script tag", '<!-- <script> --><meta charset="utf-8">'],
+        ["a multi-line comment", '<!--\n<meta charset="windows-1252">\n--><meta charset="utf-8">'],
+        ["an unclosed comment", '<!-- <meta charset="windows-1252">'],
+        [
+          "a script",
+          '<script>document.write(\'<meta charset="windows-1252">\')</script><meta charset="utf-8">',
+        ],
+        ["a style", '<STYLE>/* <meta charset="windows-1252"> */</STYLE ><meta charset="utf-8">'],
+        ["a title", '<title><meta charset="windows-1252"></title><meta charset="utf-8">'],
+      ])("ignores a meta charset inside %s", async (_name, head) => {
+        mockFetch.mockResolvedValue(
+          fetchResponse(`${head}<p>café</p>`, { contentType: "text/html" }),
+        );
+
+        const mockPi = createMockPi();
+        await webSearchExtension(mockPi);
+        const tool = getRegisteredTool(mockPi, "web_fetch");
+        const result = await tool.execute(
+          "id-1",
+          { url: "https://example.com", raw: true },
+          undefined,
+          undefined,
+          {},
+        );
+
+        expect(result.content[0].text).toContain("<p>café</p>");
+      });
+
+      it.each([
+        ["a comment", '<!-- <meta charset="utf-8"> -->'],
+        ["an empty comment", "<!-->"],
+        ["a script", "<script>if (a < b) run();</script>"],
+        ["a title that names a script tag", "<title>The <script> tag</title>"],
+        ["an element whose name starts with script", "<script-loader></script-loader>"],
+      ])("reads the meta charset after %s", async (_name, prefix) => {
+        const html = `${prefix}<meta charset="iso-8859-1"><p>café</p>`;
+        mockFetch.mockResolvedValue(
+          fetchResponseFromBytes(latin1Bytes(html), { contentType: "text/html" }),
+        );
+
+        const mockPi = createMockPi();
+        await webSearchExtension(mockPi);
+        const tool = getRegisteredTool(mockPi, "web_fetch");
+        const result = await tool.execute(
+          "id-1",
+          { url: "https://example.com", raw: true },
+          undefined,
+          undefined,
+          {},
+        );
+
+        expect(result.content[0].text).toContain("<p>café</p>");
+      });
+
       it("ignores a meta charset in a non-HTML body", async () => {
         const body = '<meta charset="iso-8859-1">naïve';
         mockFetch.mockResolvedValue(
