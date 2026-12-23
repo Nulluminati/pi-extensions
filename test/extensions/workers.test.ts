@@ -236,8 +236,8 @@ async function initGitRepo(cwd: string): Promise<void> {
   await execFileAsync("git", ["commit", "-qm", "init"], gitOpts(cwd));
 }
 
-/** Setup files so isolated spawns clear the v2 preflight ladder. */
-async function writeProvisionConfig(cwd: string): Promise<void> {
+/** Sandbox policy that every worker needs before its session starts. */
+async function writeSandboxPolicy(cwd: string): Promise<void> {
   await mkdir(join(cwd, CONFIG_DIR_NAME), { recursive: true });
   await writeFile(
     join(cwd, CONFIG_DIR_NAME, "sandbox.json"),
@@ -247,6 +247,11 @@ async function writeProvisionConfig(cwd: string): Promise<void> {
     }),
     "utf8",
   );
+}
+
+/** Setup files so isolated spawns clear the v2 preflight ladder. */
+async function writeProvisionConfig(cwd: string): Promise<void> {
+  await writeSandboxPolicy(cwd);
   await writeFile(join(cwd, CONFIG_DIR_NAME, "provision-worktree"), "#!/bin/sh\nexit 0\n", "utf8");
   await chmod(join(cwd, CONFIG_DIR_NAME, "provision-worktree"), 0o755);
 }
@@ -376,6 +381,7 @@ describe("workers-extension", () => {
     mockPi = createMockPi() as MockPi;
     mockCtx = createMockContext();
     (mockCtx as { cwd: string }).cwd = cwd;
+    await writeSandboxPolicy(cwd);
     // Default test configuration: most tests spawn workers, so a worker model
     // must resolve. The unconfigured-error test clears it again.
     setEnv("PI_WORKER_MODEL", "opencode-go/glm-5.3-flash");
@@ -2733,7 +2739,7 @@ sleep 30
       vi.mocked(runGit).mockImplementation(async (_repoCwd, args) =>
         args[0] === "rev-parse" && args[1] === "--is-inside-work-tree" ? "true\n" : "",
       );
-      await mkdir(join(cwd, CONFIG_DIR_NAME), { recursive: true });
+      await rm(join(cwd, CONFIG_DIR_NAME, "sandbox.json"));
       await writeFile(
         join(cwd, CONFIG_DIR_NAME, "provision-worktree"),
         "#!/bin/sh\nexit 0\n",
@@ -5874,6 +5880,7 @@ describe("worker session scoping", () => {
     mockPi = createMockPi() as MockPi;
     mockCtx = createMockContext();
     (mockCtx as { cwd: string }).cwd = cwd;
+    await writeSandboxPolicy(cwd);
     setEnv("PI_WORKER_MODEL", "opencode-go/glm-5.3-flash");
     setEnv("PI_MAX_WORKERS", "1");
     await workersExtension(mockPi);

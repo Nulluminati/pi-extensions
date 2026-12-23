@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -351,6 +352,73 @@ describe("delegate-preflight", () => {
       const result = await first.catch(() => undefined);
       if (result) await result.runningWorker.done;
     }
+  });
+
+  describe("sandbox policy for workers without a worktree", () => {
+    /** Directory outside git, with a worker command that records its launch. */
+    async function makeLaunchDir(): Promise<{ cwd: string; launched: string }> {
+      const cwd = await mkdtemp(join(tmpdir(), "delegate-policy-"));
+      tempDirs.push(cwd);
+      const launched = join(cwd, "launched");
+      const command = join(cwd, "worker.sh");
+      await writeFile(command, `#!/bin/sh\ntouch '${launched}'\n`, "utf8");
+      await chmod(command, 0o755);
+      vi.stubEnv("PI_WORKER_COMMAND", command);
+      return { cwd, launched };
+    }
+
+    async function expectRefusal(
+      dir: { cwd: string; launched: string },
+      plan: Partial<DelegatePlan>,
+      message: RegExp,
+    ): Promise<void> {
+      const state = emptyState();
+      const persist = vi.fn(async () => true);
+      const error = await startDelegatedWorker({
+        cwd: dir.cwd,
+        plan: makePlan(plan),
+        state,
+        events: testEvents(),
+        persist,
+      }).then(
+        async ({ runningWorker }) => {
+          await runningWorker.done;
+          return undefined;
+        },
+        (reason: Error) => reason,
+      );
+
+      expect(error?.message).toMatch(message);
+      expect(error?.message).toContain(join(dir.cwd, WORKER_SANDBOX_RELATIVE));
+      // These workers never run the setup hook, so it is not part of the fix.
+      expect(error?.message).not.toContain(PROVISION_HOOK_RELATIVE);
+      expect(existsSync(dir.launched)).toBe(false);
+      expect(state.reserved.size).toBe(0);
+      expect(state.running.size).toBe(0);
+      expect(persist).not.toHaveBeenCalled();
+    }
+
+    it.each([
+      { label: "a writable worker with isolate=false", plan: { wantIsolate: false } },
+      { label: "a read-only worker", plan: { wantIsolate: false, readOnly: true } },
+      { label: "a default worker outside a git repository", plan: { wantIsolate: true } },
+    ])("refuses $label when the policy is missing", async ({ plan }) => {
+      await expectRefusal(await makeLaunchDir(), plan, /sandbox policy missing/);
+    });
+
+    it.each([
+      { label: "not JSON", policy: "{", message: /sandbox policy is not JSON/ },
+      {
+        label: "incomplete",
+        policy: "{}",
+        message: /sandbox policy needs network and filesystem/,
+      },
+    ])("refuses a worker when the policy is $label", async ({ policy, message }) => {
+      const dir = await makeLaunchDir();
+      await mkdir(join(dir.cwd, CONFIG_DIR_NAME), { recursive: true });
+      await writeFile(join(dir.cwd, WORKER_SANDBOX_RELATIVE), policy, "utf8");
+      await expectRefusal(dir, { wantIsolate: false }, message);
+    });
   });
 });
 

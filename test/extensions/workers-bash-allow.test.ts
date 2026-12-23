@@ -1,7 +1,8 @@
 import { EventEmitter } from "node:events";
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { CONFIG_DIR_NAME } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import bashAllowExtension from "../../extensions/bash-allow/bash-allow.ts";
 import workersExtension from "../../extensions/workers/workers.ts";
@@ -19,6 +20,11 @@ let bus: EventEmitter;
 beforeEach(async () => {
   vi.resetAllMocks();
   cwd = await mkdtemp(join(tmpdir(), "workers-bash-allow-"));
+  await mkdir(join(cwd, CONFIG_DIR_NAME));
+  await writeFile(
+    join(cwd, CONFIG_DIR_NAME, "sandbox.json"),
+    JSON.stringify({ network: { allowedDomains: [] }, filesystem: {} }),
+  );
   argsFile = join(cwd, "args.json");
   const script = join(cwd, "worker.mjs");
   await writeFile(

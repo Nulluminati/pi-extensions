@@ -105,6 +105,48 @@ function setupRefusal(reason: string): Error {
   );
 }
 
+/** Report why the project sandbox policy cannot be used, or undefined when it
+ * is present and has the required sections. The sandbox itself validates the
+ * full policy when the worker starts. */
+async function findSandboxPolicyProblem(
+  cwd: string,
+): Promise<{ state: "none" | "invalid"; reason: string } | undefined> {
+  let policyText: string;
+  try {
+    policyText = await readFile(`${cwd}/${WORKER_SANDBOX_RELATIVE}`, "utf8");
+  } catch (error) {
+    return { state: "none", reason: `sandbox policy missing: ${oneLine(messageOf(error))}` };
+  }
+  let policyRaw: unknown;
+  try {
+    policyRaw = JSON.parse(policyText);
+  } catch {
+    return { state: "invalid", reason: "sandbox policy is not JSON" };
+  }
+  if (
+    !policyRaw ||
+    typeof policyRaw !== "object" ||
+    !("network" in policyRaw) ||
+    !("filesystem" in policyRaw)
+  ) {
+    return { state: "invalid", reason: "sandbox policy needs network and filesystem" };
+  }
+  return undefined;
+}
+
+/**
+ * Preflight for workers that run in the current tree. They skip provisioning,
+ * but their file and shell tools still need the sandbox policy: without it
+ * every tool call fails after the model has started.
+ */
+async function assertSandboxPolicyReady(cwd: string): Promise<void> {
+  const problem = await findSandboxPolicyProblem(cwd);
+  if (!problem) return;
+  throw new Error(
+    `Worker not started: ${problem.reason}. Fix ${cwd}/${WORKER_SANDBOX_RELATIVE}, then re-run spawn_worker.`,
+  );
+}
+
 /**
  * Preflight for isolated spawns (review D1): refuse before the slot
  * reservation when the project setup files cannot provision a worktree —
@@ -121,25 +163,8 @@ export async function assertProvisionReady(
   } catch (error) {
     throw setupRefusal(`none (setup hook missing or not executable: ${oneLine(messageOf(error))})`);
   }
-  let policyRaw: unknown;
-  const policyText = await readFile(`${cwd}/${WORKER_SANDBOX_RELATIVE}`, "utf8").catch(
-    (error: unknown) => {
-      throw setupRefusal(`none (sandbox policy missing: ${oneLine(messageOf(error))})`);
-    },
-  );
-  try {
-    policyRaw = JSON.parse(policyText);
-  } catch {
-    throw setupRefusal("invalid (sandbox policy is not JSON)");
-  }
-  if (
-    !policyRaw ||
-    typeof policyRaw !== "object" ||
-    !("network" in policyRaw) ||
-    !("filesystem" in policyRaw)
-  ) {
-    throw setupRefusal("invalid (sandbox policy needs network and filesystem)");
-  }
+  const problem = await findSandboxPolicyProblem(cwd);
+  if (problem) throw setupRefusal(`${problem.state} (${problem.reason})`);
 
   // Review D2, pre-gate position: path-commit untracked or modified setup
   // files BEFORE the dirty gate, so the worktree branches from HEAD with
@@ -496,12 +521,16 @@ export async function startDelegatedWorker(
   try {
     assertNotAborted(signal);
     // Invalid setup releases the temporary slot without recording a failed
-    // worker. Read-only and non-isolated workers do not provision.
+    // worker. Read-only and non-isolated workers do not provision, but they
+    // need the sandbox policy too. A required worktree outside git is refused
+    // below for that reason instead.
     if (plan.wantIsolate && (await isGitRepo(cwd))) {
       assertNotAborted(signal);
       configCommittedAtPreflight = await assertProvisionReady(cwd, (message) =>
         events.notify("info", message),
       );
+    } else if (!plan.isolateRequired) {
+      await assertSandboxPolicyReady(cwd);
     }
     assertNotAborted(signal);
     preflightComplete = true;
