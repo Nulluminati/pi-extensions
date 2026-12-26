@@ -6,6 +6,8 @@ Registers three opt-in selections. None changes saved main or worker defaults.
 - `virtual-models/deepseek-flash-fallback` keeps DeepSeek Flash selected and changes providers when necessary. It supports main sessions and workers.
 - `virtual-models/worker-auto-v1` uses Jev to select worker model families and recover recognized availability failures. Rules are a classifier fallback only.
 
+All three selections accept text and image input. If the routed physical model does not support images, Pi sends it a text placeholder instead of each image.
+
 `rules-v1`, `jev-v1`, and their dedicated router implementations and tests are removed. Historical pilot evidence retains their results.
 The internal rule fallback in `worker-auto-v1` remains available when Jev classification fails.
 
