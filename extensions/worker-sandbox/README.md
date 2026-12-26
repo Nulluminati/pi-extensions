@@ -144,4 +144,4 @@ Runtime tests also require `curl` and Bun 1.4.2. Continuous Integration (CI) ins
 ## Related
 
 - `extensions/workers/` — starts worker sessions with `PI_WORKER=1` and provisions the worktree this sandbox runs in.
-- `.pi/sandbox.json` — this project's own policy file; see `.pi/skills/provision/SKILL.md` for the setup contract.
+- `.pi/sandbox.json` — this project's own policy file; see [Workers](../workers/README.md) for the setup files that a worker needs.
