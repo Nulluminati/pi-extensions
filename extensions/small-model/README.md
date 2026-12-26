@@ -1,6 +1,6 @@
 # Small Model Extension
 
-Sets one global model for lightweight background tasks. Handoff summaries, BTW side turns and summaries, and session recaps all use this model instead of the active chat model.
+Sets one global model for lightweight background tasks. Handoff summaries, BTW side turns and summaries, session names, session recaps, and Approval Mode second opinions all use this model instead of the active chat model.
 
 ## Usage
 
