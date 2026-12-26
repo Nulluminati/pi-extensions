@@ -1,6 +1,6 @@
 ---
 name: probe-model
-description: Determine a model's correct thinkingLevelMap and reasoning config for a pi provider extension by probing its reasoning_effort API. Use whenever adding a new model to a provider extension's static model list (especially extensions/synthetic/synthetic.ts), whenever the session_start missing-models check surfaces an unknown model id, or when debugging why thinking levels don't work or are missing (e.g. xhigh not appearing) for a provider's models. Also use when validating whether a third-party provider extension's published thinkingLevelMap is correct.
+description: Determine a model's correct thinkingLevelMap and reasoning config for a pi provider extension by probing its reasoning_effort API. Use whenever adding a new model to a provider extension's static model list (especially extensions/synthetic/src/models.ts), whenever the session_start missing-models check surfaces an unknown model id, or when debugging why thinking levels don't work or are missing (e.g. xhigh not appearing) for a provider's models. Also use when validating whether a third-party provider extension's published thinkingLevelMap is correct.
 ---
 
 # Probing a Model's Thinking Levels
@@ -186,7 +186,7 @@ this rule.
 ## After probing
 
 1. Add or update the model entry in the extension's static list
-   (`extensions/synthetic/synthetic.ts` `STATIC_MODELS`).
+   (`STATIC_MODELS` in `extensions/synthetic/src/models.ts`).
 2. Paste the script's suggested `thinkingLevelMap` and adjust only where you
    have evidence to.
 3. For reasoning models, confirm `compat.supportsReasoningEffort: true`.

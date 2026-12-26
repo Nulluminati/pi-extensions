@@ -72,7 +72,7 @@ pi -e extensions/todos/todos.ts
 | `clear/` | Aliases `/clear` to `/new` for muscle memory from Claude Code and `clear`-keyed tools. Asks for confirmation first via a framed confirm modal, then the underlying `/new` behavior handles discard confirmation. |
 | [`worker-model/`](extensions/worker-model/README.md) | One enforced global model for spawned worker sessions. `/worker-model` selects it; the current choice appears in the input bar. spawn_worker fails descriptively when unconfigured. |
 | `worker-blocker/` | Shared worker blocker protocol: extensions inside a worker session report an environmental blocker through the `report_blocker` tool; the marker reaches the parent's `workers` tool and wake messages without injecting worker output into the parent conversation. Implementation lives in `lib/worker-blocker.ts`. |
-| [`small-model/`](extensions/small-model/README.md) | One global model for handoff, BTW, session names, and session recap. Use `/smallmodel` to select it; the current choice appears in the input bar. |
+| [`small-model/`](extensions/small-model/README.md) | One global model for handoff, BTW, session names, session recap, and Approval Mode second opinions. Use `/smallmodel` to select it; the current choice appears in the input bar. |
 | [`missions/`](extensions/missions/README.md) | Durable missions: long-lived objectives with a task graph, checkpoints, decisions, and budget, persisted in the project across restarts. `reconcile` re-runs done tasks' verification commands and flags regressions. |
 | [`messenger/`](extensions/messenger/README.md) | File-based coordination between Pi sessions sharing a project: presence, mailboxes with automatic delivery into the conversation, and path reservations that block other sessions' edits. |
 | [`herdr/`](extensions/herdr/README.md) | Mirror Pi session names onto owning panes. Display Pi state and combined session/worker cost as expiring Herdr pane tokens. Keeps the official Pi integration responsible for activity state and session restore. Ask User and Approval Mode report blocked dialogs through that integration. |
@@ -181,7 +181,7 @@ npm run test:watch # Run tests in watch mode
 ```
 pi-extensions/
 ├── .github/            # CI workflows (checks, gitleaks)
-├── .husky/             # Git hooks (pre-commit lint-staged and secret scan)
+├── .husky/             # Git hooks (pre-commit secret scan, lint-staged, and full check)
 ├── .pi/                # Agent task guides and skills for this repo
 ├── extensions/         # Extension files, one directory per extension
 ├── lib/                # Shared helper modules: UI, modals, models, session parsing, validation
@@ -203,8 +203,8 @@ pi-extensions/
 |--------|---------|
 | `npm run format` | Format all files with Biome |
 | `npm run lint` | Lint all files with Biome |
-| `npm run check` | Format, lint, typecheck, validate, and test |
-| `npm run check:ci` | CI-friendly check (no --write, includes tests) |
+| `npm run check` | Check format, lint, typecheck, validate, and test |
+| `npm run check:ci` | The same checks with `biome ci` and no incremental typecheck cache |
 | `npm run validate` | Validate all extensions |
 | `npm run validate:one` | Validate a single extension |
 | `npm run create` | Scaffold an extension and its test |

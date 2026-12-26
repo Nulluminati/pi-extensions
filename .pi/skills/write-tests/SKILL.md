@@ -227,16 +227,13 @@ Use `setup` to append persisted entries before `session_start`, and `shutdown()`
 
 ### Extracting Handlers
 
-Use the `getEventHandler` helper pattern from `test/extensions/missions.test.ts`:
+Import `getEventHandler` and `getCommandHandler` from `test/mocks/test-helpers.ts`. Each one throws when the extension did not register the handler:
 
 ```typescript
-function getEventHandler(mockPi: any, eventType: string) {
-  const calls = mockPi.on.mock.calls;
-  for (const call of calls) {
-    if (call[0] === eventType) return call[1];
-  }
-  throw new Error(`Event handler for ${eventType} not found`);
-}
+import { getCommandHandler, getEventHandler } from "../mocks/test-helpers.ts";
+
+const onSessionStart = getEventHandler(mockPi, "session_start");
+const runMissions = getCommandHandler(mockPi, "missions");
 ```
 
 ### Testing Tool Execute

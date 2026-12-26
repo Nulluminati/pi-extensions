@@ -20,7 +20,7 @@ Shared `lib/` helpers that hold no state (UI frames, file locks, path helpers) a
 | `workers` | `approval-mode` in the parent session | Worker commands that need review are blocked. |
 | `workers` | Optional: `bash-allow` in the parent session | The launcher uses `PI_BASH_ALLOW` instead of a parent flag snapshot. |
 | `workers` | A worker model (`lib/worker-model.ts` config) | `spawn_worker` fails with a configuration error. `worker-model` is only the picker. |
-| `handoff`, `btw`, `session-name`, `session-recap` | A small model (`lib/small-model.ts` config) | Each feature that calls the small model fails or skips. `small-model` is only the picker. |
+| `handoff`, `btw`, `session-name`, `session-recap`, `approval-mode` (second opinion) | A small model (`lib/small-model.ts` config) | Each feature that calls the small model fails or skips. `small-model` is only the picker. |
 | `approval-mode` | A Jev classifier model in the model registry | Commands that need review are blocked. |
 | `status-bar` | Optional: `messenger`, `workers`, `approval-mode`, `neuralwatt` | The matching badge or footer segment stays empty. |
 | `herdr` | Optional: `missions`, `workers`, `todos`, `messenger` | The matching pane token stays empty. |
@@ -51,7 +51,7 @@ Solid arrows are hard requirements. Dotted arrows are optional: the receiver wor
 
 `extensions/workers/src/provision/hook.ts` imports `startWorkerSandbox` from `extensions/worker-sandbox/src/client.ts`. The worktree setup hook runs inside the same sandbox as worker tools.
 
-This is the only import that crosses from one extension directory into another. The `worker-sandbox` directory must exist next to `workers`. The `worker-sandbox` extension does not have to be loaded in the parent session. It registers nothing outside a worker (`PI_WORKER=1`).
+This is the only import that crosses from one extension directory into another. The `worker-sandbox` directory must exist next to `workers`. The `worker-sandbox` extension does not have to be loaded in the parent session. Outside a worker (`PI_WORKER=1`), it registers only the `--sandbox` flag and leaves the tools unchanged unless that flag is set.
 
 ## 2. Worker sessions
 
@@ -69,7 +69,7 @@ The required extensions each carry one part of the parent-worker protocol:
 - `worker-blocker` adds the `report_blocker` tool. It writes a marker to the spool file in `PI_WORKER_STREAM`. The parent `workers` runner reads the marker. Both sides share the format in `lib/worker-blocker.ts`.
 - `bash-allow` enforces the parent's effective static command list. The launcher requests it through `bash-allow:request` and passes `--bash-allow=<list>` at startup. Without a parent listener, the launcher uses `PI_BASH_ALLOW`. Missing extension files prevent startup. Empty and malformed lists remain blocking.
 - `approval-mode` gates `bash`, `background`, `monitor`, and `powershell` commands in the worker. It asks the parent over file descriptor 3 (`PI_WORKER_APPROVAL_FD`). It also enforces read-only workers.
-- `worker-sandbox` replaces the built-in tools with sandboxed versions. It fails closed when the project has no `.pi/sandbox.json`.
+- `worker-sandbox` replaces the built-in tools with sandboxed versions. It fails closed when the project has no `.pi/sandbox.json`. `spawn_worker` checks that file first and refuses to start the worker without it.
 
 ### Parent approval
 
@@ -120,7 +120,7 @@ Some `lib/` modules own a config file or a store that more than one extension re
 
 | Module | Owner of the picker or tool | Readers |
 |--------|-----------------------------|---------|
-| `lib/small-model.ts` | `small-model` (`/smallmodel`) | `btw`, `handoff`, `session-name`, `session-recap`, `status-bar` |
+| `lib/small-model.ts` | `small-model` (`/smallmodel`) | `approval-mode`, `btw`, `handoff`, `session-name`, `session-recap`, `status-bar` |
 | `lib/worker-model.ts` | `worker-model` (`/worker-model`) | `workers`, `status-bar` |
 | `lib/todos.ts` | `todos` (`todo` tool) | `todos` only |
 

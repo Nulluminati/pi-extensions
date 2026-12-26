@@ -17,7 +17,7 @@ import { formatStatusLine } from "../../lib/ui-format.ts";
 import { renderModalFrame } from "../../../lib/tui-frame.ts";
 ```
 
-`lib/` is shared infrastructure, not an extension. It is excluded from entrypoint discovery. Every helper module has its own behavioral tests under `test/lib/` — extension tests exercise lib behavior *through the extension*, not by re-testing the helper.
+`lib/` is shared infrastructure, not an extension. It is excluded from entrypoint discovery. Helper modules have their own behavioral tests under `test/lib/`, except `worker-blocker.ts` (tested through its extension), `validate-extension.ts` (`test/validator.test.ts`), and the type-only `pi-types.ts` — extension tests exercise lib behavior *through the extension*, not by re-testing the helper.
 
 ## Quick reference: which helper for which job
 
@@ -62,6 +62,13 @@ import { renderModalFrame } from "../../../lib/tui-frame.ts";
 | Classify a shell command as hard-deny, known-safe, or needs-Jev | `classifyCommand`, `hasExecutionHook` | `lib/command-policy.ts` |
 | Ask Approval Mode to review a shell command that an extension runs itself | `requestCommandReview`, `COMMAND_REVIEW_EVENT` | `lib/command-review.ts` |
 | Run an extension's shell command in the active sandbox | `requestSandboxExec`, `SANDBOX_EXEC_EVENT` | `lib/sandbox-exec.ts` |
+| Prefill a pi-tui `Input` with the cursor at the end | `setInputValue` | `lib/input-value.ts` |
+| Return plain data as a tool's `structuredContent` | `asStructuredContent` | `lib/structured-content.ts` |
+| Validate a thinking level | `THINKING_LEVELS` | `lib/thinking-levels.ts` |
+| Check whether a directory's volume ignores path case | `isCaseInsensitiveVolume` | `lib/fs-case.ts` |
+| Detect a pid that the operating system gave to another process | `processStartTime`, `currentProcessStartTime`, `isRecycledPid` | `lib/process-identity.ts` |
+| Write or parse a worker blocker marker | `sanitizeBlockerReason`, `parseBlockerMarker` | `lib/worker-blocker.ts` |
+| Use a Pi type that no public SDK entry exports | `ToolRenderContext`, `EditorFactory`, `ProviderChatModelConfig` | `lib/pi-types.ts` |
 
 ---
 
@@ -133,11 +140,11 @@ Pass `undefined` to `setWidget` when there is nothing to show. For a theme riche
 Extensions whose live state is shown in a framed editor widget (missions, workers, autoresearch) follow two rules so the surfaces stay consistent and never double-render:
 
 1. **Keep the `ctx.ui.setStatus` fallback.** It is what pi's default footer shows when the bundled status bar is disabled (`/statusbar:toggle`). Never remove it; build it with `formatStatusLine`.
-2. **Register the status key in the status bar's line-2 skip list** (`extensions/status-bar/src/constants.ts`, mirrored string like `MISSIONS_STATUS_KEY`). The custom footer skips widget-first keys on its second line because the widget already shows the state.
+2. **Hide the status key in the status bar's footer.** Mirror the key in `extensions/status-bar/src/constants.ts` (like `MISSIONS_STATUS_KEY`) and add it to the filter in `extensions/status-bar/src/footer.ts`. The custom footer skips widget-first keys because the widget already shows the state.
 
 The same extensions publish their widget through the **widget strip** (`lib/widget-strip.ts`, `setStripWidget`) instead of `ctx.ui.setWidget` directly: pi stacks same-placement widgets in insertion order and re-setting a key sinks it to the end, so the strip re-renders entries by priority (recap 0, workers 10, jobs 20, todos 30, missions 40, autoresearch 50 — add new widgets to `WIDGET_PRIORITY` in the lib module, never call `ctx.ui.setWidget` for a content widget).
 
-Messenger's unread count is the one line-1 exception: the status bar subscribes to `messenger:state` and renders `✉ N` next to the context usage bar; messenger's own `setStatus` entry remains its disabled-footer fallback and is likewise skipped on line 2.
+Messenger has no widget. The status bar subscribes to `messenger:state` and shows the unread count as `✉ N` in the Session panel. Messenger's own `setStatus` entry remains its disabled-footer fallback, and the custom footer skips it too.
 
 ## `lib/input-modal.ts` — framed text prompt
 
@@ -212,7 +219,7 @@ Two primitives for a tool's `renderResult`:
 - `createToolStatus(theme, color, text)` returns a one-line component for collapsed/partial/error states. Conventions in use: `"warning"` while streaming, `"error"` on failure, `"success"` for the collapsed summary.
 - `wrapToolText(text, width)` word-wraps multi-line text (ANSI-aware, preserves blank lines) for the expanded view.
 
-Canonical shape (from `grep-app`, `web-search`):
+Canonical shape (from `code-search`, `web-search`):
 
 ```typescript
 if (isError) return createToolStatus(theme, "error", `✗ Grep: "${query}" — ${errorText}`);

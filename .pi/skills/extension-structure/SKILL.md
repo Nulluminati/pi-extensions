@@ -101,7 +101,7 @@ Follow these rules:
 Use explicit `.ts` extensions for relative imports. Order imports according to repository conventions:
 
 1. External runtime or Node.js modules
-2. `import type` declarations from `pi`
+2. `import type` declarations from the Pi SDK packages
 3. Relative repository and extension modules
 
 Export only symbols needed across a module boundary. Keep implementation details private. Prefer named exports from internal modules so call sites reveal intent.
@@ -139,7 +139,7 @@ Keep tests at `test/extensions/<name>.test.ts` by default, matching this reposit
 Run the checks that apply to the target:
 
 ```bash
-npm test -- --run test/extensions/<name>.test.ts
+npx vitest run test/extensions/<name>.test.ts
 npm run validate:one -- extensions/<name>/<name>.ts
 npm run validate
 npx biome check extensions/<name> test/extensions/<name>.test.ts

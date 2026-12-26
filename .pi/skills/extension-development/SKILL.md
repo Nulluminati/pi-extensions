@@ -26,7 +26,7 @@ Keep the root file easy to scan. Use the existing `// --- Name ---` section comm
 Order imports as follows:
 
 1. Runtime and Node.js modules
-2. `import type` declarations from `pi`
+2. `import type` declarations from the Pi SDK packages
 3. Relative modules, with explicit `.ts` extensions
 
 Use `UPPER_SNAKE_CASE` for constants, `PascalCase` for types, and `camelCase` for functions. Use kebab-case for file names, widget keys, and custom entry types. Namespace related slash commands with a colon, such as `/neuralwatt:flex`; keep an existing command's public name during maintenance.
@@ -60,8 +60,10 @@ Fix extension code to match the SDK types. Use a cast only where the SDK type is
 
 ```bash
 npm run validate:one -- extensions/<name>/<name>.ts
-npm test -- --run test/extensions/<name>.test.ts
+npx vitest run test/extensions/<name>.test.ts
 npm run check
 ```
 
-`npm run check:ci` performs the same checks without write-mode formatting. Run `npm run format` before a commit. For a live extension check, start `pi -e extensions/<name>/<name>.ts` and use `/reload` after edits.
+`npm test` does not pass a file argument to the default suite, so use `npx vitest run` for one file. For a file in `test/runtime/`, use `npm run test:runtime -- <file>`.
+
+`npm run check` reports format errors but does not fix them. Run `npm run format` before a commit. For a live extension check, start `pi -e extensions/<name>/<name>.ts` and use `/reload` after edits.
