@@ -2150,7 +2150,7 @@ describe("appendBuffer", () => {
     // The cap cut lands inside this line; the first newline after the cut
     // starts a real line.
     appendBuffer(job, "unterminated-head");
-    appendBuffer(job, "x".repeat(MAX_BUFFER_CHARS) + "\nNEWLINE-MARK\n");
+    appendBuffer(job, `${"x".repeat(MAX_BUFFER_CHARS)}\nNEWLINE-MARK\n`);
 
     expect(job.buffer.length).toBeLessThanOrEqual(MAX_BUFFER_CHARS);
     expect(job.buffer.startsWith("NEWLINE-MARK")).toBe(true);

@@ -1,7 +1,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
-import * as ts from "typescript/unstable/ast";
-import { API } from "typescript/unstable/sync";
+import * as ts from "typescript/ast";
+import { API, type RetainedSourceFile } from "typescript/sync";
 
 export function findExtensionEntrypoints(extensionsDir: string): string[] {
   return readdirSync(extensionsDir, { withFileTypes: true })
@@ -31,13 +31,17 @@ function getCompiler(): API {
   return compiler;
 }
 
+// Retained source files keep their remote lease alive. The validator is a
+// short-lived CLI, so the leases end with the process and need no cleanup.
+const retainedSourceFiles: RetainedSourceFile[] = [];
+
 /** Parse a file into a TypeScript AST via the TS 7 native compiler. */
 export function parseSourceFile(filePath: string): ts.SourceFile | undefined {
   try {
     const abs = resolve(filePath);
-    const snapshot = getCompiler().updateSnapshot({ openFiles: [abs] });
-    const project = snapshot.getDefaultProjectForFile(abs);
-    return project?.program?.getSourceFile(abs);
+    const retained = getCompiler().createSourceFileFromFile(abs);
+    retainedSourceFiles.push(retained);
+    return retained.sourceFile;
   } catch {
     return undefined;
   }

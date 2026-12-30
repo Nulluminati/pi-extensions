@@ -86,7 +86,7 @@ describe("runGit", () => {
     expect(splitNulPaths(staged).map((path) => path.toString("latin1"))).toEqual(["caf\xe9.txt"]);
   });
 
-  it("tags the error when the git binary is missing from PATH", async () => {
+  it("tags the error from runGitInput when the git binary is missing from PATH", async () => {
     const empty = await tempDir("git-input-missing-path-");
     vi.stubEnv("PATH", empty);
     const dir = await tempDir("git-input-anywhere-");
