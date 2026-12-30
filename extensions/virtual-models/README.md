@@ -39,8 +39,7 @@ Jev sees the first eligible GLM endpoint in the peak order.
 When a fresh GLM choice uses the peak order, the `virtual-models-route` entry and the recovery audit data record `peakHours: true`.
 Other entries omit the field.
 
-The DeepSeek chain uses the Synthetic `1214` snapshot. The synthetic extension still registers the older `1017` snapshot, but the chain omits it.
-A quota error blocks the whole Synthetic provider, so `1017` gives no quota fallback after `1214`.
+The DeepSeek chain uses the Synthetic `1214` snapshot, the only DeepSeek V4.1 Flash snapshot in the Synthetic catalog.
 The OpenCode Go DeepSeek identifier does not promise the same dated snapshot.
 
 ## Fixed-family selection and recovery

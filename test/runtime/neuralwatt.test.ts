@@ -51,7 +51,7 @@ describe("neuralwatt decision models in a real Pi session", () => {
   it("registers the decision models as classifiers and classifies through /v1/systemone", async () => {
     async function respond(url: string | URL | Request, _init?: RequestInit): Promise<Response> {
       const href = String(url);
-      if (href.endsWith("/models")) return catalogResponse(["bison-1", "mammoth-1", "nw-decision"]);
+      if (href.endsWith("/models")) return catalogResponse(["bison-1", "nw-decision"]);
       if (href.endsWith("/systemone")) return decisionResponse();
       throw new Error(`unexpected fetch: ${href}`);
     }
@@ -76,7 +76,7 @@ describe("neuralwatt decision models in a real Pi session", () => {
         const model: ClassifierModel<ClassifierApi> | undefined = ctx.modelRegistry.getModelOfType(
           "classifier",
           "neuralwatt",
-          "mammoth-1",
+          "bison-1",
         );
         if (!model) return;
         classifyResult = await ctx.modelRegistry.classify(model, {
@@ -99,9 +99,8 @@ describe("neuralwatt decision models in a real Pi session", () => {
       extensions: [probe],
     });
 
-    expect(classifierIds.sort()).toEqual(["bison-1", "mammoth-1", "nw-decision"]);
+    expect(classifierIds.sort()).toEqual(["bison-1", "nw-decision"]);
     expect(chatIds).not.toContain("bison-1");
-    expect(chatIds).not.toContain("mammoth-1");
     expect(chatIds).not.toContain("nw-decision");
 
     expect(classifyResult?.stopReason).toBe("stop");
@@ -112,7 +111,7 @@ describe("neuralwatt decision models in a real Pi session", () => {
     const init = systemOneCall?.[1];
     expect(JSON.parse(String(init?.body))).toEqual(
       expect.objectContaining({
-        model: "mammoth-1",
+        model: "bison-1",
         questions: expect.objectContaining({ positive: expect.objectContaining({ type: "noul" }) }),
       }),
     );

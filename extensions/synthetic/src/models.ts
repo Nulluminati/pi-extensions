@@ -45,7 +45,8 @@ const DISABLEABLE_MAX_THINKING_MAP: ThinkingLevelMap = {
 
 /**
  * Thinking map for models whose thinking cannot be disabled (gpt-oss-120b,
- * GLM-5.3, Kimi-K3.1-Pro, Inkling-2-Mini, Amazon-FMR/Ergo). Mapping off to null hides the off level in pi's UI
+ * GLM-5.3, Kimi-K3.1-Pro, Inkling-2-Mini, Amazon-FMR/Ergo, and
+ * DeepSeek-V4.1-Flash-1214 through the max-capable map below). Mapping off to null hides the off level in pi's UI
  * rather than sending a value the model ignores.
  */
 const ALWAYS_ON_THINKING_MAP: ThinkingLevelMap = {
@@ -57,29 +58,39 @@ const ALWAYS_ON_THINKING_MAP: ThinkingLevelMap = {
   xhigh: "xhigh",
 };
 
+/**
+ * Thinking map for always-on models whose gateway also accepts the `max`
+ * effort. Only models with a probe result, or aliases of one, belong here.
+ */
+const ALWAYS_ON_MAX_THINKING_MAP: ThinkingLevelMap = {
+  ...ALWAYS_ON_THINKING_MAP,
+  max: "max",
+};
+
 // --- Static model catalog ---
 
 /**
  * Hardcoded catalog of always-on Synthetic models with tools support.
  *
  * Pricing is per million tokens, sourced from the authenticated
- * GET /openai/v1/models endpoint (checked 2026-12; syn:large:text
- * aliases DeepSeek-V4.1-Flash-1017, syn:large:vision aliases Kimi-K3.1-Pro,
+ * GET /openai/v1/models endpoint (checked 2026-12-30; syn:large:text
+ * aliases DeepSeek-V4.1-Flash-1214, syn:large:vision aliases Kimi-K3.1-Pro,
  * and syn:small:vision aliases Inkling-2-Mini, so their rows match those
  * targets). Thinking maps reflect
  * the gateway's accepted reasoning_effort enum (probed 2026-08): every
- * reasoning model accepts none/minimal/low/medium/high/xhigh; the
- * GLM-5.3-Flash and the DeepSeek-V4.1-Flash-1017 and -1214 snapshots also
- * accept the `max` effort (probed 2026-12), so those entries map it through
- * `DISABLEABLE_MAX_THINKING_MAP`. The shared map keeps the enum through
+ * reasoning model accepts none/minimal/low/medium/high/xhigh; GLM-5.3-Flash
+ * and DeepSeek-V4.1-Flash-1214 also accept the `max` effort (probed 2026-12),
+ * so those entries map it through `DISABLEABLE_MAX_THINKING_MAP` and
+ * `ALWAYS_ON_MAX_THINKING_MAP`. The shared maps keep the enum through
  * xhigh, so an unprobed model clamps a `max` request down to xhigh.
- * Five models always
+ * Six models always
  * think and cannot be turned off (gpt-oss-120b, GLM-5.3, Kimi-K3.1-Pro,
- * Inkling-2-Mini, Amazon-FMR/Ergo), so off maps to null for them.
+ * Inkling-2-Mini, Amazon-FMR/Ergo, DeepSeek-V4.1-Flash-1214), so off maps to
+ * null for them.
  *
  * Kimi-K2.7-Code, MiniMax-M3, GLM-5.2, Kimi-K3, Qwen3.6-27B,
- * NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4, and DeepSeek-V4.1-Flash no longer
- * appear in /v1/models, so their static entries were removed.
+ * NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4, DeepSeek-V4.1-Flash, and
+ * DeepSeek-V4.1-Flash-1017 no longer appear in /v1/models, so their static entries were removed.
  *
  * The syn:* ids are first-class selectable models in the Synthetic API (each
  * points at a concrete model behind the scenes) and are registered standalone.
@@ -90,21 +101,22 @@ const ALWAYS_ON_THINKING_MAP: ThinkingLevelMap = {
  */
 export const STATIC_MODELS: ProviderChatModelConfig[] = [
   // --- syn: aliases (first-class selectable ids) ---
-  // Live catalog targets (checked 2026-12): syn:large:text aliases
-  // deepseek-ai/DeepSeek-V4.1-Flash-1017, syn:large:vision aliases
+  // Live catalog targets (checked 2026-12-30): syn:large:text aliases
+  // deepseek-ai/DeepSeek-V4.1-Flash-1214, syn:large:vision aliases
   // moonshotai/Kimi-K3.1-Pro, syn:small:vision aliases
   // thinkingmachines/Inkling-2-Mini, and syn:small:text aliases
   // zai-org/GLM-4.7-Flash. Pricing from the live catalog. syn:small:vision
   // copies Inkling's always-on thinking map, because Inkling still reasons at
-  // `none`.
+  // `none`. syn:large:text shares 1214's map: probed 2026-12-30, it accepts
+  // every pi level and `max`, and still reasons at `none`.
   {
     id: "syn:large:text",
     name: "syn:large:text",
-    label: "tracks DeepSeek-V4.1-Flash-1017",
+    label: "tracks DeepSeek-V4.1-Flash-1214",
     rank: 1,
     api: "openai-completions",
     reasoning: true,
-    thinkingLevelMap: DISABLEABLE_THINKING_MAP,
+    thinkingLevelMap: ALWAYS_ON_MAX_THINKING_MAP,
     input: ["text", "image"],
     cost: { input: 0.6, output: 1.2, cacheRead: 0.03, cacheWrite: 0 },
     contextWindow: 524288,
@@ -155,25 +167,25 @@ export const STATIC_MODELS: ProviderChatModelConfig[] = [
   },
 
   // --- infinite:* aliases (Big subscription tier) ---
-  // infinite:small:vision — aliases DeepSeek-V4.1-Flash with vision enabled,
+  // infinite:small:vision — aliases DeepSeek-V4.1-Flash-1214 with vision enabled,
   // billed at $0 per token (included with the Big subscription plan). The
   // catalog declares efforts [none, low, high, xhigh, max], but that field is
   // a tier hint, not a hard enum (GLM-5.3-Flash catalogs [low, high, max] yet
-  // accepts every pi level), so the map mirrors the aliased model's 2026-09
-  // probe: none disables thinking and every pi level is accepted. A fresh
-  // probe of this id is blocked: the gateway returns HTTP 402 "Infinite
-  // models require an active Big plan subscription" for lower plans before
-  // the effort value is even validated. Infinite models reject non-streaming
+  // accepts every pi level), so the map mirrors the aliased model's 2026-12-30
+  // probe: every pi level and `max` are accepted, and none still thinks. A
+  // probe of this id is blocked: the gateway returns HTTP 402 "Infinite models
+  // require an active plan subscription that includes Infinite mode" for lower
+  // plans before the effort value is even validated. Infinite models reject non-streaming
   // requests ("Infinite models require streaming"); pi always streams
   // openai-completions requests, so this is transparent in use.
   {
     id: "infinite:small:vision",
     name: "infinite:small:vision",
-    label: "tracks DeepSeek-V4.1-Flash · Big plan",
+    label: "tracks DeepSeek-V4.1-Flash-1214 · Big plan",
     rank: 1,
     api: "openai-completions",
     reasoning: true,
-    thinkingLevelMap: DISABLEABLE_THINKING_MAP,
+    thinkingLevelMap: ALWAYS_ON_MAX_THINKING_MAP,
     input: ["text", "image"],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: 524288,
@@ -268,44 +280,23 @@ export const STATIC_MODELS: ProviderChatModelConfig[] = [
     maxTokens: 65536,
     compat: SYNTHETIC_COMPAT,
   },
-  // NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4 and the undated
-  // DeepSeek-V4.1-Flash were removed likewise.
+  // NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4, the undated DeepSeek-V4.1-Flash,
+  // and DeepSeek-V4.1-Flash-1017 were removed likewise.
 
-  // DeepSeek-V4.1-Flash-1017 — dated 10/17 snapshot of DeepSeek-V4.1-Flash;
-  // the undated id left the live catalog (checked 2026-11). Still served next
-  // to the 1214 snapshot (checked 2026-12-14). Probed 2026-10: none
-  // disables thinking and every pi level is accepted (medium/high/xhigh
-  // engage), so the identity map applies despite the catalog's always_on flag.
-  // Probed 2026-12: `max` is accepted and engages thinking, so this entry maps
-  // it rather than letting pi clamp a max request down to xhigh.
-  // Unlike the undated entry, this snapshot returns the thinking block under
-  // `reasoning_content`. Catalog advertises image input; a direct vision
-  // request succeeds, so input includes image.
-  {
-    id: "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017",
-    name: "DeepSeek-V4.1-Flash-1017",
-    api: "openai-completions",
-    reasoning: true,
-    thinkingLevelMap: DISABLEABLE_MAX_THINKING_MAP,
-    input: ["text", "image"],
-    cost: { input: 0.6, output: 1.2, cacheRead: 0.03, cacheWrite: 0 },
-    contextWindow: 524288,
-    maxTokens: 65536,
-    compat: SYNTHETIC_COMPAT,
-  },
-
-  // DeepSeek-V4.1-Flash-1214 — dated 12/14 snapshot of DeepSeek-V4.1-Flash,
-  // served next to 1017 with the same pricing, context, image input, and
-  // effort enum (live catalog checked 2026-12-14). Probed 2026-12-14: every pi
-  // level and `max` are accepted and engage thinking, and none disables it, so
-  // it shares 1017's map despite the catalog's always_on flag. Unlike 1017,
-  // this snapshot returns the thinking block under `reasoning`.
+  // DeepSeek-V4.1-Flash-1214 — dated 12/14 snapshot of DeepSeek-V4.1-Flash
+  // (live catalog checked 2026-12-30). The gateway also answers requests for
+  // the delisted 1017 id with this snapshot. Probed 2026-12-30: every pi level
+  // and `max` are accepted and engage thinking, but `none` still returns a
+  // reasoning block on every sample, even on a trivial prompt, so thinking
+  // cannot be turned off and off is hidden. The catalog lists `none` in its
+  // efforts, but that field is a tier hint. The thinking block arrives under
+  // `reasoning`.
   {
     id: "hf:deepseek-ai/DeepSeek-V4.1-Flash-1214",
     name: "DeepSeek-V4.1-Flash-1214",
     api: "openai-completions",
     reasoning: true,
-    thinkingLevelMap: DISABLEABLE_MAX_THINKING_MAP,
+    thinkingLevelMap: ALWAYS_ON_MAX_THINKING_MAP,
     input: ["text", "image"],
     cost: { input: 0.6, output: 1.2, cacheRead: 0.03, cacheWrite: 0 },
     contextWindow: 524288,

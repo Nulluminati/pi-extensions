@@ -52,13 +52,13 @@ const EXPECTED_MODEL_IDS = [
   "nw-large",
   "nw-small",
   "qwen-3.8-27b",
-  "qwen3.6-35b",
-  "qwen3.6-35b-fast",
+  "qwen4-35b",
+  "qwen4-35b-fast",
 ];
 
 // Decision-model ids the live catalog publishes. They register as classifier
 // models (POST /v1/systemone) and never appear in /model.
-const EXPECTED_CLASSIFIER_MODEL_IDS = ["bison-1", "mammoth-1", "nw-decision"];
+const EXPECTED_CLASSIFIER_MODEL_IDS = ["bison-1", "nw-decision"];
 
 describe("neuralwatt-extension", () => {
   let debugSpy: MockInstance<typeof console.debug>;
@@ -109,22 +109,11 @@ describe("neuralwatt-extension", () => {
   it("configures the decision models from live metadata as classifiers", () => {
     const byId = Object.fromEntries(STATIC_CLASSIFIER_MODELS.map((model) => [model.id, model]));
 
-    // mammoth-1 is a decision model: the catalog marks task:decision, reports
-    // the "decisions" output modality, zero output tokens, and no streaming,
-    // tools, vision, or reasoning. /v1/chat/completions rejects it outright, so
-    // it registers on the System One classifier api instead.
-    expect(byId["mammoth-1"]).toEqual({
-      type: "classifier",
-      id: "mammoth-1",
-      name: "mammoth-1",
-      api: "typesafe-system-one",
-      input: ["text"],
-      cost: { input: 0.18, output: 0, cacheRead: 0.018, cacheWrite: 0 },
-      contextWindow: 32753,
-    });
-    // bison-1 is Base Labs' 31B decision model: the same decision task and
-    // pricing as mammoth-1, with 64K tokens per question instead of 32K, so it
-    // gets its own context budget.
+    // bison-1 is Base Labs' 31B decision model: the catalog marks
+    // task:decision, reports the "decisions" output modality, zero output
+    // tokens, and no streaming, tools, or reasoning. /v1/chat/completions
+    // rejects it outright, so it registers on the System One classifier api
+    // instead. The context window is the per-question limit.
     expect(byId["bison-1"]).toEqual({
       type: "classifier",
       id: "bison-1",
@@ -140,12 +129,12 @@ describe("neuralwatt-extension", () => {
       type: "classifier",
       id: "nw-decision",
       name: "Neuralwatt Decision",
-      label: "tracks mammoth-1",
+      label: "tracks bison-1",
       rank: 1,
       api: "typesafe-system-one",
       input: ["text"],
       cost: { input: 0.18, output: 0, cacheRead: 0.018, cacheWrite: 0 },
-      contextWindow: 32753,
+      contextWindow: 65521,
     });
   });
 
@@ -157,8 +146,8 @@ describe("neuralwatt-extension", () => {
     const aliasTargets: Record<string, string> = {
       "nw-large": "kimi-k3.1-pro",
       "nw-flash": "deepseek-v4.1-flash",
-      "nw-small": "qwen-3.8-27b",
-      "nw-decision": "mammoth-1",
+      "nw-small": "qwen4-35b",
+      "nw-decision": "bison-1",
     };
     const all = [...STATIC_MODELS, ...STATIC_CLASSIFIER_MODELS];
     const byId = Object.fromEntries(all.map((model) => [model.id, model]));
@@ -198,7 +187,7 @@ describe("neuralwatt-extension", () => {
     }
   });
 
-  it("documents the DeepSeek V4.1, Kimi K3.1 Pro, and MiMo models in the introduction and catalog tables", async () => {
+  it("documents the DeepSeek V4.1, Kimi K3.1 Pro, MiMo, and Qwen4 models in the introduction and catalog tables", async () => {
     const readme = await readFile(
       resolve(import.meta.dirname, "../../extensions/neuralwatt/README.md"),
       "utf8",
@@ -212,15 +201,17 @@ describe("neuralwatt-extension", () => {
     expect(introduction).toContain("DeepSeek V4.1 Flash (Speed)");
     expect(introduction).toContain("Kimi K3.1 Pro");
     expect(introduction).toContain("MiMo-V2.6-Pro");
-    expect(introduction).toContain("mammoth-1");
+    expect(introduction).toContain("Qwen3.8/4");
     expect(introduction).toContain("bison-1");
     expect(catalog).toContain("| kimi-k3.1-pro | 1M | yes | yes | $2.00 / $10.00 |");
     expect(catalog).toContain("| nw-large | 1M | yes | yes | $2.00 / $10.00 |");
     expect(catalog).toContain("| deepseek-v4.1-flash | 1M | yes | yes | $0.15 / $0.60 |");
     expect(catalog).toContain("| deepseek-v4.1-flash-speed | 1M | yes | yes | $0.15 / $0.60 |");
+    expect(catalog).toContain("| nw-small | 1M | yes | yes | $0.06 / $0.36 |");
+    expect(catalog).toContain("| qwen4-35b | 1M | yes | yes | $0.06 / $0.36 |");
+    expect(catalog).toContain("| qwen4-35b-fast | 1M | no | yes | $0.06 / $0.36 |");
     expect(catalog).toContain("| mimo-v2.6-pro | 1M | yes | yes | $0.435 / $0.87 |");
-    expect(decisions).toContain("| mammoth-1 | 32K | no | — | $0.18 / $0.00 |");
-    expect(decisions).toContain("| nw-decision | 32K | no | — | $0.18 / $0.00 |");
+    expect(decisions).toContain("| nw-decision | 64K | no | — | $0.18 / $0.00 |");
     expect(decisions).toContain("| bison-1 | 64K | no | — | $0.18 / $0.00 |");
     expect(decisions).toContain("/v1/systemone");
     expect(thinking).toContain("| kimi-k3.1-pro | none | minimal | low | medium | high | max |");
@@ -230,6 +221,8 @@ describe("neuralwatt-extension", () => {
     expect(thinking).toContain(
       "| deepseek-v4.1-flash-speed | none | minimal | low | medium | high | xhigh |",
     );
+    expect(thinking).toContain("| nw-small | none | minimal | low | medium | high | xhigh |");
+    expect(thinking).toContain("| qwen4-35b | none | minimal | low | medium | high | xhigh |");
     expect(thinking).toContain("| mimo-v2.6-pro | none | none | high | high | high | high |");
   });
 
@@ -288,27 +281,27 @@ describe("neuralwatt-extension", () => {
     );
   });
 
-  it("configures Qwen3.6 35B and its fast variant from live metadata", () => {
+  it("configures Qwen4 35B and its fast variant from live metadata", () => {
     const byId = Object.fromEntries(STATIC_MODELS.map((model) => [model.id, model]));
 
-    expect(byId["qwen3.6-35b"]).toEqual(
+    expect(byId["qwen4-35b"]).toEqual(
       expect.objectContaining({
-        name: "Qwen3.6 35B",
+        name: "Qwen4 35B",
         reasoning: true,
         input: ["text", "image"],
-        cost: { input: 0.29, output: 1.15, cacheRead: 0.029, cacheWrite: 0 },
-        contextWindow: 262128,
-        maxTokens: 65536,
+        cost: { input: 0.06, output: 0.36, cacheRead: 0.003, cacheWrite: 0 },
+        contextWindow: 1048560,
+        maxTokens: 262144,
       }),
     );
-    expect(byId["qwen3.6-35b-fast"]).toEqual(
+    expect(byId["qwen4-35b-fast"]).toEqual(
       expect.objectContaining({
-        name: "Qwen3.6 35B Fast",
+        name: "Qwen4 35B Fast",
         reasoning: false,
         input: ["text", "image"],
-        cost: { input: 0.29, output: 1.15, cacheRead: 0.029, cacheWrite: 0 },
-        contextWindow: 262128,
-        maxTokens: 65536,
+        cost: { input: 0.06, output: 0.36, cacheRead: 0.003, cacheWrite: 0 },
+        contextWindow: 1048560,
+        maxTokens: 262144,
       }),
     );
   });
@@ -341,9 +334,9 @@ describe("neuralwatt-extension", () => {
         name: "Neuralwatt Small",
         reasoning: true,
         input: ["text", "image"],
-        cost: { input: 0.45, output: 3.2, cacheRead: 0.25, cacheWrite: 0 },
-        contextWindow: 262128,
-        maxTokens: 131072,
+        cost: { input: 0.06, output: 0.36, cacheRead: 0.003, cacheWrite: 0 },
+        contextWindow: 1048560,
+        maxTokens: 262144,
       }),
     );
   });
@@ -431,8 +424,7 @@ describe("neuralwatt-extension", () => {
 
     // Disableable + accepts identity-mapped levels through xhigh.
     // deepseek-v4.1-flash (2026-09 probe): disableable, full enum accepted.
-    // The catalog aliases medium -> high and minimal -> low but keeps xhigh
-    // and max distinct, so identity through xhigh is correct.
+    // The catalog aliases medium -> low but keeps xhigh and max distinct, so identity through xhigh is correct.
     expect(byId["deepseek-v4.1-flash"].thinkingLevelMap).toEqual({
       off: "none",
       minimal: "minimal",
@@ -461,10 +453,10 @@ describe("neuralwatt-extension", () => {
       high: "high",
       xhigh: "xhigh",
     });
-    // qwen3.6-35b previously rejected minimal/xhigh/max and kept thinking on at
-    // none; the 2026-08 re-probe shows the full enum accepted with none
-    // disabling thinking.
-    expect(byId["qwen3.6-35b"].thinkingLevelMap).toEqual({
+    // qwen4-35b (2026-12 probe): full enum accepted, none disables thinking.
+    // The catalog aliases max -> xhigh, so identity through xhigh is the real
+    // top level.
+    expect(byId["qwen4-35b"].thinkingLevelMap).toEqual({
       off: "none",
       minimal: "minimal",
       low: "low",
@@ -545,10 +537,9 @@ describe("neuralwatt-extension", () => {
       high: "high",
       xhigh: "max",
     });
-    // nw-flash (2026-10 probe): tracking alias for the fast tier (currently
-    // DeepSeek V4.1 Flash). Disableable; the catalog keeps xhigh distinct and
-    // literal `max` returned 200 with no reasoning output, so identity
-    // through xhigh is correct.
+    // nw-flash (2026-12 probe): tracking alias for the fast tier (currently
+    // DeepSeek V4.1 Flash). Disableable; the catalog keeps xhigh and max
+    // distinct, so identity through xhigh applies like its target.
     expect(byId["nw-flash"].thinkingLevelMap).toEqual({
       off: "none",
       minimal: "minimal",
@@ -557,9 +548,9 @@ describe("neuralwatt-extension", () => {
       high: "high",
       xhigh: "xhigh",
     });
-    // nw-small (2026-10 probe): tracking alias for the small tier (currently
-    // Qwen3.8-27B). Disableable; the catalog aliases max/high -> xhigh, so
-    // identity through xhigh is correct.
+    // nw-small (2026-12 probe): tracking alias for the small tier (currently
+    // Qwen4 35B). Disableable; the catalog aliases max -> xhigh, so identity
+    // through xhigh is correct.
     expect(byId["nw-small"].thinkingLevelMap).toEqual({
       off: "none",
       minimal: "minimal",
@@ -677,7 +668,7 @@ describe("neuralwatt-extension", () => {
     await neuralwattExtension(mockPi);
 
     // The live public catalog: chat models, their flex siblings, and the
-    // decision models. Every id is known to the extension, so mammoth-1 and
+    // decision models. Every id is known to the extension, so bison-1 and
     // nw-decision must not surface the missing-models warning.
     const live = [
       ...STATIC_MODELS.flatMap((m) => [{ id: m.id }, { id: `${m.id}-flex` }]),
@@ -950,7 +941,7 @@ describe("neuralwatt-extension", () => {
     // Decision models are listed with their own capability label.
     expect(mockCtx.ui.notify).toHaveBeenCalledWith(expect.stringContaining("decision"), "info");
     expect(mockCtx.ui.notify).toHaveBeenCalledWith(
-      expect.stringContaining("mammoth-1 (decision)"),
+      expect.stringContaining("bison-1 (decision)"),
       "info",
     );
   });
@@ -1503,14 +1494,14 @@ describe("neuralwatt decision classifier", () => {
   function classifierModel(): ClassifierModel<ClassifierApi> {
     return {
       type: "classifier",
-      id: "mammoth-1",
-      name: "mammoth-1",
+      id: "bison-1",
+      name: "bison-1",
       api: "typesafe-system-one",
       provider: "neuralwatt",
       baseUrl: "https://api.neuralwatt.com/v1",
       input: ["text"],
       cost: { input: 0.18, output: 0, cacheRead: 0.018, cacheWrite: 0 },
-      contextWindow: 32753,
+      contextWindow: 65521,
     };
   }
 
@@ -1559,7 +1550,7 @@ describe("neuralwatt decision classifier", () => {
     expect(url).toBe("https://api.neuralwatt.com/v1/systemone");
     expect(init.method).toBe("POST");
     expect(JSON.parse(String(init.body))).toEqual({
-      model: "mammoth-1",
+      model: "bison-1",
       state: { text: "I love it." },
       questions: {
         positive: {
@@ -1581,7 +1572,7 @@ describe("neuralwatt decision classifier", () => {
       expect.objectContaining({
         api: "typesafe-system-one",
         provider: "neuralwatt",
-        model: "mammoth-1",
+        model: "bison-1",
         stopReason: "stop",
         responseId: "decision-1",
       }),

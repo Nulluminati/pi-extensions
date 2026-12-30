@@ -47,9 +47,8 @@ const NEURALWATT_REASONING_COMPAT = {
  *      probe-model skill warns `max` is usually rejected by OpenAI-compatible
  *      shims; Neuralwatt's vLLM gateway is an exception.
  *   2. Every reasoning model except the glm-5.3 family is disableable: `none`
- *      disables thinking (verified 2026-08 for qwen3.6-35b, which was
- *      always-on and restricted in earlier probes, and 2026-09 for
- *      qwen-3.8-27b). glm-5.3 and glm-5.3-flash are the exceptions: their
+ *      disables thinking (verified 2026-09 for qwen-3.8-27b and 2026-12 for
+ *      qwen4-35b). glm-5.3 and glm-5.3-flash are the exceptions: their
  *      catalog entries mark reasoning mandatory and the probes show thinking
  *      output even at `none`, so they use ALWAYS_ON_FULL_MAP with off:null.
  *
@@ -60,7 +59,7 @@ const NEURALWATT_REASONING_COMPAT = {
  */
 
 // Disableable with identity mapping through xhigh (DeepSeek V4.1 Flash,
-// gemma-4-31b, nw-flash, nw-small, qwen3.6-35b, qwen-3.8-27b).
+// gemma-4-31b, nw-flash, nw-small, qwen4-35b, qwen-3.8-27b).
 const DISABLEABLE_IDENTITY_MAP: ThinkingLevelMap = {
   off: "none",
   minimal: "minimal",
@@ -132,13 +131,12 @@ const DISABLEABLE_BINARY_MAP: ThinkingLevelMap = {
  * model. An exact alias id still resolves to the alias. Update the label when
  * an alias moves.
  *
- * The Qwen3.6 reasoning/fast pair shares pricing; its "-fast" variant is
- * non-reasoning. glm-5.3-flash and deepseek-v4.1-flash-speed are the
+ * The Qwen4 reasoning/fast pair shares pricing; its "-fast" variant is
+ * registered as non-reasoning. glm-5.3-flash and deepseek-v4.1-flash-speed are the
  * exceptions: reasoning fast/speed variants. The glm-5.3 family (gated glm-5.3 preview,
  * glm-5.3-flash) forces always-on thinking (catalog marks reasoning mandatory;
  * see their entries); every other reasoning model is disableable
- * (qwen3.6-35b's previous restriction was lifted in 2026-08, and qwen-3.8-27b
- * shipped disableable in 2026-09).
+ * (qwen-3.8-27b shipped disableable in 2026-09, and qwen4-35b in 2026-12).
  */
 export const STATIC_MODELS: ProviderChatModelConfig[] = [
   // --- Neuralwatt tracking aliases (nw-*) ---
@@ -164,11 +162,10 @@ export const STATIC_MODELS: ProviderChatModelConfig[] = [
   },
 
   // nw-flash — cheap fast tier (catalog: currently DeepSeek V4.1 Flash; same
-  // pricing and limits as the deepseek-v4.1-flash entry). Probed 2026-10:
+  // pricing and limits as the deepseek-v4.1-flash entry). Probed 2026-12:
   // every effort returns HTTP 200 and `none` produces no thinking, so
-  // thinking is disableable. The catalog aliases medium -> high and
-  // minimal -> low but keeps xhigh distinct, and literal `max` returned 200
-  // with no reasoning output, so xhigh is the real deepest level and
+  // thinking is disableable. The catalog aliases medium -> low and keeps
+  // xhigh and max distinct. Both engage thinking, so
   // DISABLEABLE_IDENTITY_MAP applies like deepseek-v4.1-flash.
   {
     id: "nw-flash",
@@ -185,24 +182,24 @@ export const STATIC_MODELS: ProviderChatModelConfig[] = [
     compat: NEURALWATT_REASONING_COMPAT,
   },
 
-  // nw-small — small tier (catalog: currently Qwen3.8-27B; same pricing and
-  // limits as the qwen-3.8-27b entry). Probed 2026-10: every effort returns
-  // HTTP 200 and `none` produces no thinking, so thinking is disableable. The
-  // catalog aliases max/high -> xhigh (plus minimal -> low), so xhigh is the
-  // gateway's real deepest level and DISABLEABLE_IDENTITY_MAP applies like
-  // qwen-3.8-27b.
+  // nw-small — small tier (catalog: currently Qwen4 35B; same pricing and
+  // limits as the qwen4-35b entry). Probed 2026-12: every effort returns HTTP
+  // 200 and `none` produces no thinking, so thinking is disableable. The
+  // catalog aliases max -> xhigh, medium -> high, and minimal -> low, so xhigh
+  // is the gateway's real deepest level and DISABLEABLE_IDENTITY_MAP applies
+  // like qwen4-35b. A direct vision request succeeds.
   {
     id: "nw-small",
     name: "Neuralwatt Small",
-    label: "tracks qwen-3.8-27b",
+    label: "tracks qwen4-35b",
     rank: 1,
     api: "openai-completions",
     reasoning: true,
     thinkingLevelMap: DISABLEABLE_IDENTITY_MAP,
     input: ["text", "image"],
-    cost: { input: 0.45, output: 3.2, cacheRead: 0.25, cacheWrite: 0 },
-    contextWindow: 262128,
-    maxTokens: 131072,
+    cost: { input: 0.06, output: 0.36, cacheRead: 0.003, cacheWrite: 0 },
+    contextWindow: 1048560,
+    maxTokens: 262144,
     compat: NEURALWATT_REASONING_COMPAT,
   },
 
@@ -268,7 +265,7 @@ export const STATIC_MODELS: ProviderChatModelConfig[] = [
   // --- DeepSeek V4.1 Flash (DeepSeek) ---
   // New V4.1 generation: vision-capable MoE with 1M context. Probed 2026-09:
   // every effort returns HTTP 200 and `none` produces no thinking, so thinking
-  // is disableable. The catalog aliases medium -> high and minimal -> low but
+  // is disableable. The catalog aliases medium -> low but
   // keeps xhigh and max as distinct levels, and the probe showed no benefit
   // routing xhigh to max (xhigh produced the deepest thinking), so the
   // identity map through xhigh is correct.
@@ -290,7 +287,7 @@ export const STATIC_MODELS: ProviderChatModelConfig[] = [
   // support) on a "Speed" lane: a dedicated server serving few sessions at
   // the engine's solo decode rate (private preview). Probed 2026-10: every
   // effort returns HTTP 200 and `none` produces no thinking, so thinking is
-  // disableable. The catalog aliases medium -> high and minimal -> low but
+  // disableable. The catalog aliases medium -> low but
   // keeps xhigh and max distinct, exactly like deepseek-v4.1-flash. A
   // level-compare probe (2000-token reasoning budget) showed max ~= xhigh
   // (r=8612 vs r=8383, within single-prompt noise and reversed by the
@@ -330,31 +327,37 @@ export const STATIC_MODELS: ProviderChatModelConfig[] = [
   },
 
   // --- Qwen (Qwen) ---
-  // qwen3.6-35b previously rejected minimal/xhigh/max and kept thinking on at
-  // `none` (always-on, restricted map). A 2026-08 re-probe showed the gateway
-  // now accepts the full enum (every effort returns HTTP 200) and `none`
-  // disables thinking, so the identity map with off:"none" is correct.
+  // qwen4-35b — 35B mixture-of-experts model (3B active) with vision, tools,
+  // and 1M context. Probed 2026-12: every effort returns HTTP 200 and `none`
+  // disables thinking, so the identity map with off:"none" is correct. The
+  // catalog aliases max -> xhigh, medium -> high, and minimal -> low, so xhigh
+  // is the gateway's real deepest level. A direct vision request succeeds.
   {
-    id: "qwen3.6-35b",
-    name: "Qwen3.6 35B",
+    id: "qwen4-35b",
+    name: "Qwen4 35B",
     api: "openai-completions",
     reasoning: true,
     thinkingLevelMap: DISABLEABLE_IDENTITY_MAP,
     input: ["text", "image"],
-    cost: { input: 0.29, output: 1.15, cacheRead: 0.029, cacheWrite: 0 },
-    contextWindow: 262128,
-    maxTokens: 65536,
+    cost: { input: 0.06, output: 0.36, cacheRead: 0.003, cacheWrite: 0 },
+    contextWindow: 1048560,
+    maxTokens: 262144,
     compat: NEURALWATT_REASONING_COMPAT,
   },
+  // qwen4-35b-fast — the same checkpoint and price with thinking off by
+  // default (probed 2026-12: a request without an effort returns no reasoning).
+  // The gateway still engages thinking when a request sends an effort, so the
+  // entry is non-reasoning: pi then sends no effort and the model stays fast.
+  // Select qwen4-35b for thinking.
   {
-    id: "qwen3.6-35b-fast",
-    name: "Qwen3.6 35B Fast",
+    id: "qwen4-35b-fast",
+    name: "Qwen4 35B Fast",
     api: "openai-completions",
     reasoning: false,
     input: ["text", "image"],
-    cost: { input: 0.29, output: 1.15, cacheRead: 0.029, cacheWrite: 0 },
-    contextWindow: 262128,
-    maxTokens: 65536,
+    cost: { input: 0.06, output: 0.36, cacheRead: 0.003, cacheWrite: 0 },
+    contextWindow: 1048560,
+    maxTokens: 262144,
     compat: NEURALWATT_COMPAT,
   },
   // Probed 2026-09: the full enum is accepted (every effort returns HTTP 200)
@@ -420,43 +423,30 @@ export const STATIC_MODELS: ProviderChatModelConfig[] = [
  * codemode script through `models.getModelOfType("classifier", ...)`.
  */
 export const STATIC_CLASSIFIER_MODELS: ProviderClassifierModelConfig[] = [
-  // mammoth-1 — Baseten's 27B decision model. The catalog allows 32K tokens
-  // per question and 64K per request, so contextWindow is the per-question
-  // limit. Output bills at zero because the model emits no generated tokens,
-  // and cached input is the default read path at $0.018 per million.
-  {
-    type: "classifier",
-    id: "mammoth-1",
-    name: "mammoth-1",
-    api: "typesafe-system-one",
-    input: ["text"],
-    cost: { input: 0.18, output: 0, cacheRead: 0.018, cacheWrite: 0 },
-    contextWindow: 32753,
-  },
-
-  // nw-decision — decision-tier tracking alias for the same model: the catalog
-  // reports the identical huggingface_id (baselabs/mammoth-1), capabilities,
-  // limits, and price. Like the nw-* chat aliases it moves to a newer model
-  // with notice, so re-check this entry when Neuralwatt announces a move.
+  // nw-decision — decision-tier tracking alias (catalog: currently bison-1;
+  // identical huggingface_id baselabs/bison-1, capabilities, limits, and
+  // price). Like the nw-* chat aliases it moves to a newer model with notice,
+  // so re-check this entry when Neuralwatt announces a move. mammoth-1, its
+  // previous target, no longer appears in /v1/models, so its entry was removed.
   {
     type: "classifier",
     id: "nw-decision",
     name: "Neuralwatt Decision",
-    label: "tracks mammoth-1",
+    label: "tracks bison-1",
     rank: 1,
     api: "typesafe-system-one",
     input: ["text"],
     cost: { input: 0.18, output: 0, cacheRead: 0.018, cacheWrite: 0 },
-    contextWindow: 32753,
+    contextWindow: 65521,
   },
 
-  // bison-1 — Base Labs' 31B decision model: the same decision task and price
-  // as mammoth-1, with the same zero output billing. The catalog allows 64K
-  // tokens per question and 128K per request, so it gets its own context
-  // budget: contextWindow is the per-question limit (the catalog's
-  // max_context_length), not mammoth-1's 32K. The catalog also advertises
-  // image input, but this extension's System One path sends text state only
-  // (src/systemone.ts rejects images), so the entry lists text input.
+  // bison-1 — Base Labs' 31B decision model. The catalog allows 64K tokens
+  // per question and 128K per request, so contextWindow is the per-question
+  // limit (the catalog's max_context_length). Output bills at zero because the
+  // model emits no generated tokens, and cached input is the default read path
+  // at $0.018 per million. The catalog also advertises image input, but this
+  // extension's System One path sends text state only (src/systemone.ts
+  // rejects images), so the entry lists text input.
   {
     type: "classifier",
     id: "bison-1",

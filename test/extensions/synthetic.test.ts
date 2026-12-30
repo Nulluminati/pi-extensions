@@ -25,7 +25,7 @@ function settleStartupChecks(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-// Ids present in the live catalog snapshot (checked 2026-11). Startup check
+// Ids present in the live catalog snapshot (checked 2026-12-30). Startup check
 // tests use these.
 const EXPECTED_MODEL_IDS = [
   "syn:large:text",
@@ -39,13 +39,12 @@ const EXPECTED_MODEL_IDS = [
   "hf:zai-org/GLM-4.7-Flash",
   "hf:moonshotai/Kimi-K3.1-Pro",
   "hf:Qwen/Qwen3.8-27B",
-  "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017",
   "hf:deepseek-ai/DeepSeek-V4.1-Flash-1214",
   "hf:thinkingmachines/Inkling-2-Mini",
   "hf:Amazon-FMR/Ergo",
 ];
 
-// Ids Synthetic removed from /v1/models (checked 2026-11; same retirement
+// Ids Synthetic removed from /v1/models (checked 2026-12-30; same retirement
 // evidence as Kimi-K2.7-Code and MiniMax-M3 before them). The static list must
 // never register these again while the catalog omits them.
 const RETIRED_MODEL_IDS = [
@@ -54,12 +53,14 @@ const RETIRED_MODEL_IDS = [
   "hf:Qwen/Qwen3.6-27B",
   "hf:nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4",
   "hf:deepseek-ai/DeepSeek-V4.1-Flash",
+  "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017",
 ];
 
 // Reasoning models whose thinking cannot be disabled (probed; see
 // ALWAYS_ON_THINKING_MAP in the extension source). off maps to null so pi
 // hides the off level instead of sending a value the model ignores.
-// syn:small:vision aliases Inkling-2-Mini, so it shares that map.
+// syn:small:vision aliases Inkling-2-Mini, and syn:large:text and
+// infinite:small:vision alias DeepSeek-V4.1-Flash-1214, so they share those maps.
 const ALWAYS_ON_IDS = [
   "hf:openai/gpt-oss-120b",
   "hf:zai-org/GLM-5.3",
@@ -67,6 +68,9 @@ const ALWAYS_ON_IDS = [
   "hf:thinkingmachines/Inkling-2-Mini",
   "syn:small:vision",
   "hf:Amazon-FMR/Ergo",
+  "hf:deepseek-ai/DeepSeek-V4.1-Flash-1214",
+  "syn:large:text",
+  "infinite:small:vision",
 ];
 
 describe("synthetic-extension", () => {
@@ -123,30 +127,6 @@ describe("synthetic-extension", () => {
     const ids = STATIC_MODELS.map((m) => m.id);
     const duplicates = [...new Set(ids.filter((id, index) => ids.indexOf(id) !== index))];
     expect(duplicates, `duplicate static model ids: ${duplicates.join(", ")}`).toEqual([]);
-  });
-
-  it("registers the verified DeepSeek 1017 snapshot with its own identity and thinking map", () => {
-    const snapshot = STATIC_MODELS.find(
-      (entry) => entry.id === "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017",
-    );
-    expect(snapshot).toMatchObject({
-      name: "DeepSeek-V4.1-Flash-1017",
-      api: "openai-completions",
-      reasoning: true,
-      input: ["text", "image"],
-      cost: { input: 0.6, output: 1.2, cacheRead: 0.03, cacheWrite: 0 },
-      contextWindow: 524288,
-      maxTokens: 65536,
-      thinkingLevelMap: {
-        off: "none",
-        minimal: "minimal",
-        low: "low",
-        medium: "medium",
-        high: "high",
-        xhigh: "xhigh",
-      },
-      compat: { supportsReasoningEffort: true },
-    });
   });
 
   it("registers the provider synchronously with the full static model list", async () => {
@@ -218,42 +198,10 @@ describe("synthetic-extension", () => {
     );
   });
 
-  it("configures DeepSeek-V4.1-Flash-1017 as a distinct vision snapshot of V4.1-Flash", () => {
-    // Probed 2026-10: the dated snapshot accepts every pi level and `none`
-    // disables thinking, so it keeps the disableable identity map. It returns
-    // the thinking block under `reasoning_content`. The undated
-    // DeepSeek-V4.1-Flash is retired from the live catalog (checked 2026-11),
-    // so only the snapshot stays registered. Probed 2026-12: the gateway also
-    // accepts the `max` effort, so this entry maps it instead of clamping down
-    // to xhigh.
-    const snapshot = STATIC_MODELS.find((m) => m.id === "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017");
-    expect(snapshot).toEqual(
-      expect.objectContaining({
-        name: "DeepSeek-V4.1-Flash-1017",
-        reasoning: true,
-        thinkingLevelMap: {
-          off: "none",
-          minimal: "minimal",
-          low: "low",
-          medium: "medium",
-          high: "high",
-          xhigh: "xhigh",
-          max: "max",
-        },
-        input: ["text", "image"],
-        cost: { input: 0.6, output: 1.2, cacheRead: 0.03, cacheWrite: 0 },
-        contextWindow: 524288,
-        maxTokens: 65536,
-      }),
-    );
-    expect(STATIC_MODELS.some((m) => m.id === "hf:deepseek-ai/DeepSeek-V4.1-Flash")).toBe(false);
-  });
-
   it("configures DeepSeek-V4.1-Flash-1214 as the 12/14 vision snapshot of V4.1-Flash", () => {
-    // Live catalog (checked 2026-12-14): same pricing, context, image input,
-    // and effort enum as 1017. Probed 2026-12-14: every pi level and `max`
-    // return HTTP 200 and engage thinking, and `none` disables it. The thinking
-    // block arrives under `reasoning`.
+    // Probed 2026-12-30: every pi level and `max` return HTTP 200 and engage
+    // thinking, but `none` still returns a reasoning block, so thinking cannot
+    // be disabled and off is hidden. The block arrives under `reasoning`.
     const snapshot = STATIC_MODELS.find((m) => m.id === "hf:deepseek-ai/DeepSeek-V4.1-Flash-1214");
     expect(snapshot).toEqual(
       expect.objectContaining({
@@ -261,7 +209,7 @@ describe("synthetic-extension", () => {
         api: "openai-completions",
         reasoning: true,
         thinkingLevelMap: {
-          off: "none",
+          off: null,
           minimal: "minimal",
           low: "low",
           medium: "medium",
@@ -282,14 +230,13 @@ describe("synthetic-extension", () => {
     // Each alias duplicates a concrete model. The label names the target so
     // /model search finds the alias, and rank 1 keeps the alias below the
     // concrete model on fuzzy matches. An exact alias id still resolves to the
-    // alias. infinite:small:vision targets a model that is no longer listed
-    // and needs the Big plan, so its label says so.
+    // alias. infinite:small:vision needs the Big plan, so its label says so.
     const aliasLabels: Record<string, string> = {
-      "syn:large:text": "tracks DeepSeek-V4.1-Flash-1017",
+      "syn:large:text": "tracks DeepSeek-V4.1-Flash-1214",
       "syn:small:text": "tracks GLM-4.7-Flash",
       "syn:large:vision": "tracks Kimi-K3.1-Pro",
       "syn:small:vision": "tracks Inkling-2-Mini",
-      "infinite:small:vision": "tracks DeepSeek-V4.1-Flash · Big plan",
+      "infinite:small:vision": "tracks DeepSeek-V4.1-Flash-1214 · Big plan",
     };
     const names = new Set(STATIC_MODELS.filter((m) => m.id.startsWith("hf:")).map((m) => m.name));
 
@@ -302,16 +249,14 @@ describe("synthetic-extension", () => {
       }
       expect(model.label, `${model.id} label`).toBe(label);
       expect(model.rank, `${model.id} rank`).toBe(1);
-      if (model.id.startsWith("syn:")) {
-        const target = label.replace(/^tracks /, "");
-        expect(names.has(target), `${model.id} target ${target} must be registered`).toBe(true);
-      }
+      const target = label.replace(/^tracks /, "").replace(/ · Big plan$/, "");
+      expect(names.has(target), `${model.id} target ${target} must be registered`).toBe(true);
     }
   });
 
   it("keeps the syn:* alias rows in sync with the live catalog (checked 2026-12)", () => {
     // The live GET /openai/v1/models payload re-aliased the syn:* ids:
-    // syn:large:text points at DeepSeek-V4.1-Flash-1017 (text+image, 524K
+    // syn:large:text points at DeepSeek-V4.1-Flash-1214 (text+image, 524K
     // context, 0.6/1.2 per million with 0.03 cache reads), syn:large:vision
     // points at Kimi-K3.1-Pro (2/10 with 0.2 cache reads), and
     // syn:small:vision points at Inkling-2-Mini (text+image, 1M context,
@@ -344,6 +289,17 @@ describe("synthetic-extension", () => {
         thinkingLevelMap: expect.objectContaining({ off: null }),
       }),
     );
+  });
+
+  it("gives the DeepSeek-V4.1-Flash-1214 aliases the thinking map of their target", () => {
+    // syn:large:text was probed directly. infinite:small:vision returns HTTP
+    // 402 without the Big plan, so it mirrors the model it points at.
+    const target = STATIC_MODELS.find((m) => m.id === "hf:deepseek-ai/DeepSeek-V4.1-Flash-1214");
+    expect(target?.thinkingLevelMap).toBeDefined();
+    for (const id of ["syn:large:text", "infinite:small:vision"]) {
+      const alias = STATIC_MODELS.find((m) => m.id === id);
+      expect(alias?.thinkingLevelMap, `${id} thinking map`).toEqual(target?.thinkingLevelMap);
+    }
   });
 
   it("configures Kimi-K3.1-Pro as an always-on vision reasoning model", () => {
@@ -490,12 +446,13 @@ describe("synthetic-extension", () => {
 
   it("maps max only on models the gateway accepted it for", () => {
     const MAX_PROBED_IDS = [
-      "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017",
       "hf:deepseek-ai/DeepSeek-V4.1-Flash-1214",
+      "syn:large:text",
+      "infinite:small:vision",
       "hf:zai-org/GLM-5.3-Flash",
     ];
     for (const m of STATIC_MODELS) {
-      if (!m.reasoning || ALWAYS_ON_IDS.includes(m.id)) continue;
+      if (!m.reasoning) continue;
       expect(m.thinkingLevelMap?.max, `${m.id} max mapping`).toBe(
         MAX_PROBED_IDS.includes(m.id) ? "max" : undefined,
       );
