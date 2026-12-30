@@ -12,6 +12,7 @@ import type { RouteRecord } from "./types.ts";
 import {
   FAMILY_FALLBACKS,
   providerOrder,
+  routingNow,
   usesPeakOrder,
   WORKER_TARGETS,
   workerFamily,
@@ -100,7 +101,7 @@ function createRouter(
 ) {
   return async (request: ModelRouteRequest, ctx: ExtensionContext): Promise<ModelRoute> => {
     const started = performance.now();
-    const now = new Date();
+    const now = routingNow();
     const entry: RouteRecord = {
       policyVersion: policy.id,
       role,
@@ -229,7 +230,7 @@ export function recoverVirtualModelRequest(
     return undefined;
   const failureKind = workerFailure(failed.message);
   if (!failureKind) return undefined;
-  const now = new Date();
+  const now = routingNow();
   const candidates = eligibleModels(ctx, history, policy.family);
   const retry = candidates.get(failed.modelSpec);
   const family = workerFamily(failed.modelSpec);

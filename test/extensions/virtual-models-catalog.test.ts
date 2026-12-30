@@ -1,12 +1,18 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   isZaiPeakHours,
   providerOrder,
+  routingNow,
   WORKER_TARGETS,
 } from "../../extensions/virtual-models/src/worker-catalog.ts";
 
 const peak = new Date("2026-12-07T07:00:00Z");
 const offPeak = new Date("2026-12-07T12:00:00Z");
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+});
 
 describe("Z.ai peak hours", () => {
   it.each([
@@ -41,4 +47,22 @@ describe("provider order", () => {
       expect(providerOrder(family, peak)).toEqual(WORKER_TARGETS[family]);
     },
   );
+});
+
+describe("routing clock", () => {
+  it("uses the wall clock without an override", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(offPeak);
+    expect(routingNow()).toEqual(offPeak);
+  });
+
+  it("reads the time from PI_VIRTUAL_MODELS_NOW when set", () => {
+    vi.stubEnv("PI_VIRTUAL_MODELS_NOW", "2026-12-07T07:00:00Z");
+    expect(routingNow()).toEqual(peak);
+  });
+
+  it("rejects an invalid PI_VIRTUAL_MODELS_NOW", () => {
+    vi.stubEnv("PI_VIRTUAL_MODELS_NOW", "not-a-date");
+    expect(() => routingNow()).toThrow("Invalid PI_VIRTUAL_MODELS_NOW");
+  });
 });

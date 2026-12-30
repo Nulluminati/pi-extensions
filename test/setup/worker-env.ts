@@ -15,6 +15,8 @@ for (const key of [
   // parent value (or one naming an extension removed by a refactor under
   // test) breaks isolation assumptions.
   "PI_WORKER_EXTENSIONS",
+  // Routing clock override: tests set it explicitly when they need a fixed time.
+  "PI_VIRTUAL_MODELS_NOW",
 ]) {
   delete process.env[key];
 }

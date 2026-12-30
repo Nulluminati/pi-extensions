@@ -32,6 +32,8 @@ beforeEach(() => {
     vi.stubEnv(name, "");
   vi.stubEnv("PI_WORKER", "1");
   vi.stubEnv("PI_VIRTUAL_MODEL_TRACE", "");
+  // Pin the clock off-peak so Z.ai leads the GLM chain at any wall-clock time.
+  vi.stubEnv("PI_VIRTUAL_MODELS_NOW", "2026-12-07T12:00:00Z");
 });
 afterEach(async () => {
   while (cleanups.length) await cleanups.pop()?.();

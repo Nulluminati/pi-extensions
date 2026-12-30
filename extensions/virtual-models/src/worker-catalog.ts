@@ -23,6 +23,18 @@ export function isZaiPeakHours(now: Date): boolean {
   return day >= 1 && day <= 5 && hour >= ZAI_PEAK_UTC.firstHour && hour < ZAI_PEAK_UTC.endHour;
 }
 
+/**
+ * Wall clock for route decisions. PI_VIRTUAL_MODELS_NOW pins it to an ISO timestamp so
+ * runtime tests that spawn Pi and worker processes are independent of the host clock.
+ */
+export function routingNow(): Date {
+  const fixed = process.env.PI_VIRTUAL_MODELS_NOW?.trim();
+  if (!fixed) return new Date();
+  const now = new Date(fixed);
+  if (Number.isNaN(now.getTime())) throw new Error(`Invalid PI_VIRTUAL_MODELS_NOW: ${fixed}`);
+  return now;
+}
+
 /** True when the peak-hour order differs from `WORKER_TARGETS` for this family. */
 export function usesPeakOrder(family: ModelChoice, now: Date): boolean {
   return family === "glm" && isZaiPeakHours(now);

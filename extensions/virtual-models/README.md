@@ -207,6 +207,8 @@ Both commands require credentials for at least one provider in the selected fami
 
 The extension has no saved configuration file.
 Workers receive their role from `PI_WORKER=1`.
+`PI_VIRTUAL_MODELS_NOW` pins the routing clock to an ISO timestamp for tests that spawn child processes.
+Do not set it in normal sessions.
 
 For fixed-family workers, replace the temporary command's `PI_WORKER_MODEL` value with `virtual-models/glm-flash-fallback` or `virtual-models/deepseek-flash-fallback`.
 A temporary `PI_WORKER_EXTENSIONS_CONFIG` file must retain the default worker list and add `virtual-models`.
