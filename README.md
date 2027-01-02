@@ -134,7 +134,7 @@ Each extension tells Pi when to use it through its own `promptSnippet` and `prom
 Validation logic lives in `lib/validate-extension.ts`. CLI entry points are in `scripts/`:
 
 ```bash
-npm run validate          # Validate all extensions (no subprocesses)
+npm run validate          # Validate all extensions
 npm run validate:one <path>  # Validate a single extension
 ```
 

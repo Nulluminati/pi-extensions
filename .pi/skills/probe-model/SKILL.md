@@ -103,6 +103,7 @@ have evidence the gateway rejects a value.
     medium: "medium",
     high: "high",
     xhigh: "xhigh",
+    max: "max",        // only if the probe accepted max; otherwise omit it
   },
   compat: {
     supportsReasoningEffort: true,   // required, or no effort is sent on the wire
@@ -147,12 +148,14 @@ this rule.
 
 ## Lessons (things that have bitten us)
 
-- **`max` is not part of the OpenAI `reasoning_effort` enum.** Providers built
-  on that field (synthetic, most OpenAI-compatible gateways) reject literal
-  `max` with a 400 enum-validation error. It is a *provider-side* value (e.g.
-  the native Z.AI API accepts it; synthetic's OpenAI shim does not). Do not try
-  to send `max` through an OpenAI-compatible gateway. The script includes `max`
-  as a sentinel precisely to confirm this rejection per provider.
+- **`max` support differs by model, not only by provider.** `max` is a pi
+  thinking level, but it is not part of the OpenAI `reasoning_effort` enum. Some
+  gateways reject it with a 400 enum-validation error. Synthetic accepts it for
+  GLM-5.3-Flash and DeepSeek-V4.1-Flash-1214 (probed 2026-12). Neuralwatt accepts
+  it for the GLM and Kimi families, where `xhigh` maps to `max`. Map `max` only
+  when the probe of that model accepted it. Without a `max` entry, pi clamps a
+  `max` request down to `xhigh`. The script probes `max` but leaves it out of the
+  suggested config, so add the entry by hand.
 
 - **Third-party `thinkingLevelMap` values go stale.** The published
   `aliou/pi-synthetic` extension mapped GLM-5.2's `xhigh → "medium"` based on a

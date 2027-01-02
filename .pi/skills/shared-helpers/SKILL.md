@@ -24,11 +24,13 @@ import { renderModalFrame } from "../../../lib/tui-frame.ts";
 | You need to… | Use | Module |
 |---|---|---|
 | Read text / tool calls / tool results from `sessionManager.getBranch()` entries | `extractText`, `extractToolCallBlocks`, `extractToolResultBlocks`, `parseContentBlocks` | `lib/session-utils.ts` |
+| Find the newest custom entry of one type on a session branch | `findNewestCustomEntry` | `lib/session-utils.ts` |
 | Calculate session token usage and cost | `sumSessionUsage` | `lib/session-usage.ts` |
 | Count a model call outside the session's messages (small-model call, classifier, subagent) in the session's cost | `recordModelUsage` | `lib/usage-record.ts` |
 | Format user, assistant, and tool-result entries for a summary prompt | `formatTranscriptEntry` | `lib/transcript-prompt.ts` |
 | Make a cheap one-off LLM call (summaries, side agents, recaps) | `resolveSmallModel` (+ `ctx.modelRegistry.streamSimple`) | `lib/small-model.ts` |
 | Build a `/smallmodel`-style config command or read the user's saved small-model choice | `loadSmallModelConfig`, `saveSmallModelConfig`, `parseSmallModelSpec` | `lib/small-model.ts` |
+| Read, save, or check the user's worker-model choice | `loadWorkerModelConfig`, `saveWorkerModelConfig`, `resolveWorkerModelSpec`, `assertWorkerModelUsable` | `lib/worker-model.ts` |
 | Draw a bordered modal dialog with a title | `renderModalFrame`, `modalContentWidth` | `lib/tui-frame.ts` |
 | Size a centered list or detail overlay | `PANEL_OVERLAY_OPTIONS` | `lib/overlay-options.ts` |
 | Build a framed editor-widget panel (jobs, todos, missions, workers, autoresearch) | `createFramedWidget` | `lib/framed-widget.ts` |
@@ -42,6 +44,7 @@ import { renderModalFrame } from "../../../lib/tui-frame.ts";
 | Wrap/replace the editor component (`ctx.ui.setEditorComponent`) | `installEditorFactoryLayer`, `hasEditorFactoryLayer`, `removeEditorFactoryLayer` | `lib/editor-factory.ts` |
 | Run a one-shot shell command with bounded output and a timeout | `runExec` | `lib/exec.ts` |
 | Write config/state JSON or JSONL without risking a torn file on crash | `writeJsonAtomic`, `writeTextAtomic` | `lib/json-atomic.ts` |
+| Tell a missing file (`ENOENT`) from a real failure in a `catch` block | `isNodeError` | `lib/errors.ts` |
 | Mutate shared state files across sessions without clobbering | `withFileLock` | `lib/file-lock.ts` |
 | Resolve where an extension stores config, state, cache, or project files | `agentConfigPath`, `agentStateDir`, `cacheDir`, `projectConfigPath`, `projectStateDir`, `projectStateRelative` | `lib/paths.ts` |
 | Expand a leading `~` in a path from a config file | `expandHome` | `lib/paths.ts` |
@@ -69,6 +72,7 @@ import { renderModalFrame } from "../../../lib/tui-frame.ts";
 | Check whether a directory's volume ignores path case | `isCaseInsensitiveVolume` | `lib/fs-case.ts` |
 | Detect a pid that the operating system gave to another process | `processStartTime`, `currentProcessStartTime`, `isRecycledPid` | `lib/process-identity.ts` |
 | Write or parse a worker blocker marker | `sanitizeBlockerReason`, `parseBlockerMarker` | `lib/worker-blocker.ts` |
+| Read or change the session's todo list | `getTodoItems`, `setTodoItems`, `addTodoItems`, `markTodoItems`, `TODOS_CHANGED_EVENT` | `lib/todos.ts` |
 | Use a Pi type that no public SDK entry exports | `ToolRenderContext`, `EditorFactory`, `ProviderChatModelConfig` | `lib/pi-types.ts` |
 
 ---
@@ -252,7 +256,7 @@ Nested calls already contribute to the parent `toolResult` usage. Do not count t
 
 The helper accepts numeric strings. It treats missing and non-finite numbers as zero. Cost accepts a number, a numeric string, or `{ total }`. It returns `{ input, output, cacheRead, cacheWrite, totalTokens, cost }`.
 
-`context` and `status-bar` use this helper. Use it when an extension shows session token usage or cost.
+`context`, `herdr`, and `status-bar` use this helper. Use it when an extension shows session token usage or cost.
 
 ## `lib/transcript-prompt.ts` — transcript entries for prompts
 
@@ -423,8 +427,9 @@ cannot replace a fresh lock. Sidecar locks use the same crash-recovery protocol.
 `timeoutMs` (default 30s) caps the wait, including sidecar acquisition; `timeoutMessage`
 lets a consumer name its domain in the error. Used by `messenger` (registry claims,
 reservations, mailbox compaction), `missions` (mission saves, via an acquire/release
-adapter in its storage module) and `workers`
-(worker registry read-modify-writes).
+adapter in its storage module), `workers`
+(worker registry read-modify-writes), `autoresearch` (config writes and run actions), `context7`
+(documentation cache), and `codex-image` (Codex auth file refresh).
 
 ## `lib/token-count.ts` — token count labels
 
