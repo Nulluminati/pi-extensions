@@ -20,7 +20,7 @@ The result contains the PNG path and image data. The tool also sends partial ima
 ## Development
 
 ```bash
-npm test -- --run test/extensions/codex-image*.test.ts
+npx vitest run test/extensions/codex-image*.test.ts
 npm run validate:one -- extensions/codex-image/codex-image.ts
 pi -e extensions/codex-image/codex-image.ts
 ```
