@@ -44,7 +44,7 @@ Shows subscription usage, rolling 5-hour rate limits, weekly token remaining, se
 The extension calls `pi.registerProvider("synthetic", config)` at load time. The `config` includes:
 
 - **`baseUrl`**: `https://api.synthetic.new/openai/v1` — the OpenAI-compatible completions endpoint
-- **`apiKey`**: `"SYNTHETIC_API_KEY"` — a literal identifier that Pi's runtime resolves via `auth.json`, environment variables, or CLI flags
+- **`apiKey`**: `"$SYNTHETIC_API_KEY"` — a variable reference that Pi's runtime resolves via `auth.json`, environment variables, or CLI flags
 - **`api`**: `"openai-completions"` — tells Pi to use the OpenAI completions protocol
 - **`models`**: A list of `ProviderModelConfig` objects with id, capabilities, cost, context window, and compat flags
 
