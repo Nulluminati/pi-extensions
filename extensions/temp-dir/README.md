@@ -32,19 +32,20 @@ It refuses a path when:
 
 - it is a file or a symlink, even a symlink to a directory
 - another user owns it
+- its group or other users can write to it (run `chmod go-w` on the folder to correct this)
 - Pi cannot write to it
 
-After a refusal or an error in the config file, `TMPDIR` keeps its old value. Pi shows one error when the session starts. Print and JSON modes have no UI, so they show nothing.
+After a refusal or an error in the config file, such as a symlink to a missing file, `TMPDIR` keeps its old value. Pi shows one error when the session starts. Print and JSON modes have no UI, so they show nothing.
 
 ## Clean-up
 
 The extension never deletes files, and a folder on disk keeps its files after a reboot. Let the system remove old ones. With systemd, put this line in `~/.config/user-tmpfiles.d/agent-tmp.conf` to remove files that are older than 7 days:
 
 ```text
-d %C/agent-tmp 0700 - - 7d
+d %h/.cache/agent-tmp 0700 - - 7d
 ```
 
-`%C` is your cache directory, `~/.cache` by default. Then enable the timer:
+`%h` is your home directory. The path must match the folder in `temp-dir.json`, or the rule cleans the wrong folder. Then enable the timer:
 
 ```bash
 systemctl --user enable --now systemd-tmpfiles-clean.timer

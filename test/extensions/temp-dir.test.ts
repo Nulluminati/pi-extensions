@@ -138,6 +138,11 @@ describe("temp-dir", () => {
       await expectRefused("EISDIR");
     });
 
+    it("reports a config symlink that points to nothing", async () => {
+      symlinkSync(join(root, "missing.json"), join(root, "agent", "temp-dir.json"));
+      await expectRefused("symlink to a missing file");
+    });
+
     it("does not notify when the session has no UI", async () => {
       writeConfig("{}");
       const { ctx, start } = await load();
@@ -179,6 +184,19 @@ describe("temp-dir", () => {
       vi.spyOn(process, "getuid").mockReturnValue(statSync(folder).uid + 1);
       await expectRefused("belongs to another user");
     });
+
+    it.each(["0777", "1777", "0770", "0702"])(
+      "refuses a folder that other users can write to, mode %s",
+      async (octal) => {
+        const mode = Number.parseInt(octal, 8);
+        const folder = join(root, "shared");
+        mkdirSync(folder);
+        chmodSync(folder, mode);
+        writeConfig(JSON.stringify({ path: folder }));
+        await expectRefused(`chmod go-w "${folder}"`);
+        expect(statSync(folder).mode & 0o7777).toBe(mode);
+      },
+    );
 
     it("reports a folder that it cannot create", async () => {
       writeFileSync(join(root, "file"), "");
