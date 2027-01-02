@@ -6,6 +6,7 @@ import {
   agentStateDir,
   authPath,
   cacheDir,
+  expandHome,
   isProjectStatePath,
   projectConfigPath,
   projectStateDir,
@@ -41,6 +42,18 @@ describe("paths", () => {
 
     it("follows a relocated agent dir", () => {
       expect(authPath("/relocated/agent")).toBe("/relocated/agent/auth.json");
+    });
+  });
+
+  describe("expandHome", () => {
+    it.each([
+      ["~", "/home/test"],
+      ["~/.cache/agent-tmp", "/home/test/.cache/agent-tmp"],
+      ["/var/tmp/~", "/var/tmp/~"],
+      ["~other/tmp", "~other/tmp"],
+      ["relative/path", "relative/path"],
+    ])("resolves %s to %s", (path, expected) => {
+      expect(expandHome(path, "/home/test")).toBe(expected);
     });
   });
 

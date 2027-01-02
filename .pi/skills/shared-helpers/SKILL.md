@@ -44,6 +44,7 @@ import { renderModalFrame } from "../../../lib/tui-frame.ts";
 | Write config/state JSON or JSONL without risking a torn file on crash | `writeJsonAtomic`, `writeTextAtomic` | `lib/json-atomic.ts` |
 | Mutate shared state files across sessions without clobbering | `withFileLock` | `lib/file-lock.ts` |
 | Resolve where an extension stores config, state, cache, or project files | `agentConfigPath`, `agentStateDir`, `cacheDir`, `projectConfigPath`, `projectStateDir`, `projectStateRelative` | `lib/paths.ts` |
+| Expand a leading `~` in a path from a config file | `expandHome` | `lib/paths.ts` |
 | Point a user-facing message at Pi's auth file | `authPath` | `lib/paths.ts` |
 | Keep project-local state out of `git status` | `excludeFromGit` | `lib/git.ts` |
 | Read git output or pass path names as raw bytes | `runGitBytes`, `runGitInput`, `splitNulPaths` | `lib/git.ts` |
@@ -368,6 +369,9 @@ wholly-untracked tree to `.pi/`.
 
 `authPath()` returns Pi's `auth.json` inside the agent dir. Extensions never write it; use it in
 messages that tell the user where a key belongs, so the path follows `PI_CODING_AGENT_DIR`.
+
+`expandHome(path)` expands a leading `~` in a path that the user wrote in a config file. It leaves
+`~user` and relative paths as they are, so check the result with `isAbsolute` when that matters.
 
 ## `lib/git.ts` — git exec and local excludes
 

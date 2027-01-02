@@ -41,6 +41,14 @@ export function authPath(agentDir = getAgentDir()): string {
   return join(agentDir, "auth.json");
 }
 
+// --- Home ---
+
+/** Expand a leading `~` in a path from a config file. `~user` stays as it is. */
+export function expandHome(path: string, home = homedir()): string {
+  if (path === "~") return home;
+  return path.startsWith("~/") ? join(home, path.slice(2)) : path;
+}
+
 // --- Cache ---
 
 /** Regenerable cache directory for an extension, e.g. `~/.cache/pi-handoff`. */
